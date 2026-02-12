@@ -1,0 +1,21 @@
+.{
+    .name = .vapor,
+    .version = "0.0.0",
+    .fingerprint = 0x3bb57d3cbbb608a8, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.15.2",
+    .dependencies = .{
+        .vapor = .{
+            // .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v1.1.9.tar.gz",
+            // .hash = "vapor-1.1.9-VGoNdR57FwDEpnJfIJ00fGSr0XuzgAuPaYGfC65cPLI-",
+            .path = "../vapor",
+        },
+        .vaporize = .{
+            .path = "../vaporize",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

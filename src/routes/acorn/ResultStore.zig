@@ -1,0 +1,169 @@
+const std = @import("std");
+const Vapor = @import("vapor");
+const Deserializer = @import("DeSe_rializer.zig");
+const SQLEditor = @import("SQLCodeEditor.zig");
+const ChartPanel = @import("ChartPanel.zig");
+const HistoryPanel = @import("HistoryPanel.zig");
+
+const Opaque = @import("../../components/Opaque.zig");
+const DynamicTable = Opaque.DynamicTable;
+const DataColumn = Opaque.DataColumn;
+const DynamicRow = Opaque.DynamicRow;
+const Value = Opaque.Value;
+const Select = Opaque.Select;
+
+// ── State ────────────────────────────────────────────────────────────
+
+const columns: []DataColumn = &.{};
+var table_results: DynamicTable(columns, .{}) = undefined;
+
+var new_columns: Vapor.Array(DataColumn) = undefined;
+pub var rows: Vapor.Array(DynamicRow) = undefined;
+var select_columns: Vapor.Array(Select([]const u8).Item) = undefined;
+
+pub var requesting: bool = false;
+
+pub const ErrResponse = struct {
+    code: []const u8,
+    severity: []const u8,
+    message: []const u8,
+    position: ?[]const u8 = null,
+    table: ?[]const u8 = null,
+    schema: ?[]const u8 = null,
+    constraint: ?[]const u8 = null,
+    detail: ?[]const u8 = null,
+};
+
+pub var err_response: ?ErrResponse = null;
+
+// ── Lifecycle ────────────────────────────────────────────────────────
+
+pub fn init(allocator: std.mem.Allocator) void {
+    table_results.init(&.{});
+    table_results.clickable = false;
+    table_results.display_mode = .virtual;
+    new_columns = Vapor.Array(DataColumn).init(allocator);
+    rows = Vapor.Array(DynamicRow).init(allocator);
+    select_columns = Vapor.Array(Select([]const u8).Item).init(allocator);
+}
+
+// ── Submit ───────────────────────────────────────────────────────────
+
+const fetch = Vapor.Kit.Fetch.fetch;
+
+pub fn submitSql() void {
+    err_response = null;
+    requesting = true;
+    fetch("http://localhost:8080/sql_raw", .{
+        .method = .POST,
+        .use_credentials = true,
+        .body = SQLEditor.text,
+    }).handle(handleResponse);
+}
+
+fn handleResponse(response: Vapor.Kit.Response) void {
+    switch (response) {
+        .Ok => |resp| handleSuccess(resp),
+        .Err => |resp| handleError(resp),
+    }
+    requesting = false;
+}
+
+fn handleError(resp: Vapor.Kit.ErrResponse) void {
+    err_response = Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch |err| {
+        std.log.err("Failed to parse error response: {any}", .{err});
+        return;
+    };
+    if (err_response) |e| {
+        HistoryPanel.recordError(SQLEditor.text, e.message);
+    }
+}
+
+fn handleSuccess(resp: anytype) void {
+    const allocator = Vapor.lib.allocator_global;
+
+    var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
+        std.log.err("Failed to parse result: {any} {s}", .{ err, resp.body });
+        return;
+    };
+    defer result.deinit(allocator);
+
+    freeResultData(allocator);
+
+    if (result.rows.len == 0) {
+        err_response = ErrResponse{
+            .message = "No results found",
+            .code = "200",
+            .severity = "INFO",
+        };
+    }
+
+    for (result.rows, 0..) |row, row_idx| {
+        var dynamic_row = DynamicRow.init(allocator);
+
+        for (row, 0..) |val, col_idx| {
+            const col_name = if (row_idx == 0) blk: {
+                const name = allocator.dupe(u8, result.columns[col_idx].name) catch unreachable;
+                new_columns.append(.{
+                    .name = name,
+                    .type = result.columns[col_idx].oid.columnType(),
+                }) catch unreachable;
+                select_columns.append(.{ .value = name, .label = name }) catch unreachable;
+                break :blk name;
+            } else new_columns.items[col_idx].name;
+
+            putTypedValue(&dynamic_row, col_name, val, allocator);
+        }
+
+        rows.append(dynamic_row) catch unreachable;
+    }
+
+    ChartPanel.resetColumns(select_columns.items);
+    table_results.regenerate(new_columns.items, rows.items);
+    HistoryPanel.recordSuccess(SQLEditor.text, rows.items.len);
+}
+
+fn freeResultData(allocator: std.mem.Allocator) void {
+    for (rows.items) |*row| {
+        row.deinit();
+    }
+    rows.clearRetainingCapacity();
+
+    for (new_columns.items) |col| {
+        allocator.free(col.name);
+    }
+    new_columns.clearRetainingCapacity();
+    select_columns.clearRetainingCapacity();
+}
+
+fn putTypedValue(dynamic_row: *DynamicRow, col_name: []const u8, val: anytype, allocator: std.mem.Allocator) void {
+    const entry: Value = switch (val) {
+        .int4 => |v| .{ .int = v },
+        .text => |v| .{ .string = allocator.dupe(u8, v) catch unreachable },
+        .bool_ => |v| .{ .boolean = v },
+        .null_ => .{ .null = null },
+        .timestamp => |v| blk: {
+            break :blk .{
+                .datetime = Vapor.DateTime.fromTimestamp(v) catch |err| {
+                    std.log.err("Failed to convert timestamp: {any}", .{err});
+                    unreachable;
+                },
+            };
+        },
+        .uuid => |v| .{ .string = allocator.dupe(u8, &v) catch unreachable },
+        else => .{ .string = "<other>" },
+    };
+    dynamic_row.put(col_name, entry) catch unreachable;
+}
+
+// ── Download ───────────────────────────────────────────────────────────
+
+pub fn downloadJson() void {
+    table_results.download(.json);
+}
+
+// ── Render ───────────────────────────────────────────────────────────
+pub fn renderTable() void {
+    table_results.render();
+}
+

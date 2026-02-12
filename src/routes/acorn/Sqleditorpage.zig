@@ -1,0 +1,245 @@
+const std = @import("std");
+const Vapor = @import("vapor");
+const SQLEditor = @import("SQLCodeEditor.zig");
+
+const Opaque = @import("../../components/Opaque.zig");
+const Button = Opaque.Button;
+const Tabs = Opaque.Tabs;
+const Icon = Vapor.Icon;
+const Box = Vapor.Box;
+const Stack = Vapor.Stack;
+const Text = Vapor.Text;
+
+const Theme = @import("Overview.zig").Theme;
+const QueryStore = @import("QueryStore.zig");
+const ResultStore = @import("ResultStore.zig");
+const ChartPanel = @import("ChartPanel.zig");
+const SchemaPanel = @import("SchemaPanel.zig");
+const HistoryPanel = @import("HistoryPanel.zig");
+const SqlPanel = @import("SqlPanel.zig");
+const Sidebar = @import("Sidebar.zig");
+
+// ── Lifecycle ────────────────────────────────────────────────────────
+
+pub fn init() void {
+    Vapor.Page(.{ .route = "/sql_editor" }, render, null);
+    const allocator = Vapor.arena(.persist);
+
+    Vapor.Animation.init("square-dash")
+        .at(0).set(.strokeDashoffset, 0)
+        .at(100).set(.strokeDashoffset, -184)
+        .duration(1000)
+        .easing(.linear)
+        .infinite()
+        .build();
+
+    QueryStore.init(allocator);
+    Sidebar.init(allocator);
+    ResultStore.init(allocator);
+    ChartPanel.init(allocator, &ResultStore.rows);
+    SchemaPanel.init(allocator);
+    HistoryPanel.init(allocator);
+
+    SQLEditor.init();
+    SQLEditor.on_change = onSqlChange;
+    _ = Vapor.addGlobalListener(.keydown, submitOnEnter);
+}
+
+fn submitOnEnter(evt: *Vapor.Event) void {
+    if (Vapor.Kit.throttle(16)) return;
+    if (std.mem.eql(u8, evt.key(), "Enter") and evt.metaKey()) {
+        evt.preventDefault();
+        ResultStore.submitSql();
+    }
+}
+
+fn onSqlChange(_: *Vapor.Event) void {
+    QueryStore.updateCurrentSql(SQLEditor.text);
+}
+
+fn mount() void {
+    SchemaPanel.fetchSchemas();
+}
+
+// ── Tab Menu ─────────────────────────────────────────────────────────
+
+fn copy() void {
+    std.log.info("copy", .{});
+}
+
+fn MenuComponent(name: []const u8) void {
+    Box()
+        .padding(.xy(8, 4))
+        .layout(.x_even_center)
+        .spacing(4)
+        .children({
+        Vapor.ButtonCtx(copy, .{})
+            .pointer()
+            .size(.px(32))
+            .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+            .children({
+            Icon(.copy)
+                .fontSize(14)
+                .end();
+        });
+        Vapor.ButtonCtx(Sidebar.deleteTab, .{name})
+            .size(.px(32))
+            .pointer()
+            .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+            .children({
+            Icon(.trash)
+                .fontSize(14)
+                .end();
+        });
+    });
+}
+
+fn Menu(tabs_ptr: *Tabs, name: []const u8, is_active: bool) void {
+    Opaque.Tooltip.create(.{
+        .background = .palette(.background),
+        .stroke_color = .palette(.border_color_light),
+        .border = .simple(.palette(.border_color_light)),
+    })
+        .Trigger(Sidebar.TriggerComponent, .{ tabs_ptr, name, is_active })
+        .Component(MenuComponent, .{name})
+        .end();
+}
+
+// ── Render ───────────────────────────────────────────────────────────
+
+fn render() void {
+    Vapor.Static.HooksCtx(.mounted, mount, .{})({});
+    Box()
+        .height(.percent(100))
+        .width(.percent(100))
+        .layout(.x_between)
+        .scroll(.none())
+        .children({
+
+        // ── Left sidebar ──
+        Sidebar.render();
+
+        // ── Main content ──
+        Stack()
+            .scroll(.none())
+            .width(.percent(80))
+            .height(.grow)
+            .children({
+
+            // SQL Editor pane
+            Stack()
+                .width(.percent(100))
+                // .height(.percent(50))
+                .children({
+                Box()
+                    .width(.percent(100))
+                    .padding(.xy(12, 8))
+                    .spacing(12)
+                    .children({
+                    _ = Tabs.create("sql-tabs", Sidebar.tabItems())
+                        .default(Sidebar.currentTabDefault())
+                        .onClick(Sidebar.reparseSql)
+                        .Trigger(Menu);
+                    Vapor.ButtonCtx(Sidebar.addTab, .{})
+                        .size(.hw(.px(28), .px(28)))
+                        .border(.simple(.palette(.text_color)))
+                        .children({
+                        Icon(.plus)
+                            .font(16, 300, Theme.text)
+                            .end();
+                    });
+                });
+                SQLEditor.render();
+            });
+
+            // Tab bar + submit button
+            var tab_index: usize = 0;
+            Box()
+                .layout(.x_between_center)
+                .width(.percent(100))
+                .padding(.all(16))
+                .children({
+                tab_index = Tabs.NavBar("editor-tabs", &.{
+                    "Results",
+                    "Chart",
+                    "Explain",
+                });
+                Box()
+                    .spacing(16)
+                    .children({
+                    Button(ResultStore.submitSql, .{})
+                        .background(.transparentize(.palette(.tint), 1))
+                        .height(.px(36))
+                        .padding(.xy(12, 6))
+                        .pointer()
+                        .children({
+                        Text("Submit ⌘ + Enter")
+                            .fontFamily("Montserrat")
+                            .font(14, 300, .palette(.background))
+                            .end();
+                    });
+                    Button(ResultStore.downloadJson, .{})
+                        .background(.transparentize(.palette(.tint), 1))
+                        .height(.px(36))
+                        .width(.px(36))
+                        .layout(.center)
+                        .padding(.all(0))
+                        .pointer()
+                        .children({
+                        Vapor.Icon(.filetype_json)
+                            .fontFamily("Montserrat")
+                            .font(14, 300, .palette(.background))
+                            .end();
+                    });
+                });
+            });
+
+            // Tab content
+            switch (tab_index) {
+                0 => renderResultsTab(),
+                1 => ChartPanel.render(),
+                2 => SqlPanel.render(),
+                else => {},
+            }
+
+            // Bottom spacer
+            Box()
+                .width(.percent(100))
+                .height(.px(56))
+                .children({});
+        });
+    });
+}
+
+fn renderResultsTab() void {
+    Box()
+        .width(.percent(100))
+        .height(.expand)
+        .border(.simple(.palette(.border_color_light)))
+        .layout(.center)
+        .children({
+        if (ResultStore.requesting) {
+            Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
+                .size(.px(36))
+                .end();
+        } else {
+            if (ResultStore.err_response) |err| {
+                Stack()
+                    .spacing(8)
+                    .width(.percent(30))
+                    .border(.simple(.palette(.text_color)))
+                    .padding(.all(8))
+                    .children({
+                    Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
+                        .font(16, 300, .palette(.text_color))
+                        .end();
+                    Text(err.message)
+                        .font(14, 300, .palette(.text_color))
+                        .end();
+                });
+            } else {
+                ResultStore.renderTable();
+            }
+        }
+    });
+}
