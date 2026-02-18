@@ -21,12 +21,12 @@ var animateExitBottom: Vapor.Animation = undefined;
 
 const animateBackgroundEnter = Vapor.Animation.init("opaque-sheet-background-enter")
     .prop(.opacity, 0, 1)
-    .duration(200)
+    .duration(100)
     .easing(.easeInOut);
 
 const animateBackgroundExit = Vapor.Animation.init("opaque-sheet-background-exit")
     .prop(.opacity, 1, 0)
-    .duration(200)
+    .duration(100)
     .easing(.easeInOut);
 
 const SheetMode = enum {
@@ -43,29 +43,30 @@ draggable: Vapor.Draggable = .{},
 size: f32 = 128 + 256,
 max_width: f32 = 512,
 mode: SheetMode = .overlay,
+on_close: ?*const fn (*Sheet) void = null,
 
 pub fn new() void {
     animateEnterRight = Vapor.Animation.init("opaque-sheet-enter-right")
         .propUnit(.right, -starting_width, 0, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateEnterRight.build();
 
     animateExitRight = Vapor.Animation.init("opaque-sheet-exit-right")
         .propUnit(.right, 0, -starting_width, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateExitRight.build();
 
     animateEnterLeft = Vapor.Animation.init("opaque-sheet-enter-left")
         .propUnit(.left, -starting_width, 0, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateEnterLeft.build();
 
     animateExitLeft = Vapor.Animation.init("opaque-sheet-exit-left")
         .propUnit(.left, 0, -starting_width, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateExitLeft.build();
 
@@ -74,25 +75,25 @@ pub fn new() void {
 
     animateEnterTop = Vapor.Animation.init("opaque-sheet-enter-top")
         .propUnit(.top, -starting_width, 0, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateEnterTop.build();
 
     animateExitTop = Vapor.Animation.init("opaque-sheet-exit-top")
         .propUnit(.top, 0, -starting_width, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateExitTop.build();
 
     animateEnterBottom = Vapor.Animation.init("opaque-sheet-enter-bottom")
         .propUnit(.bottom, -starting_width, 0, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateEnterBottom.build();
 
     animateExitBottom = Vapor.Animation.init("opaque-sheet-exit-bottom")
         .propUnit(.bottom, 0, -starting_width, .px)
-        .duration(200)
+        .duration(100)
         .easing(.easeInOut);
     animateExitBottom.build();
 }
@@ -115,6 +116,9 @@ pub fn init(direction: SheetDirection) Sheet {
 
 pub fn close(sheet: *Sheet) void {
     sheet.closed = true;
+    if (sheet.on_close) |on_close| {
+        on_close(sheet);
+    }
 }
 
 pub fn open(sheet: *Sheet) void {
@@ -218,7 +222,7 @@ pub fn render(sheet: *Sheet) void {
             Box()
                 .animationEnter("opaque-sheet-background-enter")
                 .animationExit("opaque-sheet-background-exit")
-                .background(.transparentizeHex(.black, 0.1))
+                .background(.transparentizeHex(.black, 0.05))
                 .blur(1)
                 .size(.full)
                 .pos(.tl(.px(0), .px(0), .fixed))

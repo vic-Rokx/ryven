@@ -15,8 +15,7 @@ var background: Vapor.Types.Background = .palette(.background);
 var border: Vapor.Types.BorderGrouped = .round(.palette(.border_color_light), .all(12));
 var group_title_color: Vapor.Types.Color = .hex("#8C8C8C");
 var text_color: Vapor.Types.Color = .palette(.text_color);
-// var font_family: []const u8 = "Barlow";
-var font_family: []const u8 = "Montserrat";
+var font_family: []const u8 = "Barlow";
 const selected_background: Vapor.Types.Background = .transparentizeHex(.palette(.tint), 0.05);
 const selected_border: Vapor.Types.BorderGrouped = .round(.palette(.tint), .all(12));
 
@@ -309,20 +308,6 @@ pub fn Select(comptime T: type) type {
         }
 
         fn toggleWithBindedTrigger(select: *Self, binded_trigger: *Vapor.Binded) void {
-            // const bounds = binded_trigger.getBoundingClientRect() orelse return;
-            // if (select._position == .top) {
-            //     Vapor.print("toggleWithBindedTriggerVP", .{});
-            //     const offsets = binded_trigger.getOffsets() orelse return;
-            //     select._x = offsets.offset_left;
-            //     select._y = offsets.offset_top - (@as(f32, @floatFromInt(select.total_items)) * 36) - 16;
-            //     Vapor.print("Rendering select {any} {any}", .{ (@as(f32, @floatFromInt(select.total_items)) * 36), select._y });
-            // } else {
-            //     select._x = 0;
-            //     select._y = bounds.height + 4;
-            // }
-            //
-            // select.toggle();
-
             if (select.is_detached) {
                 select.toggle();
                 return;
@@ -485,7 +470,7 @@ pub fn Select(comptime T: type) type {
             Box()
                 .pos(.tl(.px(0), .percent(0), .absolute))
                 .width(.percent(100))
-                .zIndex(1000)
+                .zIndex(100)
                 .inlineStyle("transform: translate({d}px, {d}px)", .{ select._x, select._y })
                 .children({
                 if (!select._closed) {
@@ -524,7 +509,7 @@ pub fn Select(comptime T: type) type {
                     .background(.transparent)
                     .size(.full)
                     .pos(.full(.fixed))
-                    .zIndex(999)
+                    .zIndex(99)
                     .children({
                     ButtonCtx(toggle, .{select})
                         .ariaLabel("Close Select Dropdown")
@@ -580,7 +565,7 @@ pub fn Select(comptime T: type) type {
             Box()
                 .pos(.tl(.px(0), .percent(0), .absolute))
                 // .width(.percent(100))
-                .zIndex(1000)
+                .zIndex(100)
                 .inlineStyle("transform: translate({d}px, {d}px)", .{ select._x, select._y })
                 .children({
                 if (!select._closed) {
@@ -617,7 +602,7 @@ pub fn Select(comptime T: type) type {
                     .background(.transparent)
                     .size(.full)
                     .pos(.full(.fixed))
-                    .zIndex(999)
+                    .zIndex(99)
                     .children({
                     ButtonCtx(toggle, .{select})
                         .ariaLabel("Close Select Dropdown")

@@ -57,9 +57,9 @@ pub const Oid = enum(i32) {
             .float8 => .float,
             .text, .varchar => .string,
             .bytea => .string,
-            .json => .string,
-            .jsonb => .string,
-            .uuid => .string,
+            .json => .json,
+            .jsonb => .jsonb,
+            .uuid => .uuid,
             .timestamp => .datetime,
             .timestamptz => .datetime,
             .numeric => .string,
@@ -80,7 +80,7 @@ pub const Value = union(enum) {
     text: []const u8,
     bytea: []const u8,
     json: []const u8,
-    uuid: [16]u8,
+    uuid: []const u8,
     timestamp: i64,
     numeric: []const u8,
     unknown: struct {
@@ -118,10 +118,11 @@ pub const Value = union(enum) {
             },
             .json => |v| try writer.writeAll(v), // Already valid JSON
             .uuid => |v| {
-                try writer.writeByte('"');
-                const hex = uuidToHex(v);
-                try writer.writeAll(&hex);
-                try writer.writeByte('"');
+                // try writer.writeByte('"');
+                // const hex = uuidToHex(v);
+                // try writer.writeAll(&hex);
+                // try writer.writeByte('"');
+                std.json.stringify(v, .{}, writer);
             },
             .timestamp => |v| {
                 try writer.writeByte('"');
@@ -174,7 +175,7 @@ pub const Value = union(enum) {
             .string => |v| blk: {
                 if (type_hint) |hint| {
                     break :blk switch (hint) {
-                        .uuid => .{ .uuid = try parseUuid(v) },
+                        .uuid => .{ .uuid = try allocator.dupe(u8, v) },
                         .bytea => .{ .bytea = try decodeBase64(allocator, v) },
                         .timestamp, .timestamptz => .{ .timestamp = try parseTimestamp(v) },
                         .numeric => .{ .numeric = try allocator.dupe(u8, v) },
@@ -184,7 +185,7 @@ pub const Value = union(enum) {
                 }
                 // Without hint, try to detect
                 if (v.len == 36 and isUuidFormat(v)) {
-                    break :blk .{ .uuid = try parseUuid(v) };
+                    break :blk .{ .uuid = try allocator.dupe(u8, v) };
                 }
                 break :blk .{ .text = try allocator.dupe(u8, v) };
             },

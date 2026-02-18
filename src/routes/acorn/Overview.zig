@@ -28,6 +28,7 @@ const Column = Opaque.Column;
 const Action = Opaque.Action;
 const SchemaPanel = @import("SchemaPanel.zig");
 const Toast = Opaque.Toast;
+const ProgressBar = Opaque.ProgressBar;
 
 // ============================================================================
 // DATA TYPES
@@ -160,6 +161,7 @@ var bandwidth_chart: Chart = undefined;
 var latency_chart: Chart = undefined;
 var middleware_chart: Chart = undefined;
 var fast_data_transfer_chart: Chart = undefined;
+var memory_chart: Chart = undefined;
 
 const http_requests = [_]Chart.Point{
     Chart.Point{ .x = 1, .stack = &.{ .{ .value = 52, .color = get_color }, .{ .value = 11, .color = post_color }, .{ .value = 9, .color = patch_color } } },
@@ -570,12 +572,49 @@ var routes = [_]Route{
     .{ .id = "b3ab0c88-7f37-4b4d-8796-e889f1a3d15a", .url = "https://github.com/vic-augustrokx-nellemann/tether-website", .total = 1.2 },
 };
 
+var progress_bar: ProgressBar = undefined;
+
+const TimeRange = enum {
+    today,
+    last_7d,
+    last_30d,
+    last_90d,
+    custom,
+
+    pub fn label(self: TimeRange) []const u8 {
+        return switch (self) {
+            .today => "Today",
+            .last_7d => "Last 7 days",
+            .last_30d => "Last 30 days",
+            .last_90d => "Last 90 days",
+            .custom => "Custom",
+        };
+    }
+};
+
+const Environment = enum {
+    production,
+    staging,
+    development,
+};
+
+var time_range_select: Opaque.Select(TimeRange) = undefined;
+var select_environment: Opaque.Select(Environment) = undefined;
+
 pub fn init() void {
     Vapor.Page(.{ .route = "/overview" }, render, null);
     const chart_color: Vapor.Types.Color = .transparentize(.palette(.text_color), 0.1);
     initSampleData();
     SchemaPanel.fetchScehmasDetails();
     const width: f32 = Vapor.lib.browser_width;
+
+    progress_bar = ProgressBar.init(Vapor.arena(.persist), .{
+        .width = @intFromFloat(width * 0.12),
+        .height = 6,
+        .color = .palette(.tint),
+        .background = .transparentize(.palette(.text_color), 0.1),
+    });
+    progress_bar.setProgress(0.5);
 
     // const shadow_color: Vapor.Types.Color = .transparentize(.palette(.tint), 0.3);
     // const hovered_color: Vapor.Types.Color = .hex("#222160");
@@ -595,7 +634,7 @@ pub fn init() void {
         .palette = .{ .colors = &.{ "#6366f1", "#10b981", "#f59e0b" } },
     });
     rest_chart.addSeries(.bar, "REST", &rest_requests, series_options) catch unreachable;
-    rest_chart.build() catch unreachable;
+    // rest_chart.build() catch unreachable;
 
     auth_chart = .init(Vapor.arena(.persist), .{
         .height = 220,
@@ -604,7 +643,7 @@ pub fn init() void {
         .palette = .{ .colors = &.{ "#6366f1", "#10b981", "#f59e0b" } },
     });
     auth_chart.addSeries(.bar, "Auth", &auth_requests, series_options) catch unreachable;
-    auth_chart.build() catch unreachable;
+    // auth_chart.build() catch unreachable;
 
     storage_chart = .init(Vapor.arena(.persist), .{
         .height = 220,
@@ -613,7 +652,7 @@ pub fn init() void {
         .palette = .{ .colors = &.{ "#6366f1", "#10b981", "#f59e0b" } },
     });
     storage_chart.addSeries(.bar, "Storage", &storage_requests, series_options) catch unreachable;
-    storage_chart.build() catch unreachable;
+    // storage_chart.build() catch unreachable;
 
     error_chart = .init(Vapor.arena(.persist), .{
         .height = 220,
@@ -622,7 +661,7 @@ pub fn init() void {
         .palette = .{ .colors = &.{ "#6366f1", "#10b981", "#f59e0b" } },
     });
     error_chart.addSeries(.bar, "Error", &error_requests, series_options) catch unreachable;
-    error_chart.build() catch unreachable;
+    // error_chart.build() catch unreachable;
 
     http_chart = .init(Vapor.arena(.persist), .{
         .height = 320,
@@ -648,14 +687,13 @@ pub fn init() void {
         },
     });
 
-    http_chart.build() catch unreachable;
+    // http_chart.build() catch unreachable;
 
     response_times_chart = .init(Vapor.arena(.persist), .{
         .height = 320,
         .width = @intFromFloat(width * 0.9),
-        .show_bottom_line = true,
         .show_line = true,
-        .margin = .{ .top = 0, .bottom = 0 },
+        .margin = .{ .bottom = 0 },
     });
 
     response_times_chart.addSeries(.line, "GET", &api_response_time, .{
@@ -687,15 +725,28 @@ pub fn init() void {
     }) catch unreachable;
 
     response_times_chart.addSeries(.line, "WORKER", &worker_response_time, .{
-        .color = worker_color,
+        .color = .hex("#ff990a"),
         .bar_radius = 0,
         .show_dots = false,
         .stroke_width = 2,
     }) catch unreachable;
 
     response_times_chart.xAxis(.{ .tick_count = 12, .show_axis_line = false, .show_axis_ticks = false });
-    response_times_chart.yAxis(.{ .tick_count = 5, .show_axis_line = false });
-    response_times_chart.build() catch unreachable;
+    response_times_chart.yAxis(.{ .tick_count = 10, .show_axis_line = false });
+    response_times_chart.legend(.{
+        .position = .top_right,
+        .direction = .row,
+        .text_color = .palette(.text_color),
+    });
+    // response_times_chart.build() catch unreachable;
+
+    memory_chart = Chart.init(Vapor.arena(.persist), .{
+        .height = 42,
+        .width = @intFromFloat(width * 0.12),
+        .margin = .{ .top = 0, .bottom = 0, .left = 0, .right = 0 }, // Defaults
+    });
+    memory_chart.addSeries(.bar, "Memory", &error_requests, .{ .color = .palette(.text_color) }) catch unreachable;
+    // memory_chart.build() catch unreachable;
 
     const x_config = Chart.AxisConfig{
         .label = "",
@@ -707,8 +758,8 @@ pub fn init() void {
     };
 
     const config = Chart.Config{
-        .height = 200,
-        .width = @intFromFloat(width * 0.40),
+        .height = 160,
+        .width = @intFromFloat(width * 0.29),
         .show_bottom_line = true,
         .show_line = true,
         .margin = .{ .top = 0, .bottom = 0 },
@@ -732,7 +783,7 @@ pub fn init() void {
 
     bandwidth_chart.xAxis(x_config);
     bandwidth_chart.yAxis(.{ .label = "Requests", .tick_count = 2, .show_axis_line = false });
-    bandwidth_chart.build() catch unreachable;
+    // bandwidth_chart.build() catch unreachable;
 
     latency_chart = .init(Vapor.arena(.persist), config);
 
@@ -745,7 +796,7 @@ pub fn init() void {
 
     latency_chart.xAxis(x_config);
     latency_chart.yAxis(.{ .label = "Requests", .tick_count = 3, .show_axis_line = false });
-    latency_chart.build() catch unreachable;
+    // latency_chart.build() catch unreachable;
 
     middleware_chart = .init(Vapor.arena(.persist), config);
 
@@ -759,7 +810,7 @@ pub fn init() void {
     middleware_chart.xAxis(x_config);
     middleware_chart.yAxis(.{ .label = "Requests", .tick_count = 2, .show_axis_line = false });
 
-    middleware_chart.build() catch unreachable;
+    // middleware_chart.build() catch unreachable;
 
     fast_data_transfer_chart = .init(Vapor.arena(.persist), config);
 
@@ -773,9 +824,32 @@ pub fn init() void {
     fast_data_transfer_chart.xAxis(x_config);
     fast_data_transfer_chart.yAxis(.{ .label = "Requests", .tick_count = 2, .show_axis_line = false });
 
-    fast_data_transfer_chart.build() catch unreachable;
+    // fast_data_transfer_chart.build() catch unreachable;
 
     routes_table.init(&routes);
+
+    time_range_select = .fromItems(&.{
+        .{ .value = .last_7d, .label = "Last 7 days" },
+        .{ .value = .last_30d, .label = "Last 30 days" },
+        .{ .value = .last_90d, .label = "Last 90 days" },
+        .{ .value = .custom, .label = "Custom Range" },
+    });
+    time_range_select.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
+    time_range_select.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    time_range_select.shadow = .{ .color = .transparent };
+    time_range_select.height = .px(32);
+    time_range_select.trigger = "Time Range";
+
+    select_environment = .fromItems(&.{
+        .{ .value = .production, .label = "Production" },
+        .{ .value = .staging, .label = "Staging" },
+        .{ .value = .development, .label = "Development" },
+    });
+    select_environment.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
+    select_environment.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    select_environment.shadow = .{ .color = .transparent };
+    select_environment.height = .px(32);
+    select_environment.trigger = "Environment";
 }
 
 // Import UI Components
@@ -788,6 +862,7 @@ fn Panel(title: []const u8, description: []const u8, chart: *Chart, icon: *const
         .spacing(12)
         // .background(.hex("#fbfbfc"))
         .border(.sharp(.tblr(1, 1, 1, 1), .palette(.text_color)))
+        .borderStyle(.dashed)
         // .newShadow(Vapor.Types.NewShadow.init()
         //     .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.1)))
         .children({
@@ -861,35 +936,37 @@ fn DatabaseDetails() void {
             .wrap(.wrap)
             .spacing(32)
             .children({
-            var itr = SchemaPanel.schema_details.iterator();
-            while (itr.next()) |entry| {
-                const table_name = entry.key_ptr.*;
-                const table_schema = entry.value_ptr;
-                Stack()
-                    .padding(.all(8))
-                    .children({
-                    Box()
-                        .layout(.left_center)
-                        .spacing(4)
-                        .items(.{
-                        Icon(.database)
-                            .font(18, 100, .palette(.text_color)),
-                        Text(table_name)
-                            .font(18, 100, .palette(.text_color)),
-                    });
-                    for (table_schema.rows.items) |row| {
-                        Box().pl(22)
-                            .width(.percent(100))
+            if (SchemaPanel.schema_details) |sc| {
+                var itr = sc.iterator();
+                while (itr.next()) |entry| {
+                    const table_name = entry.key_ptr.*;
+                    const table_schema = entry.value_ptr;
+                    Stack()
+                        .padding(.all(8))
+                        .children({
+                        Box()
                             .layout(.left_center)
-                            .spacing(8)
+                            .spacing(4)
                             .items(.{
-                            Vapor.TextFmt("{s}:", .{toUpperReplaceUnderScore(row.name)})
-                                .font(16, 100, .palette(.text_color)),
-                            Text(row.value)
-                                .font(16, 100, .palette(.text_color)),
+                            Icon(.database)
+                                .font(18, 100, .palette(.text_color)),
+                            Text(table_name)
+                                .font(18, 100, .palette(.text_color)),
                         });
-                    }
-                });
+                        for (table_schema.rows.items) |row| {
+                            Box().pl(22)
+                                .width(.percent(100))
+                                .layout(.left_center)
+                                .spacing(8)
+                                .items(.{
+                                Vapor.TextFmt("{s}:", .{toUpperReplaceUnderScore(row.name)})
+                                    .font(16, 100, .palette(.text_color)),
+                                Text(row.value)
+                                    .font(16, 100, .palette(.text_color)),
+                            });
+                        }
+                    });
+                }
             }
         });
     });
@@ -898,19 +975,19 @@ fn DatabaseDetails() void {
 fn SlowQueries() void {
     Stack()
         .width(.expand)
-        .height(.percent(80))
+        .height(.percent(40))
         .spacing(16)
         .layout(.top_left)
         .pos(.relative)
         .children({
-        Text("Request Logs")
+        Text("Critcial Queries")
             .font(16, 300, .palette(.text_color))
             .end();
         Stack()
             .width(.expand)
             .height(.expand)
             .padding(.tblr(12, 48, 8, 8))
-            .spacing(4)
+            .spacing(8)
             .scroll(.scroll_y())
             .children({
             for (0..16) |_| {
@@ -919,15 +996,18 @@ fn SlowQueries() void {
                     .padding(.xy(12, 10))
                     .border(.simple(.palette(.text_color)))
                     .duration(100)
-                    .hover(.{ .transform = .scaleDecimal(1.01) })
+                    .hover(.{
+                        .transform = .translate(-4, -4, .px),
+                        .shadow = .card(.palette(.text_color)),
+                    })
                     .layout(.left_center)
                     .spacing(12)
                     .items(.{
                     Icon(.sign_turn_slight_right)
-                        .font(14, 100, .palette(.text_color)),
+                        .fontSize(16),
                     Text("insert into public.children (child_id,first_name,date_of_birth,sex,birth_weight,birth_length,number_of_older_siblings,name_of_other_parent,hub_id,date_of_registry,mom_id,code) select child_id,first_name,date_of_birth,sex,birth_weight,birth_length,number_of_older_siblings,name_of_other_parent,hub_id,date_of_registry,mom_id,code from jsonb_populate_recordset($1::public.children, $2)")
                         .ellipsis(.dot)
-                        .font(14, 100, .palette(.text_color)),
+                        .font(14, 300, null),
                 });
             }
         });
@@ -1067,14 +1147,14 @@ fn showDetailSheet(_: *ErrorRequest) void {}
 fn RequestLogs() void {
     Stack()
         .width(.percent(100))
-        .padding(.all(28))
-        .height(.percent(50))
+        .height(.expand)
+        .padding(.xy(0, 28))
         .spacing(8)
         .layout(.x_even_center)
         .pos(.relative)
         .children({
-        Text("Request Logs")
-            .font(16, 300, .palette(.text_color))
+        Text("Critical Logs")
+            .font(14, 100, .palette(.text_color))
             .end();
         Stack()
             .width(.expand)
@@ -1088,7 +1168,7 @@ fn RequestLogs() void {
 
                 Box()
                     .width(.expand)
-                    .border(.simple(.palette(.border_color_light)))
+                    .border(.simple(.palette(.text_color)))
                     .padding(.xy(10, 8))
                     .spacing(8)
                     .wrap(.wrap)
@@ -1105,10 +1185,10 @@ fn RequestLogs() void {
                             .spacing(6)
                             .items(.{
                             // Status dot
-                            Vapor.Spacer(8)
-                                .radius(.all(4))
-                                .background(.{ .color = entry.severity.color() })
-                                .size(.square_px(8)),
+                            // Vapor.Spacer(8)
+                            //     .radius(.all(2))
+                            //     .background(.{ .color = entry.severity.color() })
+                            //     .size(.square_px(8)),
                             Text(entry.severity.label())
                                 .font(12, 300, .palette(.text_color)),
                             Text(entry.url)
@@ -1199,69 +1279,90 @@ fn RequestLogs() void {
     });
 }
 
+fn ChartPanel(title: []const u8, sub_title: []const u8, requests_count: f32, chart: *Chart) void {
+    Stack()
+        .width(.percent(50))
+        .layout(.left_center)
+        .border(.simple(.palette(.text_color)))
+        .borderStyle(.dashed)
+        .padding(.all(16))
+        .items(.{
+        Text(title).font(20, 600, .palette(.text_color)),
+        Text(sub_title).font(14, 300, .palette(.text_color)),
+        TextFmt("{d:.2}K", .{requests_count}).font(14, 600, .palette(.text_color)),
+        chart.render(),
+    });
+}
+
 fn Metrics() void {
     Stack()
         .width(.percent(100))
         .padding(.all(28))
-        .height(.percent(80))
+        .height(.percent(100))
         .spacing(8)
         .layout(.x_even_center)
         .pos(.relative)
         .children({
         Text("Metrics")
-            .font(16, 300, .palette(.text_color))
+            .fontFamily("Bruno Ace")
+            .font(28, 300, .palette(.text_color))
+            .border(.bottom(1, .palette(.border_color_light)))
             .end();
         Box()
             .width(.percent(100))
             .height(.expand)
             .padding(.vertical(12))
-            .layout(.x_even_center)
-            .wrap(.wrap)
+            .layout(.top_center)
             .spacing(32)
+            .padding(.vertical(16))
             .children({
-            Stack()
-                .width(.percent(48))
-                .layout(.left_center)
-                .border(.simple(.palette(.border_color_light)))
-                .padding(.all(16))
-                .items(.{
-                Text("Bandwidth Requests").font(16, 600, .palette(.text_color)),
-                Text("Invocations").font(14, 300, .palette(.text_color)),
-                TextFmt("{d:.2}K", .{@as(f32, @floatFromInt(api_response_time.len)) / 1000}).font(14, 600, .palette(.text_color)),
-                bandwidth_chart.render(),
-            });
-            Stack()
-                .width(.percent(48))
-                .layout(.left_center)
-                .border(.simple(.palette(.border_color_light)))
-                .padding(.all(16))
-                .items(.{
-                Text("Latency Requests").font(16, 600, .palette(.text_color)),
-                Text("Invocations").font(14, 300, .palette(.text_color)),
-                TextFmt("{d:.2}K", .{@as(f32, @floatFromInt(auth_response_time.len)) / 1000}).font(14, 600, .palette(.text_color)),
-                latency_chart.render(),
-            });
-            Stack()
-                .width(.percent(48))
-                .layout(.left_center)
-                .border(.simple(.palette(.border_color_light)))
-                .padding(.all(16))
-                .items(.{
-                Text("Middleware Requests").font(16, 600, .palette(.text_color)),
-                Text("Invocations").font(14, 300, .palette(.text_color)),
-                TextFmt("{d:.2}K", .{@as(f32, @floatFromInt(worker_response_time.len)) / 1000}).font(14, 600, .palette(.text_color)),
-                middleware_chart.render(),
-            });
-            Stack()
-                .width(.percent(48))
-                .layout(.left_center)
-                .border(.simple(.palette(.border_color_light)))
-                .padding(.all(16))
-                .items(.{
-                Text("Fast Data Transfer").font(16, 600, .palette(.text_color)),
-                Text("Invocations").font(14, 300, .palette(.text_color)),
-                TextFmt("{d:.2}K", .{@as(f32, @floatFromInt(api_response_time.len)) / 1000}).font(14, 600, .palette(.text_color)),
-                fast_data_transfer_chart.render(),
+            Box()
+                .width(.percent(100))
+                .wrap(.wrap)
+                .spacing(16)
+                .columns(2)
+                .children({
+                Box()
+                    .width(.percent(100))
+                    .layout(.x_between_center)
+                    .spacing(8)
+                    .children({
+                    Text("Requests").font(18, 300, .palette(.text_color)).end();
+                    Box().width(.percent(30)).spacing(8).children({
+                        select_environment.render();
+                        time_range_select.render();
+                    });
+                });
+                ChartPanel("Requests", "Invocations", @as(f32, @floatFromInt(api_response_time.len)) / 1000.0, &bandwidth_chart);
+                ChartPanel("Latency", "Invocations", @as(f32, @floatFromInt(auth_response_time.len)) / 1000.0, &latency_chart);
+                ChartPanel("Middleware", "Invocations", @as(f32, @floatFromInt(worker_response_time.len)) / 1000.0, &middleware_chart);
+                ChartPanel("Fast Data Transfer", "Invocations", @as(f32, @floatFromInt(worker_response_time.len)) / 1000.0, &fast_data_transfer_chart);
+                const width: Vapor.Types.Sizing = .percent(50 / 4);
+                Box()
+                    .width(.percent(100))
+                    .layout(.x_between_center)
+                    .spacing(8)
+                    // .border(.simple(.palette(.text_color)))
+                    // .shadow(.{ .top = 4, .left = 4, .blur = 0, .color = .palette(.text_color) })
+                    .children({
+                    Stack().width(.percent(100)).children({
+                        Box().width(.expand).background(.palette(.text_color)).padding(.all(8)).spacing(8).items(.{
+                            Text("Service").font(18, 300, .palette(.background)).width(.percent(50)),
+                            Text("Requests").font(18, 300, .palette(.background)).width(width),
+                            Text("Transfer In").font(18, 300, .palette(.background)).width(width),
+                            Text("Transfer Out").font(18, 300, .palette(.background)).width(width),
+                            Text("Total Transfer").font(18, 300, .palette(.background)).width(width),
+                        });
+
+                        Box().width(.expand).padding(.all(8)).spacing(8).border(.simple(.palette(.text_color))).items(.{
+                            Text("Tranquil").font(18, 300, .palette(.text_color)).width(.percent(50)),
+                            TextFmt("{d:.2}K", .{1.4}).font(16, 100, .palette(.text_color)).width(width),
+                            TextFmt("{d:.2}MB", .{1.4}).font(16, 100, .palette(.text_color)).width(width),
+                            TextFmt("{d:.2}MB", .{1.4}).font(16, 100, .palette(.text_color)).width(width),
+                            TextFmt("{d:.2}MB", .{1.4}).font(16, 100, .palette(.text_color)).width(width),
+                        });
+                    });
+                });
             });
         });
     });
@@ -1310,9 +1411,19 @@ const Status = enum {
 };
 
 fn StatusBox(status: Status) void {
-    Box().layout(.left_center).width(.percent(45)).spacing(16).items(.{
-        Box().size(.px(72)).layout(.center).border(.simple(.palette(.text_color))).items(.{
-            Icon(status.icon()).font(24, 300, .palette(.text_color)),
+    Box()
+        .layout(.left_center).width(.percent(45)).spacing(16).items(.{
+        Box()
+            .duration(100)
+            .hover(.{
+                .shadow = .{ .top = 8, .left = 8, .blur = 0, .color = .palette(.tint) },
+                .border = .simple(.palette(.tint)),
+                .text_color = .palette(.tint),
+                .transform = .translate(-4, -4, .px),
+            })
+            .shadow(.card(.palette(.text_color)))
+            .size(.px(72)).layout(.center).border(.simple(.palette(.text_color))).items(.{
+            Icon(status.icon()).font(24, 300, null),
         }),
         Stack().items(.{
             Text(status.title()).font(16, 300, .palette(.light_text)),
@@ -1398,7 +1509,11 @@ pub fn render() void {
                     .width(.percent(50))
                     .spacing(8)
                     .items(.{
-                    Text("Tranquil").font(42, 300, .palette(.text_color)),
+                    Text("Tranquil")
+                        .animationEnter("text-glitch-chromatic")
+                        .fontFamily("Bruno Ace")
+                        // .inlineStyle("-webkit-text-stroke: 10px black;", .{})
+                        .font(52, 100, .palette(.text_color)),
                     Tooltip.create(.{
                         .position = .bottom_left,
                         .stroke_color = .transparent,
@@ -1425,6 +1540,7 @@ pub fn render() void {
                 Stack()
                     .width(.percent(100))
                     .height(.percent(100))
+                    // .layer(.line(8, 14, .diagonal_up, .palette(.text_color)))
                     .layer(.dot(2, 12, .hex("#222160")))
                     .layout(.center)
                     .items(.{
@@ -1470,10 +1586,10 @@ pub fn render() void {
                 .spacing(8)
                 .children({
                 const databse_description = Vapor.fmtln("{d}", .{2093});
-                Panel("API Response", databse_description, &rest_chart, .database);
+                Panel("API Response", databse_description, &rest_chart, .broadcast);
 
                 const auth_description = Vapor.fmtln("{d}", .{343});
-                Panel("Active Connections", auth_description, &auth_chart, .lock);
+                Panel("Active Connections", auth_description, &auth_chart, .activity);
 
                 const storage_description = Vapor.fmtln("{d}", .{3300});
                 Panel("Storage Requests", storage_description, &storage_chart, .database);
@@ -1487,8 +1603,6 @@ pub fn render() void {
 
         // Count();
 
-        RequestLogs();
-
         Stack()
             .width(.percent(100))
             .padding(.all(28))
@@ -1497,10 +1611,6 @@ pub fn render() void {
             .layout(.x_even_center)
             .pos(.relative)
             .children({
-            Text("API Activity")
-                .font(16, 300, .palette(.text_color))
-                .end();
-
             Box()
                 .width(.percent(100))
                 .height(.percent(100))
@@ -1511,57 +1621,47 @@ pub fn render() void {
                     .width(.percent(100))
                     .height(.percent(100))
                     .layout(.y_even_center)
+                    .spacing(16)
                     .children({
                     Stack()
                         .layout(.left_center)
+                        .width(.percent(100))
                         .spacing(2)
                         .children({
                         Text("RESPONSE Times by Method")
-                            .font(16, 300, Theme.text)
+                            .font(22, 300, Theme.text)
                             .end();
                         response_times_chart.render();
                     });
-                    Stack()
-                        .layout(.left_center)
-                        .spacing(2)
+                    Box()
+                        .width(.percent(100))
+                        .spacing(32)
                         .children({
-                        Text("HTTP Traffic by Method")
-                            .font(16, 300, Theme.text)
-                            .end();
-                        http_chart.render();
+                        SlowQueries();
+                        // DatabaseDetails();
                     });
+                    // Stack()
+                    //     .layout(.left_center)
+                    //     .width(.percent(100))
+                    //     .spacing(2)
+                    //     .children({
+                    //     Text("HTTP Traffic by Method")
+                    //         .font(22, 300, Theme.text)
+                    //         .end();
+                    //     http_chart.render();
+                    // });
                 });
             });
         });
-        Box()
-            .width(.percent(100))
-            .height(.px(512))
-            .layout(.center)
-            .spacing(32)
-            .children({
-            DatabaseDetails();
-            SlowQueries();
-        });
+        // Box()
+        //     .width(.percent(100))
+        //     .height(.px(512))
+        //     .layout(.center)
+        //     .spacing(32)
+        //     .children({
+        //     DatabaseDetails();
+        //     SlowQueries();
+        // });
         Vapor.Spacer(64).end();
-
-        Stack()
-            .width(.percent(100))
-            .layout(.top_left)
-            .spacing(16)
-            .border(.round(.palette(.border_color_light), .all(12)))
-            .children({
-            Stack()
-                .background(.transparentize(.palette(.border_color_light), 0.3))
-                .width(.percent(100))
-                .padding(.all(8))
-                .border(.bottom(1, .palette(.border_color_light)))
-                .radius(.toplr(10, 10))
-                .children({
-                Text("Top Routes Hit")
-                    .font(16, 300, Theme.text)
-                    .end();
-            });
-            // routes_table.render();
-        });
     });
 }

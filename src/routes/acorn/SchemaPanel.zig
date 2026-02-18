@@ -26,8 +26,8 @@ const SchemaDetails = struct {
 
 // ── State ────────────────────────────────────────────────────────────
 
-pub var schemas: std.StringHashMap(Schema) = undefined;
-pub var schema_details: std.StringHashMap(SchemaDetails) = undefined;
+pub var schemas: ?std.StringHashMap(Schema) = null;
+pub var schema_details: ?std.StringHashMap(SchemaDetails) = null;
 
 // ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -46,11 +46,12 @@ pub fn fetchSchemas() void {
 fn handleResponse(response: Vapor.Kit.Response) void {
     switch (response) {
         .Ok => |resp| handleSuccess(resp),
-        .Err => |resp| std.log.err("Failed to fetch schemas: {any}", .{resp}),
+        .Err => |resp| std.log.err("Failed to fetch schemas: {s} {s} {s}", .{ resp.error_name, resp.message, resp.body }),
     }
 }
 
-fn handleSuccess(resp: anytype) void {
+fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
+    var sc = schemas orelse return;
     const allocator = Vapor.arena(.persist);
 
     var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
@@ -64,12 +65,12 @@ fn handleSuccess(resp: anytype) void {
         for (row, 0..) |val, col_idx| {
             const col_name = result.columns[col_idx].name;
             if (std.mem.eql(u8, col_name, "table_name")) {
-                schema = schemas.getPtr(val.text) orelse blk: {
-                    schemas.put(
+                schema = sc.getPtr(val.text) orelse blk: {
+                    sc.put(
                         Vapor.dupe(val.text, .persist),
                         Schema{ .rows = Vapor.Array(Column).init(allocator) },
                     ) catch unreachable;
-                    break :blk schemas.getPtr(val.text) orelse unreachable;
+                    break :blk sc.getPtr(val.text) orelse unreachable;
                 };
                 continue;
             }
@@ -84,6 +85,7 @@ fn handleSuccess(resp: anytype) void {
             }
         }
     }
+    schemas = sc;
 }
 
 pub fn fetchScehmasDetails() void {
@@ -96,11 +98,12 @@ pub fn fetchScehmasDetails() void {
 fn handleDetailsResponse(response: Vapor.Kit.Response) void {
     switch (response) {
         .Ok => |resp| handleDetailsSuccess(resp),
-        .Err => |resp| std.log.err("Failed to fetch schemas: {any}", .{resp}),
+        .Err => |resp| std.log.err("Failjd to Detailed Schemas schemas: {s} {s}", .{ resp.error_name, resp.message }),
     }
 }
 
-fn handleDetailsSuccess(resp: anytype) void {
+fn handleDetailsSuccess(resp: Vapor.Kit.OkResponse) void {
+    var sc_details = schema_details orelse return;
     const allocator = Vapor.arena(.persist);
 
     var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
@@ -108,38 +111,31 @@ fn handleDetailsSuccess(resp: anytype) void {
         return;
     };
     defer result.deinit(allocator);
-    std.log.info("result {s}", .{resp.body});
 
     var schema: *SchemaDetails = undefined;
     for (result.rows) |row| {
         for (row, 0..) |val, col_idx| {
             const col_name = result.columns[col_idx].name;
             if (std.mem.eql(u8, col_name, "table_name")) {
-                schema = schema_details.getPtr(val.text) orelse blk: {
-                    schema_details.put(
+                schema = sc_details.getPtr(val.text) orelse blk: {
+                    sc_details.put(
                         Vapor.dupe(val.text, .persist),
                         SchemaDetails{ .rows = Vapor.Array(Column).init(allocator) },
                     ) catch unreachable;
-                    break :blk schema_details.getPtr(val.text) orelse unreachable;
+                    break :blk sc_details.getPtr(val.text) orelse unreachable;
                 };
                 continue;
             }
             if (std.mem.eql(u8, col_name, "estimated_row_count") or std.mem.eql(u8, col_name, "total_size") or std.mem.eql(u8, col_name, "index_size") or std.mem.eql(u8, col_name, "table_size") or std.mem.eql(u8, col_name, "column_count")) {
-                std.log.info("col_name {s} {d}", .{ col_name, val.int8 });
                 schema.rows.append(.{
                     .name = Vapor.dupe(col_name, .persist),
                     .type = "bigint",
                     .value = val.int8,
                 }) catch unreachable;
             }
-            // if (std.mem.eql(u8, col_name, "data_type")) {
-            //     schema.rows.items[schema.rows.items.len - 1].type = Vapor.dupe(val.text, .persist);
-            // }
-            // if (std.mem.eql(u8, col_name, "estimated_row_count")) {
-            //     schema.rows.items[schema.rows.items.len - 1].default = Vapor.dupe(val.text, .persist);
-            // }
         }
     }
+    schema_details = sc_details;
 }
 
 // ── Toggle ───────────────────────────────────────────────────────────
@@ -151,7 +147,8 @@ fn toggleSchema(schema: *Schema) void {
 // ── Render ───────────────────────────────────────────────────────────
 
 pub fn render() void {
-    var itr = schemas.iterator();
+    const sc = schemas orelse return;
+    var itr = sc.iterator();
     while (itr.next()) |entry| {
         const table_name = entry.key_ptr.*;
         const table_schema = entry.value_ptr;

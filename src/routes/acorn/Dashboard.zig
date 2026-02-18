@@ -165,7 +165,7 @@ pub const AnalyticsEvent = struct {
 // STATE
 // ============================================================================
 
-var selected_nav: NavItem = .dashboard;
+var selected_nav: NavItem = .overview;
 var selected_time_range: TimeRange = .last_7d;
 var show_detail_sheet: bool = false;
 var selected_exception: ?*const Exception = null;
@@ -178,46 +178,58 @@ var chart_type: ChartType = .revenue;
 
 const NavItem = enum {
     overview,
-    dashboard,
-    exceptions,
-    analytics,
+    // dashboard,
+    errors,
+    // analytics,
     database,
     router,
     sql_editor,
+    profiles,
+    tables,
+    insights,
 
     pub fn label(self: NavItem) []const u8 {
         return switch (self) {
             .overview => "Overview",
-            .dashboard => "Dashboard",
-            .exceptions => "Exceptions",
-            .analytics => "Traces",
+            // .dashboard => "Dashboard",
+            .errors => "Errors",
+            // .analytics => "Traces",
             .database => "Database",
             .router => "Router",
             .sql_editor => "Sql Editor",
+            .profiles => "Profiles",
+            .tables => "Tables",
+            .insights => "Insights",
         };
     }
 
     pub fn route(self: NavItem) []const u8 {
         return switch (self) {
             .overview => "/overview",
-            .dashboard => "/dashboard",
-            .exceptions => "/projects",
-            .analytics => "/routes",
+            // .dashboard => "/dashboard",
+            .errors => "/errors",
+            // .analytics => "/routes",
             .database => "/database",
             .router => "/router",
             .sql_editor => "/sql_editor",
+            .profiles => "/profiles",
+            .tables => "/tables",
+            .insights => "/insights",
         };
     }
 
     pub fn icon(self: NavItem) *const Vapor.IconTokens {
         return switch (self) {
-            .overview => .speedometer2,
-            .dashboard => .grid_3x3,
-            .exceptions => .credit_card,
-            .analytics => .bar_chart_line,
+            .overview => .camera2,
+            // .dashboard => .grid_3x3,
+            .errors => .bar_chart_line,
+            // .analytics => .bar_chart_line,
             .database => .database,
-            .router => .gear,
+            .router => .router,
             .sql_editor => .braces,
+            .profiles => .lock,
+            .tables => .table,
+            .insights => .lightbulb,
         };
     }
 };
@@ -242,7 +254,7 @@ const TimeRange = enum {
 
 const ChartType = enum {
     revenue,
-    exceptions,
+    errors,
     database,
 };
 
@@ -250,10 +262,10 @@ const ChartType = enum {
 // COMPONENT INSTANCES
 // ============================================================================
 
-var exceptions_data: Vapor.Array(Exception) = undefined;
+var errors_data: Vapor.Array(Exception) = undefined;
 var traces_array: Vapor.Array(Trace) = undefined;
 var events_data: Vapor.Array(AnalyticsEvent) = undefined;
-var exceptions_table: ExceptionsTable = undefined;
+var errors_table: ErrorsTable = undefined;
 var traces_table: TracesTable = undefined;
 var revenue_chart: ChartEnhanced = undefined;
 var requests_chart: ChartEnhanced = undefined;
@@ -302,7 +314,7 @@ var menu_items = [_]MenuItem{
         .icon = .house,
     },
     MenuItem{
-        .title = "Exceptions",
+        .title = "Errors",
         .link = "/projects",
         .icon = .folder,
     },
@@ -463,7 +475,7 @@ fn userRender(exception: *Exception) void {
         .end();
 }
 
-const ExceptionsTable = Table(Exception, &exception_columns, .{
+const ErrorsTable = Table(Exception, &exception_columns, .{
     .actions = &[_]Action(Exception){
         .{ .label = "View", .on_action = handleViewException, .icon = .eye },
         .{ .label = "Report", .on_action = handleRefundException, .icon = .arrow_counterclockwise },
@@ -536,7 +548,7 @@ const shimmer = Animation.init("dashboard-shimmer")
 // ============================================================================
 
 fn initSampleData() void {
-    exceptions_data.appendSlice(data) catch |err| Vapor.printErr("Failed to append exceptions: {any}", .{err});
+    errors_data.appendSlice(data) catch |err| Vapor.printErr("Failed to append errors: {any}", .{err});
     traces_array.appendSlice(traces_data) catch |err| Vapor.printErr("Failed to append traces: {any}", .{err});
 }
 
@@ -556,7 +568,7 @@ const revenue_points = [_]ChartEnhanced.Point{
     .{ .x = 12, .y = 35400 },
 };
 
-const exceptions_points = [_]ChartEnhanced.Point{
+const errors_points = [_]ChartEnhanced.Point{
     .{ .x = 1, .y = 1450 },
     .{ .x = 2, .y = 18900 },
     .{ .x = 3, .y = 1670 },
@@ -770,7 +782,6 @@ fn selectNav(item: NavItem) void {
     Vapor.Kit.navigate(item.route());
     Vapor.lib.store("selected_nav", @tagName(item));
     selected_nav = item;
-    std.log.info("selected_nav {s}", .{@tagName(item)});
     is_hovered = true;
 }
 
@@ -827,7 +838,7 @@ fn handleRefresh() void {
 
 fn onSearch(evt: *Vapor.Event) void {
     std.log.info("onSearch", .{});
-    exceptions_table.onSearch(evt.text(), 0);
+    errors_table.onSearch(evt.text(), 0);
 }
 
 // ============================================================================
@@ -861,17 +872,17 @@ pub fn init() void {
     shimmer.build();
 
     // Initialize data
-    exceptions_data = Vapor.array(Exception, .persist);
+    errors_data = Vapor.array(Exception, .persist);
     events_data = Vapor.array(AnalyticsEvent, .persist);
     traces_array = Vapor.array(Trace, .persist);
     initSampleData();
 
     // Initialize table
-    exceptions_table.init(exceptions_data.items);
-    exceptions_table.on_select = handleTableSelect;
-    exceptions_table.row_background = Theme.row_background;
-    exceptions_table.row_border = .simple(.palette(.border_color_light));
-    exceptions_table.row_spacing = 4;
+    errors_table.init(errors_data.items);
+    errors_table.on_select = handleTableSelect;
+    errors_table.row_background = Theme.row_background;
+    errors_table.row_border = .simple(.palette(.border_color_light));
+    errors_table.row_spacing = 4;
 
     traces_table.init(traces_array.items);
     // traces_table.on_select = handleTableSelect;
@@ -884,7 +895,7 @@ pub fn init() void {
     });
 
     revenue_chart.addSeries(.line, "Revenue", &revenue_points, .{ .color = .palette(.text_color) }) catch unreachable;
-    revenue_chart.addSeries(.line, "Exceptions", &exceptions_points, .{ .color = .palette(.border_color_light) }) catch unreachable;
+    revenue_chart.addSeries(.line, "Errors", &errors_points, .{ .color = .palette(.border_color_light) }) catch unreachable;
     revenue_chart.xAxis(.{ .label = "Month", .tick_count = 12 });
     revenue_chart.yAxis(.{ .label = "", .tick_count = 6 });
     revenue_chart.legend(.{ .position = .top_left, .text_color = .palette(.text_color) });
@@ -1134,12 +1145,14 @@ fn onLeaveNav(_: *Vapor.Event) void {
 
 pub fn renderNavigation() void {
     const nav = Vapor.lib.getStore([]const u8, "selected_nav") orelse "dashboard";
-    selected_nav = std.meta.stringToEnum(NavItem, nav) orelse .dashboard;
+    selected_nav = std.meta.stringToEnum(NavItem, nav) orelse .overview;
 
     const sidebar_width: Vapor.Types.Sizing = if (sidebar.show_menu) .px(SIDEBAR_EXPANDED) else .px(SIDEBAR_COLLAPSED);
     Box()
-        .pos(.tl(.percent(0), .percent(0), .relative))
+        .pos(.tl(.percent(0), .percent(0), .fixed))
+        .zIndex(100)
         .width(sidebar_width)
+        .background(.palette(.background))
         .height(.percent(100))
         .transformOrigin(.left)
         .transition(.{ .properties = &.{ .transform, .width, .opacity, .padding }, .duration = 100, .timing = .easeInOut })
@@ -1450,6 +1463,12 @@ pub fn renderHeader() void {
                 }
             });
 
+            // Button(Vapor.lib.checkWasmMemory, .{}).children({
+            //     Text("Check Memory")
+            //         .fontSize(16)
+            //         .end();
+            // });
+
             // Refresh button
             Button(toggleLiveMode, .{})
                 .background(.palette(.background))
@@ -1730,7 +1749,7 @@ fn renderDashboardView() void {
             });
         });
 
-        // Exceptions section
+        // Errors section
         Box()
             .width(.percent(100))
             .padding(.all(24))
@@ -1743,11 +1762,11 @@ fn renderDashboardView() void {
                 Stack()
                     .spacing(4)
                     .children({
-                    Text("Exceptions")
+                    Text("Errors")
                         .font(18, 600, Theme.text)
                         .fontFamily("IBM Plex Mono,monospace")
                         .end();
-                    Text("Latest exceptions across all channels")
+                    Text("Latest errors across all channels")
                         .font(13, 400, Theme.text_muted)
                         .fontFamily("IBM Plex Mono,monospace")
                         .end();
@@ -1758,13 +1777,13 @@ fn renderDashboardView() void {
                     .width(.percent(30))
                     .spacing(12)
                     .children({
-                    Field.render(.{ .label = "Search Exceptions...", .value = .{ .string = &search_query }, .on_change = onSearch, .background = Theme.bg_base });
+                    Field.render(.{ .label = "Search Errors...", .value = .{ .string = &search_query }, .on_change = onSearch, .background = Theme.bg_base });
                     // Box()
                     //     .width(.px(140))
                     //     .children({
                     //     status_filter.renderPos(.bottom);
                     // });
-                    Button(selectNav, .{NavItem.exceptions})
+                    Button(selectNav, .{NavItem.errors})
                         .padding(.xy(14, 8))
                         .background(.palette(.tint))
                         .children({
@@ -1785,7 +1804,7 @@ fn renderDashboardView() void {
                 .layout(.top_center)
                 .layer(.grid(14, 1, .transparentizeHex(.black, 0.05)))
                 .children({
-                exceptions_table.render();
+                errors_table.render();
             });
         });
     });
@@ -1876,7 +1895,7 @@ fn renderFunnelStep(comptime name: []const u8, comptime value: []const u8, compt
     });
 }
 
-fn renderExceptionsView() void {
+fn renderErrorsView() void {
     Stack()
         .width(.percent(100))
         .height(.percent(100))
@@ -1889,7 +1908,7 @@ fn renderExceptionsView() void {
             .width(.percent(100))
             .layer(.grid(14, 1, .transparentizeHex(.black, 0.05)))
             .children({
-            // exceptions_table.render();
+            // errors_table.render();
         });
     });
 }
@@ -2124,7 +2143,7 @@ fn renderDetailRowFmt(comptime label: []const u8, comptime fmt: []const u8, args
 
 pub fn render() void {
     const nav = Vapor.lib.getStore([]const u8, "selected_nav") orelse "dashboard";
-    selected_nav = std.meta.stringToEnum(NavItem, nav) orelse .dashboard;
+    selected_nav = std.meta.stringToEnum(NavItem, nav) orelse .overview;
     // Box()
     //     .width(.percent(100))
     //     .height(.percent(100))
@@ -2153,7 +2172,7 @@ pub fn render() void {
         switch (selected_nav) {
             // .overview => Overview.render(),
             // .dashboard => renderDashboardView(),
-            // .exceptions => renderExceptionsView(),
+            // .errors => renderErrorsView(),
             // .analytics => renderAnalyticsView(),
             // .database => renderCustomersView(),
             // .database => Database.render(),

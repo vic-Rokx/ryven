@@ -76,13 +76,117 @@ pub fn throttle(delay: i64) bool {
 fn onChange(self: *JsonEditor, evt: *Vapor.Event) void {
     if (throttle(60)) return;
     self.text = evt.text();
-    self.parse();
+    self.recompile();
     if (self.on_change) |callback| callback(evt);
 }
 
 pub fn parse(self: *JsonEditor) void {
+    self.highlighter.parse(self.text) catch unreachable;
+    self.highlighter.validateJSON() catch unreachable;
+}
+
+pub fn recompile(self: *JsonEditor) void {
     self.highlighter.recompile(self.text) catch unreachable;
     self.highlighter.validateJSON() catch unreachable;
+}
+
+// ============================================================================
+// Auto-Format
+// ============================================================================
+
+/// Sets the editor text to a pretty-printed version of the given JSON string,
+/// then re-parses for syntax highlighting / validation.
+pub fn setTextAutoFmt(self: *JsonEditor, raw: []const u8) void {
+    const formatted = formatJson(raw);
+    self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{formatted}) catch unreachable;
+    self.parse();
+}
+
+fn formatJson(input: []const u8) []const u8 {
+    var result = std.array_list.Managed(u8).init(Vapor.arena(.persist));
+    var indent_level: usize = 0;
+    const indent_str = "  ";
+    var in_string = false;
+    var escape = false;
+    var i: usize = 0;
+
+    while (i < input.len) : (i += 1) {
+        const c = input[i];
+
+        if (escape) {
+            result.append(c) catch unreachable;
+            escape = false;
+            continue;
+        }
+
+        if (c == '\\' and in_string) {
+            result.append(c) catch unreachable;
+            escape = true;
+            continue;
+        }
+
+        if (c == '"') {
+            in_string = !in_string;
+            result.append(c) catch unreachable;
+            continue;
+        }
+
+        if (in_string) {
+            result.append(c) catch unreachable;
+            continue;
+        }
+
+        // Skip existing whitespace outside strings
+        if (c == ' ' or c == '\t' or c == '\n' or c == '\r') continue;
+
+        switch (c) {
+            '{', '[' => {
+                result.append(c) catch unreachable;
+                // Peek ahead: if the matching close is next (empty object/array), keep compact
+                const next = skipWhitespace(input, i + 1);
+                const close: u8 = if (c == '{') '}' else ']';
+                if (next < input.len and input[next] == close) {
+                    result.append(close) catch unreachable;
+                    i = next;
+                } else {
+                    indent_level += 1;
+                    result.append('\n') catch unreachable;
+                    appendIndent(&result, indent_level, indent_str);
+                }
+            },
+            '}', ']' => {
+                indent_level -|= 1;
+                result.append('\n') catch unreachable;
+                appendIndent(&result, indent_level, indent_str);
+                result.append(c) catch unreachable;
+            },
+            ':' => {
+                result.appendSlice(": ") catch unreachable;
+            },
+            ',' => {
+                result.append(',') catch unreachable;
+                result.append('\n') catch unreachable;
+                appendIndent(&result, indent_level, indent_str);
+            },
+            else => {
+                result.append(c) catch unreachable;
+            },
+        }
+    }
+
+    return result.items;
+}
+
+fn skipWhitespace(input: []const u8, start: usize) usize {
+    var pos = start;
+    while (pos < input.len and (input[pos] == ' ' or input[pos] == '\t' or input[pos] == '\n' or input[pos] == '\r')) : (pos += 1) {}
+    return pos;
+}
+
+fn appendIndent(result: *std.array_list.Managed(u8), level: usize, indent_str: []const u8) void {
+    for (0..level) |_| {
+        result.appendSlice(indent_str) catch unreachable;
+    }
 }
 
 fn onKeyDown(self: *JsonEditor, evt: *Vapor.Event) void {
@@ -335,7 +439,7 @@ fn toggleLineComment(self: *JsonEditor, evt: *Vapor.Event) void {
 
     self.replaceText(line_start, line_end, result.items);
     self.new_cursor_pos = line_start + result.items.len;
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -365,7 +469,7 @@ fn toggleSingleLineComment(self: *JsonEditor, _: *Vapor.Event) void {
     }
 
     self.replaceText(line_bounds.start, line_bounds.end, result);
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -390,7 +494,7 @@ fn insertAutoClosePair(self: *JsonEditor, open: u8, close: u8) void {
         self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
         self.new_cursor_pos = cursor_pos + 1;
     }
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -415,7 +519,7 @@ fn tryDeletePair(self: *JsonEditor) bool {
             const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}", .{ self.text[0 .. cursor_pos - 1], self.text[cursor_pos + 1 ..] }) catch unreachable;
             self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
             self.new_cursor_pos = cursor_pos - 1;
-            self.parse();
+            self.recompile();
             Vapor.onEndCtx(updateCursorPosition, .{self});
             return true;
         }
@@ -466,7 +570,7 @@ fn handleEnter(self: *JsonEditor) void {
         self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     }
 
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -484,7 +588,7 @@ fn handleTab(self: *JsonEditor, shift: bool) void {
             const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}{s}", .{ self.text[0..cursor_pos], indent, self.text[cursor_pos..] }) catch unreachable;
             self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
             self.new_cursor_pos = cursor_pos + indent.len;
-            self.parse();
+            self.recompile();
             Vapor.onEndCtx(updateCursorPosition, .{self});
         }
     }
@@ -506,7 +610,7 @@ fn handleIndent(self: *JsonEditor, start: usize, end: usize) void {
     const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}{s}", .{ self.text[0..line_start], result.items, self.text[actual_end..] }) catch unreachable;
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = start + 2;
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -530,7 +634,7 @@ fn handleOutdent(self: *JsonEditor, start: usize, end: usize) void {
     const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}{s}", .{ self.text[0..line_start], result.items, self.text[actual_end..] }) catch unreachable;
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = if (start >= 2) start - 2 else start;
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -547,7 +651,7 @@ fn outdentCurrentLine(self: *JsonEditor) void {
     const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}{s}", .{ self.text[0..line_bounds.start], outdented, self.text[line_bounds.end..] }) catch unreachable;
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = if (cursor_pos >= skip) cursor_pos - skip else cursor_pos;
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -571,7 +675,7 @@ fn moveLineUp(self: *JsonEditor) void {
     const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}{s}", .{ self.text[0..prev_line_start], swapped, self.text[line_bounds.end..] }) catch unreachable;
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = prev_line_start + (cursor_pos - line_bounds.start);
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -587,7 +691,7 @@ fn moveLineDown(self: *JsonEditor) void {
     const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}{s}", .{ self.text[0..line_bounds.start], swapped, self.text[next_line_end..] }) catch unreachable;
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = next_line_start + next_line.len + 1 + (cursor_pos - line_bounds.start);
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -599,7 +703,7 @@ fn duplicateLine(self: *JsonEditor) void {
     const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}{s}", .{ self.text[0..line_bounds.start], duplicated, self.text[line_bounds.end..] }) catch unreachable;
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = line_bounds.end + 1 + (cursor_pos - line_bounds.start);
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -610,7 +714,7 @@ fn deleteLine(self: *JsonEditor) void {
     const total = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}", .{ self.text[0..line_bounds.start], self.text[delete_end..] }) catch unreachable;
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = line_bounds.start;
-    self.parse();
+    self.recompile();
     Vapor.onEndCtx(updateCursorPosition, .{self});
 }
 
@@ -639,7 +743,7 @@ fn updateCursorPosition(self: *JsonEditor) void {
 
 fn replaceText(self: *JsonEditor, start: usize, end: usize, replacement: []const u8) void {
     self.text_area.replaceRange(start, end, replacement);
-    self.parse();
+    self.recompile();
 }
 
 fn onScroll(self: *JsonEditor, _: *Vapor.Event) void {

@@ -90,8 +90,8 @@ fn loadFromStorage(allocator: std.mem.Allocator) void {
         defer parsed_json.deinit();
         json_queries = parsed_json.value;
         for (json_queries.queries) |query| {
-            const title = allocator.dupe(u8, query.title) catch unreachable;
-            const sql = allocator.dupe(u8, query.sql) catch unreachable;
+            const title = Vapor.arena(.persist).dupe(u8, query.title) catch unreachable;
+            const sql = Vapor.arena(.persist).dupe(u8, query.sql) catch unreachable;
             queries.append(.{ .title = title, .sql = sql, .opened = query.opened }) catch unreachable;
         }
         // Clamp current_index
@@ -267,3 +267,4 @@ fn persistAll() void {
     persist();
     Vapor.lib.store("ryven.query_index", current_index);
 }
+

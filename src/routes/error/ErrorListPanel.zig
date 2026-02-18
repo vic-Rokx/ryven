@@ -36,6 +36,26 @@ fn onSearch(evt: *Vapor.Event) void {
     ErrorStore.filter_search = evt.text();
 }
 
+fn filter(tabs: *Tabs) void {
+    const name = tabs.active_tab orelse return;
+    if (std.mem.eql(u8, name, "All")) {
+        ErrorStore.filter_severity = null;
+        ErrorStore.filter_resolved = null;
+    } else if (std.mem.eql(u8, name, "Fatal")) {
+        ErrorStore.filter_severity = .fatal;
+        ErrorStore.filter_resolved = null;
+    } else if (std.mem.eql(u8, name, "Error")) {
+        ErrorStore.filter_severity = .error_;
+        ErrorStore.filter_resolved = null;
+    } else if (std.mem.eql(u8, name, "Warn")) {
+        ErrorStore.filter_severity = .warning;
+        ErrorStore.filter_resolved = null;
+    } else if (std.mem.eql(u8, name, "Resolved")) {
+        ErrorStore.filter_severity = null;
+        ErrorStore.filter_resolved = true;
+    }
+}
+
 fn filterAll() void {
     ErrorStore.filter_severity = null;
     ErrorStore.filter_resolved = false;
@@ -90,17 +110,9 @@ fn formatCount(n: u32) []const u8 {
 
 // ── Severity Badge ──────────────────────────────────────────────────
 
-fn SeverityBadge(severity: ErrorStore.Severity) void {
-    Box()
-        .padding(.xy(6, 2))
-        .background(.{ .color = severity.color() })
-        .radius(.all(3))
-        .children({
-        Text(severity.label())
-            .font(10, 600, .hex("#ffffff"))
-            .fontFamily("IBM Plex Mono,monospace")
-            .end();
-    });
+pub fn SeverityBadge(severity: ErrorStore.Severity) Vapor.BuilderClose(.pure) {
+    return Text(severity.label())
+        .font(12, 300, severity.color());
 }
 
 // ── Error Row ───────────────────────────────────────────────────────
@@ -118,24 +130,24 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
     const has_request = ErrorStore.hasReplayableRequest(err);
 
     Vapor.ButtonCtx(selectError, .{err})
+        .layout(.left_center)
         .width(.expand)
         .border(.sharp(
             .all(1),
-            if (is_selected) .palette(.tint) else .palette(.border_color_light),
+            if (is_selected) .hex("#4E545A") else .palette(.border_color_light),
         ))
-        .background(if (is_selected) .transparentize(.palette(.tint), 0.9) else .transparent)
         .padding(.all(12))
         .pointer()
-        .textColor(.palette(.text_color))
-        .hover(.{
-            .background = .transparentize(.palette(.tint), 0.85),
-        })
+        .pos(.relative)
+        // .background(if (is_selected) .hex("#4E545A") else .transparent)
+        // .textColor(if (is_selected) .white else .palette(.text_color))
         .children({
 
         // Row content
         Stack()
             .width(.percent(100))
             .spacing(6)
+            .layout(.left_center)
             .children({
 
             // Top: severity + title
@@ -144,26 +156,22 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
                 .layout(.left_center)
                 .spacing(8)
                 .children({
-                SeverityBadge(err.severity);
+                SeverityBadge(err.severity).end();
                 if (has_request) {
                     Box()
                         .padding(.xy(4, 2))
-                        .border(.simple(.hex("#8b5cf6")))
-                        .radius(.all(3))
                         .children({
                         Icon(.arrow_repeat)
-                            .font(10, 300, .hex("#8b5cf6"))
+                            .fontSize(10)
                             .end();
                     });
                 }
                 if (err.resolved) {
                     Box()
                         .padding(.xy(4, 2))
-                        .background(.hex("#10b981"))
-                        .radius(.all(3))
                         .children({
-                        Text("✓")
-                            .font(10, 600, .hex("#ffffff"))
+                        Icon(.check2_all)
+                            .fontSize(10)
                             .end();
                     });
                 }
@@ -171,14 +179,14 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
 
             // Title
             Text(err.title)
-                .font(13, 400, .palette(.text_color))
+                .fontSize(13)
                 .fontFamily("IBM Plex Mono,monospace")
                 .end();
 
             // Route
             if (err.route.len > 0) {
                 Text(err.route)
-                    .font(11, 300, .palette(.text_color))
+                    .fontSize(11)
                     .fontFamily("IBM Plex Mono,monospace")
                     .end();
             }
@@ -193,21 +201,67 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
                     .spacing(4)
                     .children({
                     Icon(.graph_up)
-                        .font(10, 300, .palette(.text_color))
+                        .fontSize(10)
                         .end();
                     TextFmt("{s} events", .{formatCount(err.occurrence_count)})
-                        .font(11, 300, .palette(.text_color))
+                        .fontSize(11)
                         .end();
                 });
                 Text(timeAgo(err.last_seen))
-                    .font(11, 300, .palette(.text_color))
+                    .fontSize(11)
                     .end();
             });
         });
+        const border_tl: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(0, 1, 0, 1), .palette(.border_color_light)) else .sharp(.tblr(1, 0, 1, 0), .hex("#222160"));
+        const border_tl_pos: Vapor.Types.Position = if (!is_selected) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-2), .px(-2), .absolute);
+        Box()
+            .pos(border_tl_pos)
+            .width(.px(6))
+            .height(.px(6))
+            .border(border_tl)
+            .children({});
+
+        const border_tr: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(0, 1, 1, 0), .palette(.border_color_light)) else .sharp(.tblr(1, 0, 0, 1), .hex("#222160"));
+        const border_tr_pos: Vapor.Types.Position = if (!is_selected) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-2), .px(-2), .absolute);
+
+        Box()
+            .pos(border_tr_pos)
+            .width(.px(6))
+            .height(.px(6))
+            .border(border_tr)
+            .children({});
+
+        const border_bl: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(1, 0, 0, 1), .palette(.border_color_light)) else .sharp(.tblr(0, 1, 1, 0), .hex("#222160"));
+        const border_bl_pos: Vapor.Types.Position = if (!is_selected) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-2), .px(-2), .absolute);
+
+        Box()
+            .pos(border_bl_pos)
+            .width(.px(6))
+            .height(.px(6))
+            .border(border_bl)
+            .children({});
+
+        const border_br: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(1, 0, 1, 0), .palette(.border_color_light)) else .sharp(.tblr(0, 1, 0, 1), .hex("#222160"));
+        const border_br_pos: Vapor.Types.Position = if (!is_selected) .br(.px(-6), .px(-6), .absolute) else .br(.px(-2), .px(-2), .absolute);
+
+        Box()
+            .pos(border_br_pos)
+            .width(.px(6))
+            .height(.px(6))
+            .border(border_br)
+            .children({});
     });
 }
 
 // ── Filter Buttons ──────────────────────────────────────────────────
+
+fn FilterTab(_: *Tabs, label: []const u8, active: bool) void {
+    Vapor.TextFmt("[{s}]", .{Vapor.utils.toLowerCase(label, .frame)})
+        .pointer()
+        .fontFamily("IBM Plex Sans,monospace")
+        .font(16, 300, if (active) Theme.text else Theme.text_secondary)
+        .end();
+}
 
 fn FilterButton(comptime label: []const u8, comptime action: fn () void, active: bool) void {
     Vapor.ButtonCtx(action, .{})
@@ -216,13 +270,9 @@ fn FilterButton(comptime label: []const u8, comptime action: fn () void, active:
         .background(if (active) .palette(.tint) else .transparent)
         .textColor(if (active) .palette(.background) else .palette(.text_color))
         .border(.simple(if (active) .palette(.tint) else .palette(.border_color_light)))
-        .radius(.all(3))
         .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
         .children({
-        Text(label)
-            .font(11, 300, null)
-            .fontFamily("IBM Plex Mono,monospace")
-            .end();
+        Text(label).font(11, 300, null).end();
     });
 }
 
@@ -238,10 +288,11 @@ pub fn render() void {
         .children({
 
         // Header
-        Box()
+        Stack()
             .width(.percent(100))
-            .layout(.x_between_center)
-            .height(.px(48))
+            .layout(.left_center)
+            .height(.px(114))
+            .spacing(16)
             .border(.bottom(1, .palette(.border_color_light)))
             .padding(.horizontal(12))
             .children({
@@ -249,11 +300,6 @@ pub fn render() void {
                 .layout(.left_center)
                 .spacing(8)
                 .items(.{
-                Vapor.Graphic(.{ .src = "/assets/ant.svg" })
-                    .layout(.center)
-                    .fill(.palette(.text_color))
-                    .size(.px(20)),
-
                 Text("Errors")
                     .font(20, 200, .palette(.text_color)),
 
@@ -261,36 +307,30 @@ pub fn render() void {
                 TextFmt("{d}", .{ErrorStore.unresolvedCount()})
                     .font(20, 100, .palette(.danger)),
             });
-        });
-
-        // Search
-        Box()
-            .width(.percent(100))
-            .padding(.all(8))
-            .border(.bottom(1, .palette(.border_color_light)))
-            .children({
-            Field.create(.{
-                .label = "Search errors...",
-                .value = .{ .string = &ErrorStore.filter_search },
-                .on_change = onSearch,
-            }).Component(FieldComp);
+            // Search
+            Box()
+                .width(.percent(100))
+                .children({
+                Field.create(.{
+                    .label = "Search errors...",
+                    .value = .{ .string = &ErrorStore.filter_search },
+                    .on_change = onSearch,
+                }).Component(FieldComp);
+            });
         });
 
         // Filter bar
         Box()
             .width(.percent(100))
-            .padding(.xy(8, 6))
+            .padding(.xy(16, 8))
             .spacing(4)
             .wrap(.wrap)
             .border(.bottom(1, .palette(.border_color_light)))
+            .layout(.center)
             .children({
-            const no_sev = ErrorStore.filter_severity == null;
-            const no_res = ErrorStore.filter_resolved == null or !(ErrorStore.filter_resolved orelse false);
-            FilterButton("All", filterAll, no_sev and no_res);
-            FilterButton("Fatal", filterFatal, ErrorStore.filter_severity == .fatal);
-            FilterButton("Error", filterErrors, ErrorStore.filter_severity == .error_);
-            FilterButton("Warn", filterWarnings, ErrorStore.filter_severity == .warning);
-            FilterButton("Resolved", filterResolved, ErrorStore.filter_resolved orelse false);
+            _ = Tabs.create("error-filter-tabs", &.{ "All", "Fatal", "Error", "Warn", "Resolved" })
+                .onClick(filter)
+                .Trigger(FilterTab);
         });
 
         // Error list
@@ -316,8 +356,8 @@ pub fn render() void {
             Stack()
                 .width(.expand)
                 .height(.expand)
-                .padding(.all(4))
-                .spacing(4)
+                .padding(.all(16))
+                .spacing(16)
                 .scroll(.scroll_y())
                 .children({
                 for (filtered) |*err| {

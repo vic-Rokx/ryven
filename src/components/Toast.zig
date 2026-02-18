@@ -239,6 +239,7 @@ pub fn hide(toast: *Toast) void {
     for (toasts.items, 0..) |*t, i| {
         if (t.id == toast.id) {
             _ = toasts.orderedRemove(i);
+            break; // <-- stop iterating after removal
         }
     }
     showAllToasts();

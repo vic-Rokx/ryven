@@ -45,6 +45,7 @@ import {
   cacheMisses,
   styleClassCache,
 } from "./wasi_styling.js";
+import { formatWasmError, parseWasmError } from "./formatter.js";
 // import { initCacheModule } from "./cachebindings.js";
 
 export let wasmInstance;
@@ -667,6 +668,8 @@ export const styleSheet = new CSSStyleSheet();
 //   document.styleSheets[0] ||
 //   document.head.appendChild(document.createElement("style")).sheet;
 
+export let breadcrumbs = [];
+
 export let currentPath;
 function setupWasiInstance() {
   checkMemoryGrowth();
@@ -683,14 +686,50 @@ function setupWasiInstance() {
       event.preventDefault();
       event.stopPropagation();
       const idPtr = allocString(button.id);
-      wasmInstance.ctxButtonCallback(idPtr);
+      try {
+        wasmInstance.ctxButtonCallback(idPtr);
+      } catch (e) {
+        if (e instanceof WebAssembly.RuntimeError) {
+          const parsed = parseWasmError(e);
+          const stringified = JSON.stringify(parsed);
+          const idPtr = allocStringFrame(stringified);
+          const EventData = {
+            id: button.id,
+            // event: event,
+            // breadcrumbs: breadcrumbs,
+          };
+          console.log(EventData);
+          const stringifiedEvent = JSON.stringify(EventData);
+          const eventPtr = allocStringFrame(stringifiedEvent);
+          wasmInstance.recordState(idPtr, eventPtr);
+        }
+        throw e;
+      }
     }
 
     if (nodeInfo?.elementType === COMPONENT_TYPES.BUTTON) {
       event.preventDefault();
       event.stopPropagation();
       const idPtr = allocString(button.id);
-      wasmInstance.buttonCallback(idPtr);
+      try {
+        wasmInstance.buttonCallback(idPtr);
+      } catch (e) {
+        if (e instanceof WebAssembly.RuntimeError) {
+          const parsed = parseWasmError(e);
+          const stringified = JSON.stringify(parsed);
+          const idPtr = allocStringFrame(stringified);
+          const EventData = {
+            id: button.id,
+            // event: event,
+            // breadcrumbs: breadcrumbs,
+          };
+          console.log(EventData);
+          const stringifiedEvent = JSON.stringify(EventData);
+          const eventPtr = allocStringFrame(stringifiedEvent);
+          wasmInstance.recordState(idPtr, eventPtr);
+        }
+        throw e;
+      }
     }
   });
 

@@ -19,6 +19,7 @@ pub fn Button(func: anytype, args: anytype) Vapor.ButtonBuilder(.pure) {
             .inset(0, -2, .transparentizeHex(.black, 0.2))
             .drop(0, 1, 3, .transparentizeHex(.black, 0.1)))
         .hover(.{
+        .color_mix = .darken(.background_color, null, 0.05),
         .transform = .scaleDecimal(1.01),
         .new_shadow = Vapor.Types.NewShadow.init()
             .inset(0, -2, .transparentizeHex(.black, 0))

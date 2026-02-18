@@ -382,6 +382,7 @@ export const env = {
 
   checkMemoryGrowthWasm: () => {
     checkMemoryGrowth();
+    return;
   },
 
   trackAlloc: () => {
@@ -786,18 +787,9 @@ export const env = {
 
   getAttributeWasmNumber: (ptr, len, attributePtr, attributeLen) => {
     if (!requireWasm()) return;
-    const memory = new Uint8Array(wasmInstance.memory.buffer);
-    const id = new TextDecoder().decode(memory.subarray(ptr, ptr + len));
+    const id = readWasmString(ptr, len);
     const attribute = readWasmString(attributePtr, attributeLen);
     const element = document.getElementById(id);
-    // console.log({
-    //   scrollHeight: element.scrollHeight,
-    //   clientHeight: element.clientHeight,
-    //   offsetHeight: element.offsetHeight,
-    //   getBoundingClientRect: element.getBoundingClientRect(),
-    //   computedStyle: getComputedStyle(element).height,
-    //   scrollTop: element.scrollTop,
-    // });
     const value = element[attribute];
     return value;
   },

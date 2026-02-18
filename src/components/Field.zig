@@ -1,37 +1,6 @@
 // ============================================================================
 // Field.zig — Opaque input field component
 // ============================================================================
-//
-// IMPORTANT: STABLE POINTER REQUIREMENT
-// ──────────────────────────────────────
-// When passing a `.value` to a Field, the pointer MUST be stable across
-// render cycles. This means:
-//
-//   ✅ SAFE — Module-level `var`:
-//       var my_url: []const u8 = "";
-//       Field.create(.{ .value = .{ .string = &my_url } })
-//
-//   ✅ SAFE — Pointer to a field on a persist-allocated struct:
-//       const state = Vapor.arena(.persist).create(MyState);
-//       Field.create(.{ .value = .{ .string = &state.url } })
-//
-//   ❌ UNSAFE — Pointer into a growable array's items (may reallocate):
-//       Field.create(.{ .value = .{ .string = &array.items[i].url } })
-//
-//   ❌ UNSAFE — Pointer to a temporary/return value:
-//       Field.create(.{ .value = .{ .string = &getPtr().url } })
-//
-// The Field component stores the FieldValue (which contains the pointer)
-// in a persistent hashmap keyed by stable_id. On subsequent renders it
-// reuses the FIRST pointer it saw for that stable_id. If the original
-// pointer becomes invalid (e.g. the backing array reallocated), the
-// Field will read/write through a dangling pointer → crash or corruption.
-//
-// The fix is always: use a dedicated module-level `var` as the binding
-// target, and sync it manually when switching contexts (tabs, etc.).
-// See QueryStore.zig / RequestStore.zig for examples of this pattern.
-//
-// ============================================================================
 
 const Vapor = @import("vapor");
 const std = @import("std");
@@ -43,6 +12,15 @@ const Center = Vapor.Center;
 const Icon = Vapor.Icon;
 const Label = Vapor.Label;
 const utils = Vapor.utils;
+const Opaque = @import("../components/Opaque.zig");
+const DatePicker = Opaque.DatePicker;
+
+const DatePickerConfig = struct {
+    date_picker: DatePicker, // embedded, not a pointer
+    show: bool = false,
+    field_value: ?*Vapor.DateTime = null,
+    format_str: *[]const u8 = undefined,
+};
 
 const default_font_family = "Barlow";
 
@@ -60,13 +38,14 @@ pub const FieldType = enum {
     cvv,
     expiry,
     float,
+    date,
 };
 
 /// The value binding for a Field.
 ///
 /// Each variant holds a *stable* pointer to the backing data.
 /// See the module-level doc comment for what "stable" means.
-const FieldValue = union(enum) {
+pub const Value = union(enum) {
     string: *[]const u8,
     password: *[]const u8,
     number: *i32,
@@ -75,6 +54,7 @@ const FieldValue = union(enum) {
     credit_card: *[]const u8,
     telephone: *[]const u8,
     float: *f32,
+    date: *Vapor.DateTime,
 };
 
 pub const DefaultValue = union(enum) {
@@ -82,12 +62,14 @@ pub const DefaultValue = union(enum) {
     number: i32,
     bool: bool,
     float: f32,
+    date: Vapor.DateTime,
 };
 
 const Callback = struct {
-    value: FieldValue,
+    value: Value,
     on_change: ?*const fn (evt: *Vapor.Event) void = null,
     on_enter: ?*const fn (evt: *Vapor.Event) void = null,
+    format_str: ?*[]const u8 = null,
 };
 
 // ============================================================================
@@ -104,7 +86,7 @@ trans_label: bool = false,
 /// The value binding. MUST point to a stable address — see module doc.
 /// Do not use a pointer derived from a render function local or a
 /// growable array element; those can move on reallocation.
-value: ?FieldValue = null,
+value: ?Value = null,
 
 config: Vapor.Types.TextFieldConfig = .{},
 default_value: ?DefaultValue = null,
@@ -127,14 +109,16 @@ is_focused: bool = false,
 /// Tracks which field is currently focused, keyed by stable_id.
 var focus_states: ?std.StringHashMap(bool) = null;
 
-/// Stores the FieldValue (pointer) for each field instance.
+/// Stores the Value (pointer) for each field instance.
 /// Once a value is inserted for a given stable_id, it is NEVER updated —
 /// the original pointer is reused on every subsequent render.
 /// This is why the pointer must be stable.
-var field_values: std.StringHashMap(FieldValue) = undefined;
+var field_values: std.StringHashMap(Value) = undefined;
 
 /// Stores allocated Field structs created via `Field.create()`.
 var fields: std.StringHashMap(*Field) = undefined;
+
+var date_pickers: std.StringHashMap(*DatePickerConfig) = undefined;
 
 // ============================================================================
 // Lifecycle
@@ -142,8 +126,9 @@ var fields: std.StringHashMap(*Field) = undefined;
 
 pub fn new() void {
     focus_states = std.StringHashMap(bool).init(Vapor.arena(.persist));
-    field_values = std.StringHashMap(FieldValue).init(Vapor.arena(.persist));
+    field_values = std.StringHashMap(Value).init(Vapor.arena(.persist));
     fields = std.StringHashMap(*Field).init(Vapor.arena(.persist));
+    date_pickers = std.StringHashMap(*DatePickerConfig).init(Vapor.arena(.persist));
 }
 
 // ============================================================================
@@ -173,8 +158,8 @@ fn toggleFocus(id: []const u8, _: *Vapor.Event) void {
 // Value Management
 // ============================================================================
 
-/// Helper to extract a unique ID from the pointer address inside a FieldValue.
-fn getPtrId(val: FieldValue) usize {
+/// Helper to extract a unique ID from the pointer address inside a Value.
+fn getPtrId(val: Value) usize {
     return switch (val) {
         .string => |ptr| @intFromPtr(ptr),
         .number => |ptr| @intFromPtr(ptr),
@@ -184,30 +169,33 @@ fn getPtrId(val: FieldValue) usize {
         .credit_card => |ptr| @intFromPtr(ptr),
         .telephone => |ptr| @intFromPtr(ptr),
         .float => |ptr| @intFromPtr(ptr),
+        .date => |ptr| @intFromPtr(ptr),
     };
 }
 
-/// Inserts a FieldValue for the given stable_id, but ONLY if one doesn't
+/// Inserts a Value for the given stable_id, but ONLY if one doesn't
 /// already exist. This means the first pointer wins — subsequent calls
 /// with a different pointer for the same stable_id are silently ignored.
 ///
 /// This is the core reason pointers must be stable: if the first render
 /// passes pointer A and a later render passes pointer B (because the
 /// backing array reallocated), the Field will still use pointer A.
-fn insertValue(stable_id: []const u8, value: FieldValue) void {
-    _ = field_values.get(stable_id) orelse {
+fn insertValue(stable_id: []const u8, value: Value) void {
+    const entry = field_values.getPtr(stable_id) orelse {
         const stable_id_alloc = Vapor.arena(.persist).alloc(u8, stable_id.len) catch unreachable;
         @memcpy(stable_id_alloc, stable_id);
         field_values.put(stable_id_alloc, value) catch unreachable;
         focus_states.?.put(stable_id_alloc, false) catch unreachable;
+        return;
     };
+    entry.* = value;
 }
 
-/// Creates a new managed FieldValue (with its own persist-allocated backing)
+/// Creates a new managed Value (with its own persist-allocated backing)
 /// for fields that don't pass an external `.value` pointer.
 /// Only allocates on the first call for a given stable_id; returns the
 /// cached value on subsequent calls.
-fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?DefaultValue) FieldValue {
+fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?DefaultValue) Value {
     return field_values.get(stable_id) orelse {
         const stable_id_alloc = Vapor.arena(.persist).alloc(u8, stable_id.len) catch unreachable;
         @memcpy(stable_id_alloc, stable_id);
@@ -215,7 +203,7 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
             .string, .cvv, .expiry => {
                 const string_field = Vapor.arena(.persist).create([]const u8) catch unreachable;
                 string_field.* = if (default_value) |default| default.string else "";
-                const value = FieldValue{ .string = string_field };
+                const value = Value{ .string = string_field };
                 field_values.put(stable_id_alloc, value) catch unreachable;
                 focus_states.?.put(stable_id_alloc, false) catch unreachable;
                 return value;
@@ -229,7 +217,7 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
                     formatted = std.fmt.allocPrint(Vapor.arena(.frame), "{s}", .{formatCreditCard(default.string, buf[0..])}) catch unreachable;
                 }
                 string_field.* = formatted;
-                const value = FieldValue{ .credit_card = string_field };
+                const value = Value{ .credit_card = string_field };
                 field_values.put(stable_id_alloc, value) catch unreachable;
                 focus_states.?.put(stable_id_alloc, false) catch unreachable;
                 return value;
@@ -237,7 +225,7 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
             .password => {
                 const string_field = Vapor.arena(.persist).create([]const u8) catch unreachable;
                 string_field.* = if (default_value) |default| default.string else "";
-                const value = FieldValue{ .password = string_field };
+                const value = Value{ .password = string_field };
                 field_values.put(stable_id_alloc, value) catch unreachable;
                 focus_states.?.put(stable_id_alloc, false) catch unreachable;
                 return value;
@@ -245,7 +233,7 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
             .email => {
                 const string_field = Vapor.arena(.persist).create([]const u8) catch unreachable;
                 string_field.* = if (default_value) |default| default.string else "";
-                const value = FieldValue{ .email = string_field };
+                const value = Value{ .email = string_field };
                 field_values.put(stable_id_alloc, value) catch unreachable;
                 focus_states.?.put(stable_id_alloc, false) catch unreachable;
                 return value;
@@ -253,7 +241,7 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
             .number => {
                 const int_field = Vapor.arena(.persist).create(i32) catch unreachable;
                 int_field.* = if (default_value) |default| default.number else 0;
-                const value = FieldValue{ .number = int_field };
+                const value = Value{ .number = int_field };
                 field_values.put(stable_id_alloc, value) catch unreachable;
                 focus_states.?.put(stable_id_alloc, false) catch unreachable;
                 return value;
@@ -261,7 +249,7 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
             .float => {
                 const float_field = Vapor.arena(.persist).create(f32) catch unreachable;
                 float_field.* = if (default_value) |default| default.float else 0;
-                const value = FieldValue{ .float = float_field };
+                const value = Value{ .float = float_field };
                 field_values.put(stable_id_alloc, value) catch unreachable;
                 focus_states.?.put(stable_id_alloc, false) catch unreachable;
                 return value;
@@ -269,7 +257,15 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
             .telephone => {
                 const telephone_field = Vapor.arena(.persist).create([]const u8) catch unreachable;
                 telephone_field.* = if (default_value) |default| default.string else "";
-                const value = FieldValue{ .telephone = telephone_field };
+                const value = Value{ .telephone = telephone_field };
+                field_values.put(stable_id_alloc, value) catch unreachable;
+                focus_states.?.put(stable_id_alloc, false) catch unreachable;
+                return value;
+            },
+            .date => {
+                const date_field = Vapor.arena(.persist).create(Vapor.DateTime) catch unreachable;
+                date_field.* = if (default_value) |default| default.date else Vapor.DateTime.now();
+                const value = Value{ .date = date_field };
                 field_values.put(stable_id_alloc, value) catch unreachable;
                 focus_states.?.put(stable_id_alloc, false) catch unreachable;
                 return value;
@@ -278,7 +274,7 @@ fn createValue(stable_id: []const u8, field_type: FieldType, default_value: ?Def
     };
 }
 
-fn checkLength(value: FieldValue) bool {
+fn checkLength(value: Value) bool {
     switch (value) {
         .string, .telephone, .credit_card, .email, .password => |v| {
             if (v.*.len > 0) {
@@ -316,6 +312,7 @@ fn destroy(stable_id: []const u8) void {
         .number => |ptr| Vapor.arena(.persist).destroy(ptr),
         .bool => |ptr| Vapor.arena(.persist).destroy(ptr),
         .float => |ptr| Vapor.arena(.persist).destroy(ptr),
+        .date => |ptr| Vapor.arena(.persist).destroy(ptr),
     }
 }
 
@@ -494,6 +491,193 @@ fn floatCallback(callback: Callback, evt: *Vapor.Event) void {
     }
 }
 
+fn toggleDatePicker(config: *DatePickerConfig) void {
+    config.show = !config.show;
+}
+
+/// Format date input: "16022026" -> "16/02/2026"
+/// With time: "16022026143022" -> "16/02/2026, 14:30:22"
+pub fn formatDateInput(input: []const u8, buf: []u8) []u8 {
+    var digits: [14]u8 = undefined;
+    var digit_count: usize = 0;
+
+    for (input) |c| {
+        if (c >= '0' and c <= '9') {
+            if (digit_count < 14) {
+                digits[digit_count] = c;
+                digit_count += 1;
+            }
+        }
+    }
+
+    var out_idx: usize = 0;
+
+    // DD
+    for (digits[0..@min(digit_count, 2)]) |c| {
+        buf[out_idx] = c;
+        out_idx += 1;
+    }
+
+    if (digit_count > 2) {
+        buf[out_idx] = '/';
+        out_idx += 1;
+    }
+
+    // MM
+    if (digit_count > 2) {
+        for (digits[2..@min(digit_count, 4)]) |c| {
+            buf[out_idx] = c;
+            out_idx += 1;
+        }
+    }
+
+    if (digit_count > 4) {
+        buf[out_idx] = '/';
+        out_idx += 1;
+    }
+
+    // YYYY
+    if (digit_count > 4) {
+        for (digits[4..@min(digit_count, 8)]) |c| {
+            buf[out_idx] = c;
+            out_idx += 1;
+        }
+    }
+
+    if (digit_count > 8) {
+        buf[out_idx] = ',';
+        out_idx += 1;
+        buf[out_idx] = ' ';
+        out_idx += 1;
+    }
+
+    // HH
+    if (digit_count > 8) {
+        for (digits[8..@min(digit_count, 10)]) |c| {
+            buf[out_idx] = c;
+            out_idx += 1;
+        }
+    }
+
+    if (digit_count > 10) {
+        buf[out_idx] = ':';
+        out_idx += 1;
+    }
+
+    // mm
+    if (digit_count > 10) {
+        for (digits[10..@min(digit_count, 12)]) |c| {
+            buf[out_idx] = c;
+            out_idx += 1;
+        }
+    }
+
+    if (digit_count > 12) {
+        buf[out_idx] = ':';
+        out_idx += 1;
+    }
+
+    // ss
+    if (digit_count > 12) {
+        for (digits[12..@min(digit_count, 14)]) |c| {
+            buf[out_idx] = c;
+            out_idx += 1;
+        }
+    }
+
+    return buf[0..out_idx];
+}
+
+fn dateCallback(callback: Callback, evt: *Vapor.Event) void {
+    const date_buf = callback.value.date;
+    const text = evt.text();
+
+    // Update the format string for display (like credit card does)
+    const fmt_str = callback.format_str orelse return;
+
+    if (text.len == 0) {
+        fmt_str.* = "";
+        date_buf.* = Vapor.DateTime.now();
+        return;
+    }
+
+    // Format the display text and write it into the format_str buffer
+    var buf: [32]u8 = undefined;
+    const formatted = formatDateInput(text, buf[0..]);
+    fmt_str.* = Vapor.fmtln("{s}", .{formatted});
+
+    // Extract raw digits
+    var digits: [14]u8 = undefined;
+    var digit_count: usize = 0;
+    for (text) |c| {
+        if (c >= '0' and c <= '9') {
+            if (digit_count < 14) {
+                digits[digit_count] = c;
+                digit_count += 1;
+            }
+        }
+    }
+
+    // Parse into DateTime once we have at least ddMMyyyy
+    if (digit_count >= 8) {
+        const day = std.fmt.parseInt(u8, digits[0..2], 10) catch return;
+        const month = std.fmt.parseInt(u8, digits[2..4], 10) catch return;
+        const year = std.fmt.parseInt(i32, digits[4..8], 10) catch return;
+
+        if (month < 1 or month > 12) return;
+        if (day < 1 or day > Vapor.DateTime.getDaysInMonth(month, year)) return;
+
+        var hour: u8 = date_buf.hour;
+        var minute: u8 = date_buf.minute;
+        var second: u8 = date_buf.second;
+
+        if (digit_count >= 10) {
+            hour = std.fmt.parseInt(u8, digits[8..10], 10) catch return;
+            if (hour > 23) return;
+        }
+        if (digit_count >= 12) {
+            minute = std.fmt.parseInt(u8, digits[10..12], 10) catch return;
+            if (minute > 59) return;
+        }
+        if (digit_count >= 14) {
+            second = std.fmt.parseInt(u8, digits[12..14], 10) catch return;
+            if (second > 59) return;
+        }
+
+        date_buf.* = Vapor.DateTime.init(year, month, day, hour, minute, second);
+    }
+
+    if (callback.on_change) |on_change| {
+        on_change(evt);
+    }
+}
+
+/// Helper to sync the format_str from a DateTime value (used by date picker selection)
+fn syncFormatStr(fmt_str: *[]const u8, dt: Vapor.DateTime) void {
+    if (dt.year != 0) {
+        fmt_str.* = Vapor.fmtln("{d:0>2}/{d:0>2}/{d}, {d:0>2}:{d:0>2}:{d:0>2}", .{
+            dt.day,
+            dt.month,
+            dt.year,
+            dt.hour,
+            dt.minute,
+            dt.second,
+        });
+    } else {
+        fmt_str.* = "";
+    }
+}
+
+fn onDatePickerSelect(date_picker: *DatePicker, date_time: Vapor.DateTime) void {
+    const config: *DatePickerConfig = @alignCast(@fieldParentPtr("date_picker", date_picker));
+    if (config.field_value) |fv| {
+        fv.* = date_time;
+    }
+    // Sync the format string so the text field updates
+    syncFormatStr(config.format_str, date_time);
+    config.show = false;
+}
+
 // ============================================================================
 // Internal Rendering Helpers
 // ============================================================================
@@ -507,11 +691,12 @@ fn getFieldType(field_value: FieldType) Vapor.Types.InputTypes {
         .credit_card => .string,
         .telephone => .string,
         .float => .float,
+        .date => .string,
         else => .string,
     };
 }
 
-fn getFieldTypeFromValue(field_value: FieldValue) FieldType {
+fn getFieldTypeFromValue(field_value: Value) FieldType {
     return switch (field_value) {
         .email => .email,
         .string => .string,
@@ -520,6 +705,7 @@ fn getFieldTypeFromValue(field_value: FieldValue) FieldType {
         .password => .password,
         .credit_card => .credit_card,
         .float => .float,
+        .date => .date,
         else => .string,
     };
 }
@@ -578,7 +764,7 @@ fn renderLabel(
 pub fn render(field: Field) void {
     const container = Container();
     const stable_id = container.getUUID();
-    var value: FieldValue = undefined;
+    var value: Value = undefined;
     if (field.value) |v| {
         insertValue(stable_id, v);
         value = v;
@@ -719,6 +905,41 @@ pub fn render(field: Field) void {
                     .val(value.float)
                     .end();
             },
+            .date => {
+                text_field
+                    .pos(.absolute)
+                    .onEventCtx(.focus, handleFocus, .{stable_id})
+                    .onEventCtx(.blur, handleBlur, .{stable_id})
+                    .onEventCtx(.input, stringCallback, .{Callback{ .value = value, .on_change = field.on_change }})
+                    .onEventCtx(.keydown, stringEnterCallback, .{Callback{ .value = value, .on_enter = field.on_enter }})
+                    .border(.none)
+                    .width(.percent(100))
+                    .val(value.date)
+                    .placeholder(if (field.placeholder) |placeholder| placeholder.string else "")
+                    .end();
+
+                // Vapor.ButtonCtx(toggleDatePicker, .{stable_id})
+                //     .pos(.tr(.px(0), .px(0), .absolute))
+                //     .width(.px(32))
+                //     .height(.px(32))
+                //     .layout(.center)
+                //     .pointer()
+                //     .children({
+                //     Icon(.calendar)
+                //         .textColor(.palette(.text_secondary))
+                //         .fontSize(20)
+                //         .end();
+                // });
+                //
+                // if (show_date_picker) {
+                //     Box()
+                //         .pos(.tr(.px(44), .px(0), .absolute))
+                //         .zIndex(1000)
+                //         .children({
+                //         date_picker.render();
+                //     });
+                // }
+            },
             else => {},
         }
     });
@@ -747,9 +968,19 @@ pub fn create(field: Field) *Field {
     const alloc_field = fields.get(stable_id) orelse blk: {
         const new_field = Vapor.arena(.persist).create(Field) catch unreachable;
         new_field.* = field;
-        fields.put(stable_id, new_field) catch unreachable;
+        const stable_id_alloc = Vapor.arena(.persist).alloc(u8, stable_id.len) catch unreachable;
+        @memcpy(stable_id_alloc, stable_id);
+
+        fields.put(stable_id_alloc, new_field) catch unreachable;
         break :blk new_field;
     };
+
+    // Sync mutable props every frame
+    alloc_field.value = field.value;
+    alloc_field.on_change = field.on_change;
+    alloc_field.on_enter = field.on_enter;
+    alloc_field.label = field.label;
+    alloc_field.placeholder = field.placeholder;
     alloc_field._container = container;
     return alloc_field;
 }
@@ -757,7 +988,7 @@ pub fn create(field: Field) *Field {
 pub fn Component(field: *Field, component: *const fn (*Field) Vapor.Builder(.pure)) void {
     const container = field._container orelse return;
     const stable_id = container.getUUID();
-    var value: FieldValue = undefined;
+    var value: Value = undefined;
     if (field.value) |v| {
         // NOTE: insertValue only stores on first call for this stable_id.
         // The pointer inside `v` must remain valid for the lifetime of
@@ -794,6 +1025,7 @@ pub fn Component(field: *Field, component: *const fn (*Field) Vapor.Builder(.pur
     container
         .layout(.left_center)
         .width(.percent(100))
+        .pos(.relative)
         .children({
         component(field).children({
             const field_id = Vapor.fmtln("{s}_{s}", .{ @tagName(field_type), stable_id });
@@ -897,6 +1129,70 @@ pub fn Component(field: *Field, component: *const fn (*Field) Vapor.Builder(.pur
                         .val(value.float)
                         .end();
                 },
+                .date => {
+                    const date_config = date_pickers.get(stable_id) orelse blk: {
+                        const new_date_picker_config = Vapor.arena(.persist).create(DatePickerConfig) catch unreachable;
+
+                        // Allocate the persistent format string buffer
+                        const fmt_str = Vapor.arena(.persist).create([]const u8) catch unreachable;
+                        fmt_str.* = "";
+
+                        new_date_picker_config.* = .{
+                            .date_picker = .{ .current_date = Vapor.DateTime.now() },
+                            .show = false,
+                            .field_value = value.date,
+                            .format_str = fmt_str,
+                        };
+                        new_date_picker_config.date_picker.init();
+                        new_date_picker_config.date_picker.on_date_select = onDatePickerSelect;
+
+                        // Initialize format_str from default DateTime value
+                        syncFormatStr(fmt_str, value.date.*);
+
+                        const stable_id_alloc = Vapor.arena(.persist).alloc(u8, stable_id.len) catch unreachable;
+                        @memcpy(stable_id_alloc, stable_id);
+
+                        date_pickers.put(stable_id_alloc, new_date_picker_config) catch unreachable;
+                        break :blk new_date_picker_config;
+                    };
+
+                    // Keep field_value in sync each frame
+                    date_config.field_value = value.date;
+
+                    text_field
+                        .pos(.absolute)
+                        .onEventCtx(.focus, handleFocus, .{stable_id})
+                        .onEventCtx(.blur, handleBlur, .{stable_id})
+                        .onEventCtx(.input, dateCallback, .{Callback{ .value = value, .on_change = field.on_change, .format_str = date_config.format_str }})
+                        .border(.none)
+                        .width(.percent(100))
+                        .val(date_config.format_str)
+                        .placeholder(if (field.placeholder) |placeholder| placeholder.string else "dd/mm/yyyy, HH:mm:ss")
+                        .end();
+
+                    Vapor.ButtonCtx(toggleDatePicker, .{date_config})
+                        .pos(.tr(.px(0), .px(0), .absolute))
+                        .width(.px(32))
+                        .height(.px(32))
+                        .layout(.center)
+                        .pointer()
+                        .children({
+                        Icon(.calendar)
+                            .textColor(.palette(.text_secondary))
+                            .fontSize(20)
+                            .end();
+                    });
+
+                    if (date_config.show) {
+                        Box()
+                            .pos(.tr(.px(36), .px(0), .absolute))
+                            .zIndex(1000)
+                            .children({
+                            date_config.date_picker.render();
+                        });
+                    }
+                },
+
                 else => {},
             }
         });

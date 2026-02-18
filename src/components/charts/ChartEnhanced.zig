@@ -338,7 +338,6 @@ pub const Chart = struct {
     };
 
     pub fn updateSeries(self: *Chart, series: []const SeriesData) void {
-        std.log.info("updateSeries", .{});
         self.has_data = false;
         const old_svg = self.current_chart_svg;
         const items = self.rendered_elements.toOwnedSlice() catch unreachable;
@@ -1356,7 +1355,6 @@ pub const Chart = struct {
 
         // X axis line
         if (show_x_axis_line) {
-            std.log.info("x_axis_config.color {any}", .{x_axis_config.color});
             try svg.line(0, height, width, height, .{ .class = "axis", .id = "chart-axis-x", .stroke = x_axis_config.color });
         }
 
@@ -1874,155 +1872,175 @@ pub const Chart = struct {
     /// Rendering
     /// --------------------------------------
     fn mount(self: *Chart) void {
+        // const offsets = self.container.getOffsets() orelse return;
+        // self.bounds.offset_x = offsets.offset_left;
+        // self.bounds.offset_y = offsets.offset_top;
+        // if (self.tooltip) |*tooltip| {
+        //     tooltip.binded.mutateStyleString("display", "none");
+        //     tooltip.line_binded.mutateStyleString("display", "none");
+        // }
+
         const offsets = self.container.getOffsets() orelse return;
         self.bounds.offset_x = offsets.offset_left;
         self.bounds.offset_y = offsets.offset_top;
+
+        // Get actual container dimensions
+        if (self.container.getBoundingClientRect()) |rect| {
+            self.config.width = @intFromFloat(rect.width);
+            self.bounds = calculateBounds(self.config);
+            self.build() catch {};
+        }
+
         if (self.tooltip) |*tooltip| {
             tooltip.binded.mutateStyleString("display", "none");
             tooltip.line_binded.mutateStyleString("display", "none");
         }
+        Vapor.cycle();
     }
 
     pub fn render(self: *Chart) void {
-        if (!self.has_data) return;
         Box()
-            .width(.px(@floatFromInt(self.config.width)))
+            .width(.percent(100))
+            // .height(.percent(100))
             .height(.px(@floatFromInt(self.config.height)))
+            // .width(.px(@floatFromInt(self.config.width)))
+            // .height(.px(@floatFromInt(self.config.height)))
             .children({
-            Vapor.Static.HooksCtx(.mounted, mount, .{self})({
-                Box()
-                    .ref(&self.container)
-                    .pos(.relative)
-                    .width(.percent(100))
-                    .height(.percent(100))
-                    .onEventCtx(.pointerenter, showTooltip, .{self})
-                    .onEventCtx(.pointerleave, hideTooltip, .{self})
-                    .onEventCtx(.pointerdown, startSelection, .{self}) // Add this
-                    .onEventCtx(.pointermove, updateSelection, .{self}) // Combined handler
-                    .onEventCtx(.pointerup, endSelection, .{self}) // Add this
-                    .children({
-                    if (!self.has_data) {
-                        Vapor.Null();
-                    } else if (self.tooltip) |*tooltip| {
-                        if (self.config.show_line) {
-                            Box()
-                                // .hidden(tooltip.hide == true)
-                                .ref(&tooltip.line_binded)
-                                .pos(.tl(.px(@floatFromInt(self.config.margin.top)), .px(0), .absolute))
-                                .width(.px(1))
-                                .transition(.{
-                                    .properties = &.{.transform},
-                                    .duration = 50,
-                                    .timing = .ease,
-                                })
-                                .height(.px(@floatFromInt(self.config.height - self.config.margin.bottom - self.config.margin.top)))
-                                .background(.palette(.text_color))
-                                .children({});
-                        }
+            Vapor.Static.HooksCtx(.mounted, mount, .{self})({});
+            Box()
+                .ref(&self.container)
+                .pos(.relative)
+                .width(.percent(100))
+                .height(.percent(100))
+                .cursor(.crosshair)
+                .onEventCtx(.pointerenter, showTooltip, .{self})
+                .onEventCtx(.pointerleave, hideTooltip, .{self})
+                .onEventCtx(.pointerdown, startSelection, .{self}) // Add this
+                .onEventCtx(.pointermove, updateSelection, .{self}) // Combined handler
+                .onEventCtx(.pointerup, endSelection, .{self}) // Add this
+                .children({
+                // if (!self.has_data) {
+                //     Vapor.Null();
+                if (self.tooltip) |*tooltip| {
+                    if (self.config.show_line) {
                         Box()
                             // .hidden(tooltip.hide == true)
-                            .ref(&tooltip.binded)
+                            .ref(&tooltip.line_binded)
+                            .pos(.tl(.px(@floatFromInt(self.config.margin.top)), .px(0), .absolute))
+                            .width(.px(1))
                             .transition(.{
                                 .properties = &.{.transform},
                                 .duration = 50,
                                 .timing = .ease,
                             })
-                            .pos(.absolute)
-                            .width(.px(140))
-                            .padding(.tblr(2, 2, 4, 4))
-                            .ml(if (self.config.show_line) 16 else 0)
-                            .layout(.top_left)
-                            .direction(.column)
-                            .background(.palette(.background))
-                            .border(.round(.transparent, .all(4)))
-                            .shadow(.glow(4, .transparentizeHex(.hex("#616161"), 0.1)))
-                            .zIndex(1000)
-                            .children({
-                            Text(tooltip.x_label)
-                                .inlineStyle("user-select: none;", .{})
-                                .font(12, 300, .palette(.text_color)).end();
-                            var total: f64 = 0;
-                            for (tooltip.value) |lg| {
-                                if (lg.value) |val| {
+                            .height(.px(@floatFromInt(self.config.height - self.config.margin.bottom - self.config.margin.top)))
+                            .background(.palette(.text_color))
+                            .children({});
+                    }
+                    Box()
+                        // .hidden(tooltip.hide == true)
+                        .ref(&tooltip.binded)
+                        .transition(.{
+                            .properties = &.{.transform},
+                            .duration = 50,
+                            .timing = .ease,
+                        })
+                        .pos(.absolute)
+                        .width(.px(140))
+                        .padding(.tblr(2, 2, 4, 4))
+                        .ml(if (self.config.show_line) 16 else 0)
+                        .layout(.top_left)
+                        .direction(.column)
+                        .background(.palette(.background))
+                        .border(.round(.transparent, .all(4)))
+                        .shadow(.glow(4, .transparentizeHex(.hex("#616161"), 0.1)))
+                        .zIndex(1000)
+                        .children({
+                        Text(tooltip.x_label)
+                            .inlineStyle("user-select: none;", .{})
+                            .font(12, 300, .palette(.text_color)).end();
+                        var total: f64 = 0;
+                        for (tooltip.value) |lg| {
+                            if (lg.value) |val| {
+                                Box()
+                                    .layout(.x_between_center)
+                                    .spacing(4)
+                                    .children({
                                     Box()
-                                        .layout(.x_between_center)
+                                        .layout(.left_center)
                                         .spacing(4)
                                         .children({
-                                        Box()
-                                            .layout(.left_center)
-                                            .spacing(4)
-                                            .children({
-                                            Box().width(.px(8)).height(.px(12))
-                                                .border(.round(lg.color, .all(2)))
-                                                .background(.{ .color = lg.color })
-                                                .children({});
-                                            Text(lg.title)
-                                                .inlineStyle("user-select: none;", .{})
-                                                .font(12, 300, .palette(.text_color)).end();
-                                        });
-                                        total += val;
-                                        Text(val)
+                                        Box().width(.px(8)).height(.px(12))
+                                            .border(.round(lg.color, .all(2)))
+                                            .background(.{ .color = lg.color })
+                                            .children({});
+                                        Text(lg.title)
                                             .inlineStyle("user-select: none;", .{})
                                             .font(12, 300, .palette(.text_color)).end();
                                     });
-                                }
-                            }
-                            Box()
-                                .layout(.x_between_center)
-                                .spacing(4)
-                                .children({
-                                Box()
-                                    .layout(.left_center)
-                                    .spacing(4)
-                                    .children({
-                                    Text("Total")
+                                    total += val;
+                                    Text(val)
                                         .inlineStyle("user-select: none;", .{})
                                         .font(12, 300, .palette(.text_color)).end();
                                 });
-                                Text(total)
+                            }
+                        }
+                        Box()
+                            .layout(.x_between_center)
+                            .spacing(4)
+                            .children({
+                            Box()
+                                .layout(.left_center)
+                                .spacing(4)
+                                .children({
+                                Text("Total")
                                     .inlineStyle("user-select: none;", .{})
                                     .font(12, 300, .palette(.text_color)).end();
                             });
+                            Text(total)
+                                .inlineStyle("user-select: none;", .{})
+                                .font(12, 300, .palette(.text_color)).end();
                         });
-                    } else {
-                        Vapor.Null();
-                    }
+                    });
+                } else {
+                    Vapor.Null();
+                }
 
-                    // Selection rectangle overlay
-                    if (self.selection) |sel| {
-                        if (sel.is_dragging) {
-                            const width = @abs(sel.current_x - sel.start_x);
-                            const height = @abs(sel.current_y - sel.start_y);
+                // Selection rectangle overlay
+                if (self.selection) |sel| {
+                    if (sel.is_dragging) {
+                        const width = @abs(sel.current_x - sel.start_x);
+                        const height = @abs(sel.current_y - sel.start_y);
 
-                            Box()
-                                .pos(.absolute)
-                                .ref(&self.selection_rect)
-                                .width(.px(width))
-                                .height(.px(height))
-                                .background(.transparentize(.palette(.border_color_light), 0.7)) // Blue with transparency
-                                .border(.round(.palette(.border_color_light), .all(1)))
-                                .children({});
-                        }
-                    } else {
-                        Vapor.Null();
+                        Box()
+                            .pos(.absolute)
+                            .ref(&self.selection_rect)
+                            .width(.px(width))
+                            .height(.px(height))
+                            .background(.transparentize(.palette(.border_color_light), 0.7)) // Blue with transparency
+                            .border(.round(.palette(.border_color_light), .all(1)))
+                            .children({});
                     }
+                } else {
+                    Vapor.Null();
+                }
 
-                    if (self.current_chart_svg) |svg_content| {
-                        Vapor.Svg(.{ .svg = svg_content, .override = true })
-                            .end();
-                        if (self.config.show_bottom_line) {
-                            const x_axis_config = self.x_axis_config orelse AxisConfig{};
-                            Box()
-                                .pos(.tl(.px(@floatFromInt(self.config.height - self.config.margin.bottom)), .px(@floatFromInt(self.config.margin.left)), .absolute))
-                                .width(.px(@floatFromInt(self.config.width - self.config.margin.left - self.config.margin.right)))
-                                .height(.px(1))
-                                .background(.{ .color = x_axis_config.color })
-                                .children({});
-                        }
-                    } else {
-                        Vapor.printErr("No chart SVG generated", .{});
+                if (self.current_chart_svg) |svg_content| {
+                    Vapor.Svg(.{ .svg = svg_content, .override = true })
+                        .end();
+                    if (self.config.show_bottom_line) {
+                        const x_axis_config = self.x_axis_config orelse AxisConfig{};
+                        Box()
+                            .pos(.tl(.px(@floatFromInt(self.config.height - self.config.margin.bottom)), .px(@floatFromInt(self.config.margin.left)), .absolute))
+                            .width(.px(@floatFromInt(self.config.width - self.config.margin.left - self.config.margin.right)))
+                            .height(.px(1))
+                            .background(.{ .color = x_axis_config.color })
+                            .children({});
                     }
-                });
+                } else {
+                    Vapor.Null();
+                    // Vapor.printErr("No chart SVG generated", .{});
+                }
             });
         });
     }

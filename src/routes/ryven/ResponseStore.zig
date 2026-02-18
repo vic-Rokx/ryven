@@ -23,7 +23,7 @@ pub const ResponseData = struct {
 
 pub var requesting: bool = false;
 pub var response: ?ResponseData = null;
-pub var error_message: ?[]const u8 = null;
+pub var error_message: ?Vapor.Kit.ErrResponse = null;
 
 var start_time: i64 = 0;
 var allocator: std.mem.Allocator = undefined;
@@ -58,6 +58,7 @@ pub fn submitRequest() void {
         .POST => .POST,
         .PUT => .PUT,
         .DELETE => .DELETE,
+        .PATCH => .PATCH,
     };
 
     // Get body from the current editor
@@ -108,7 +109,30 @@ fn handleSuccess(resp: Vapor.Kit.OkResponse, elapsed: i64) void {
 }
 
 fn handleError(resp: Vapor.Kit.ErrResponse, elapsed: i64) void {
-    error_message = Vapor.dupe(resp.body, .persist);
+    // var header_list = Vapor.Array(ResponseHeader).init(allocator);
+    //
+    // if (resp.headers) |hdrs| {
+    //     var iter = hdrs.map.iterator();
+    //     while (iter.next()) |entry| {
+    //         header_list.append(.{
+    //             .key = Vapor.dupe(entry.key_ptr.*, .persist),
+    //             .value = Vapor.dupe(entry.value_ptr.*, .persist),
+    //         }) catch unreachable;
+    //     }
+    // }
+    //
+    // const body = Vapor.dupe(resp.body, .persist);
+    //
+    // response = .{
+    //     .status_code = resp.code,
+    //     // .status_text = if (resp.ok) Vapor.dupe(st, .persist) else "OK",
+    //     .body = resp.body,
+    //     .headers = header_list.items,
+    //     .elapsed_ms = elapsed,
+    //     .size_bytes = body.len,
+    // };
+
+    error_message = resp.clone(.persist);
 
     const req = RequestStore.currentRequest();
     HistoryPanel.recordError(req.method.label(), req.url, resp.body, elapsed);

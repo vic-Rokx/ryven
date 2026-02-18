@@ -108,7 +108,6 @@ var edited_title: []const u8 = "";
 var selected_title: []const u8 = "";
 
 fn editTitle(item: []const u8, _: *Vapor.Event) void {
-    std.log.info("editTitle {any}", .{item});
     edited_title = item;
     selected_title = item;
     editDialog.open();

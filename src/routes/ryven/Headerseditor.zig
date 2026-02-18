@@ -9,23 +9,6 @@ const Box = Vapor.Box;
 const Stack = Vapor.Stack;
 const Text = Vapor.Text;
 
-// ── State ────────────────────────────────────────────────────────────
-
-// We use stable string pointers for the Field component bindings.
-// These are rebuilt each frame from the current request's headers.
-
-var key_ptrs: Vapor.Array(*[]const u8) = undefined;
-var value_ptrs: Vapor.Array(*[]const u8) = undefined;
-var allocator: std.mem.Allocator = undefined;
-
-// ── Lifecycle ────────────────────────────────────────────────────────
-
-pub fn init(alloc: std.mem.Allocator) void {
-    allocator = alloc;
-    key_ptrs = Vapor.Array(*[]const u8).init(alloc);
-    value_ptrs = Vapor.Array(*[]const u8).init(alloc);
-}
-
 // ── Field Component ──────────────────────────────────────────────────
 
 fn FieldComp(field: *Field) Vapor.Builder(.pure) {
@@ -45,19 +28,15 @@ fn addHeader() void {
     RequestStore.addHeader(RequestStore.currentIndex());
 }
 
-const RemoveCtx = struct {
+const HeaderCtx = struct {
     header_idx: usize,
 };
 
-fn removeHeader(ctx: RemoveCtx) void {
+fn removeHeader(ctx: HeaderCtx) void {
     RequestStore.removeHeader(RequestStore.currentIndex(), ctx.header_idx);
 }
 
-const ToggleCtx = struct {
-    header_idx: usize,
-};
-
-fn toggleHeader(ctx: ToggleCtx) void {
+fn toggleHeader(ctx: HeaderCtx) void {
     RequestStore.toggleHeader(RequestStore.currentIndex(), ctx.header_idx);
 }
 
@@ -65,7 +44,7 @@ fn toggleHeader(ctx: ToggleCtx) void {
 
 pub fn render() void {
     const req = RequestStore.currentRequestPtr();
-    const headers = req.headers;
+    const headers = req.headers();
 
     Stack()
         .width(.percent(100))
@@ -127,7 +106,7 @@ pub fn render() void {
                 });
 
                 // Toggle enabled
-                Vapor.ButtonCtx(toggleHeader, .{ToggleCtx{ .header_idx = hi }})
+                Vapor.ButtonCtx(toggleHeader, .{HeaderCtx{ .header_idx = hi }})
                     .size(.square_px(28))
                     .pointer()
                     .layout(.center)
@@ -140,7 +119,7 @@ pub fn render() void {
                 });
 
                 // Remove button
-                Vapor.ButtonCtx(removeHeader, .{RemoveCtx{ .header_idx = hi }})
+                Vapor.ButtonCtx(removeHeader, .{HeaderCtx{ .header_idx = hi }})
                     .size(.square_px(28))
                     .pointer()
                     .layout(.center)
@@ -177,3 +156,4 @@ pub fn render() void {
         });
     });
 }
+

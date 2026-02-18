@@ -38,6 +38,8 @@ const ProgressCircleStruct = @import("ProgressCircle.zig");
 const ProgressBarStruct = @import("ProgressBar.zig");
 const Theme = @import("theme");
 const RyvenButton = @import("RyvenButton.zig");
+const StackTraceStruct = @import("charts/StackTrace.zig");
+const StringSelectStruct = @import("StringSelect.zig");
 
 const Shadow = Vapor.Types.NewShadow;
 const Color = Vapor.Types.Color;
@@ -239,6 +241,9 @@ pub const Toast = ToastStruct;
 
 pub const Chart = ChartStruct;
 
+pub const StackTrace = StackTraceStruct.StackTrace;
+pub const StackNode = StackTraceStruct.StackNode;
+
 pub const Field = FieldStruct;
 
 pub const Tooltip = TooltipStruct;
@@ -275,6 +280,7 @@ pub const DataColumn = DynamicTableStruct.DataColumn;
 pub const ColumnType = DynamicTableStruct.ColumnType;
 pub const Value = DynamicTableStruct.Value;
 pub const PopOver = PopOverStruct;
+pub const StringSelect = StringSelectStruct.StringSelect;
 
 // pub fn LinearGradient(direction: Vapor.Types.GradientDirection, colors: []const Color) Vapor.Builder(.pure) {
 //     return Box()

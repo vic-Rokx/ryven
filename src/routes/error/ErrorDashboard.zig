@@ -35,6 +35,15 @@ const error_rate_points = [_]Chart.Point{
     .{ .x = 23, .y = 7 },  .{ .x = 24, .y = 9 },
 };
 
+const error_rate_points_fatal = [_]Chart.Point{
+    // Night - few jobs, mostly cron, ~120-160ms
+    .{ .x = 1, .y = 12 },  .{ .x = 2, .y = 11 },  .{ .x = 3, .y = 18 },  .{ .x = 4, .y = 15 },  .{ .x = 5, .y = 16 },
+    .{ .x = 6, .y = 52 },  .{ .x = 7, .y = 19 },  .{ .x = 8, .y = 27 },  .{ .x = 9, .y = 18 },  .{ .x = 10, .y = 34 },
+    .{ .x = 11, .y = 13 }, .{ .x = 12, .y = 19 }, .{ .x = 13, .y = 51 }, .{ .x = 14, .y = 37 }, .{ .x = 15, .y = 46 },
+    .{ .x = 16, .y = 13 }, .{ .x = 17, .y = 12 }, .{ .x = 18, .y = 55 }, .{ .x = 19, .y = 38 }, .{ .x = 20, .y = 31 },
+    .{ .x = 21, .y = 19 }, .{ .x = 22, .y = 15 }, .{ .x = 23, .y = 44 },
+};
+
 // ── View State ──────────────────────────────────────────────────────
 
 var view_mode: ViewMode = .split;
@@ -46,6 +55,7 @@ const ViewMode = enum {
 
 fn toggleViewMode() void {
     view_mode = if (view_mode == .split) .overview else .split;
+    Vapor.lib.store("view_mode", view_mode);
 }
 
 // ── Lifecycle ───────────────────────────────────────────────────────
@@ -62,11 +72,17 @@ pub fn init() void {
     error_rate_chart = .init(Vapor.arena(.persist), .{
         .height = 240,
         .width = @as(u32, @intFromFloat(width * 0.8)),
-        .margin = .{ .top = 20, .bottom = 0, .left = 0, .right = 0 }, // Defaults
         .palette = .{ .colors = &.{ "#6366f1", "#10b981", "#f59e0b" } },
+        .show_line = true,
+        // .show_bottom_line = true,
     });
-    error_rate_chart.addSeries(.line, "Error Rate", &error_rate_points, .{ .color = .hex("#ef4444") }) catch unreachable;
+    error_rate_chart.addSeries(.line_smooth, "Error Rate", &error_rate_points, .{ .color = .palette(.danger), .show_dots = false }) catch unreachable;
+    error_rate_chart.addSeries(.line_smooth, "Fatal Rate", &error_rate_points_fatal, .{ .color = .palette(.text_color), .show_dots = false }) catch unreachable;
+    error_rate_chart.xAxis(.{ .label = "Time", .tick_count = error_rate_points.len });
+    error_rate_chart.yAxis(.{ .label = "Errors", .tick_count = 5 });
     error_rate_chart.build() catch unreachable;
+
+    view_mode = Vapor.lib.getStore(ViewMode, "view_mode") orelse .split;
 }
 
 // ── Summary Cards ───────────────────────────────────────────────────
@@ -86,40 +102,40 @@ fn SummaryCard(kind: CardKind) void {
         .events_24h => ErrorStore.errorsInLast24h(),
         .total => ErrorStore.totalOccurrences(),
     };
-    const icon_token: *const Vapor.IconTokens = switch (kind) {
-        .unresolved => .bug,
-        .fatal => .exclamation_triangle,
-        .events_24h => .clock,
-        .total => .graph_up,
-    };
-    const accent = switch (kind) {
-        .unresolved => Vapor.Types.Color.hex("#ef4444"),
-        .fatal => Vapor.Types.Color.hex("#dc2626"),
-        .events_24h => Vapor.Types.Color.hex("#f59e0b"),
-        .total => Vapor.Types.Color.hex("#3b82f6"),
-    };
+    // const icon_token: *const Vapor.IconTokens = switch (kind) {
+    //     .unresolved => .bug,
+    //     .fatal => .exclamation_triangle,
+    //     .events_24h => .clock,
+    //     .total => .graph_up,
+    // };
+    // const accent = switch (kind) {
+    //     .unresolved => Vapor.Types.Color.hex("#ef4444"),
+    //     .fatal => Vapor.Types.Color.hex("#dc2626"),
+    //     .events_24h => Vapor.Types.Color.hex("#f59e0b"),
+    //     .total => Vapor.Types.Color.hex("#3b82f6"),
+    // };
 
     Box()
+        .background(.palette(.background))
         .width(.expand)
         .border(.simple(.palette(.border_color_light)))
-        .padding(.all(16))
+        .padding(.all(8))
         .spacing(8)
         .children({
         Box()
-            .width(.percent(100))
+            .width(.expand)
             .layout(.x_between_center)
             .children({
             Text(label_text)
-                .font(12, 300, .palette(.text_color))
-                .fontFamily("IBM Plex Mono,monospace")
+                .font(18, 300, .palette(.text_color))
                 .end();
-            Vapor.Icon(icon_token)
-                .font(16, 300, accent)
-                .end();
+            // Vapor.Icon(icon_token)
+            //     .font(16, 300, accent)
+            //     .end();
         });
         TextFmt("{d}", .{value})
-            .font(28, 300, accent)
-            .fontFamily("IBM Plex Mono,monospace")
+            .fontSize(28)
+            // .font(28, 300, accent)
             .end();
     });
 }
@@ -129,6 +145,8 @@ fn SummaryCard(kind: CardKind) void {
 fn renderOverview() void {
     Stack()
         .width(.percent(100))
+        .layer(.dot(0.5, 12, .transparentize(.palette(.border_color), 0.3)))
+        .height(.expand)
         .spacing(24)
         .padding(.all(24))
         .children({
@@ -148,6 +166,8 @@ fn renderOverview() void {
         Stack()
             .width(.percent(100))
             .spacing(8)
+            .background(.palette(.background))
+            .layout(.center)
             .children({
             Text("Error Rate (24h)")
                 .font(16, 300, .palette(.text_color))
@@ -184,24 +204,34 @@ fn render() void {
                         .layout(.left_center)
                         .spacing(8)
                         .children({
-                        Icon(.bug)
-                            .font(20, 300, .palette(.text_color))
-                            .end();
+                        // Icon(.bug)
+                        //     .font(20, 300, .palette(.text_color))
+                        //     .end();
                         Text("Error Dashboard")
                             .font(20, 200, .palette(.text_color))
                             .end();
                     });
                     Vapor.ButtonCtx(toggleViewMode, .{})
-                        .padding(.xy(8, 4))
+                        .height(.px(36))
+                        .padding(.xy(16, 0))
+                        .background(.palette(.tint))
+                        .duration(100)
                         .pointer()
-                        .border(.simple(.palette(.border_color_light)))
-                        .textColor(.palette(.text_color))
-                        .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+                        .layout(.center)
+                        .hover(.{ .background = .hex("#222160"), .text_color = .white })
                         .children({
-                        Text("Issue View")
-                            .font(12, 300, null)
-                            .fontFamily("IBM Plex Mono,monospace")
-                            .end();
+                        Box()
+                            .layout(.left_center)
+                            .spacing(6)
+                            .children({
+                            // Icon(.stack)
+                            //     .font(14, 300, .palette(.background))
+                            //     .end();
+                            Text("Issue View")
+                                .font(14, 300, .palette(.background))
+                                .fontFamily("IBM Plex Sans,monospace")
+                                .end();
+                        });
                     });
                 });
 
@@ -218,7 +248,7 @@ fn render() void {
                 Box()
                     .width(.percent(100))
                     .layout(.x_between_center)
-                    .padding(.xy(16, 8))
+                    .padding(.xy(8, 8))
                     .height(.px(48))
                     .border(.bottom(1, .palette(.border_color_light)))
                     .children({
@@ -227,23 +257,33 @@ fn render() void {
                         .spacing(8)
                         .children({
                         Text("Traces and Errors")
-                            .font(20, 200, .palette(.text_color))
+                            .font(24, 200, .palette(.text_color))
                             .end();
                     });
                     Box()
                         .spacing(8)
                         .children({
                         Vapor.ButtonCtx(toggleViewMode, .{})
-                            .padding(.xy(8, 4))
+                            .height(.px(36))
+                            .padding(.xy(16, 0))
+                            .background(.palette(.tint))
+                            .duration(100)
                             .pointer()
-                            .border(.simple(.palette(.border_color_light)))
-                            .textColor(.palette(.text_color))
-                            .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+                            .layout(.center)
+                            .hover(.{ .background = .hex("#222160"), .text_color = .white })
                             .children({
-                            Text("Overview")
-                                .font(12, 300, null)
-                                .fontFamily("IBM Plex Mono,monospace")
-                                .end();
+                            Box()
+                                .layout(.left_center)
+                                .spacing(6)
+                                .children({
+                                Icon(.stack)
+                                    .font(14, 300, .palette(.background))
+                                    .end();
+                                Text("Overview")
+                                    .font(14, 300, .palette(.background))
+                                    .fontFamily("IBM Plex Sans,monospace")
+                                    .end();
+                            });
                         });
                     });
                 });
@@ -256,7 +296,7 @@ fn render() void {
                     .scroll(.none())
                     .children({
                     ErrorListPanel.render();
-                    // ErrorDetailPanel.render();
+                    ErrorDetailPanel.render();
                 });
             });
         }

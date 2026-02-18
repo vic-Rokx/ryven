@@ -9,6 +9,7 @@ const Text = Vapor.Text;
 const TextFmt = Vapor.TextFmt;
 const Tabs = Opaque.Tabs;
 const Button = Opaque.Button;
+const Toast = Opaque.Toast;
 
 const ErrorStore = @import("ErrorStore.zig");
 const ReplayStore = @import("ReplayStore.zig");
@@ -72,66 +73,98 @@ fn truncateBody(body: []const u8, max: usize) []const u8 {
 
 // ── Sub-components ──────────────────────────────────────────────────
 
-fn SeverityBadge(severity: ErrorStore.Severity) void {
-    Box()
-        .padding(.xy(8, 4))
-        .background(.{ .color = severity.color() })
-        .radius(.all(3))
-        .children({
-        Text(severity.label())
-            .font(12, 600, .hex("#ffffff"))
-            .fontFamily("IBM Plex Mono,monospace")
-            .end();
-    });
-}
+const ErrorListPanel = @import("ErrorListPanel.zig");
+const SeverityBadge = ErrorListPanel.SeverityBadge;
 
 fn MethodBadge(method: ErrorStore.Method) void {
     Box()
         .padding(.xy(6, 2))
-        .background(.{ .color = method.color() })
+        // .background(.{ .color = method.color() })
         .radius(.all(2))
         .children({
         Text(method.label())
-            .font(11, 600, .hex("#ffffff"))
-            .fontFamily("IBM Plex Mono,monospace")
+            .font(11, 600, method.color())
             .end();
     });
 }
 
+var copied_label: []const u8 = "";
+
+fn copy(label_text: []const u8, value: []const u8) void {
+    Vapor.Clipboard.copy(value);
+    Toast.success(.{ .title = "Copied", .description = Vapor.fmtln("{s} {s}", .{ label_text, value }) });
+    copied_label = label_text;
+    Vapor.registerCtxTimeout("copy_btn_sql_editor", 500, toggleIcon, .{{}});
+}
+
+fn toggleIcon(_: void) void {
+    copied_label = "";
+}
+
 fn MetadataRow(comptime label_text: []const u8, value: []const u8) void {
     if (value.len == 0) return;
-    Box()
+    Vapor.ButtonCtx(copy, .{ label_text, value })
+        .border(.simple(.palette(.border_color_light)))
         .width(.percent(100))
-        .layout(.left_center)
+        .layout(.x_between_center)
+        .hoverBackground(.palette(.highlight_color))
         .spacing(8)
-        .padding(.xy(0, 4))
+        .padding(.xy(12, 8))
         .children({
-        Text(label_text)
-            .font(12, 500, .palette(.tint))
-            .fontFamily("IBM Plex Mono,monospace")
-            .end();
-        Text(value)
-            .font(12, 300, .palette(.text_color))
-            .fontFamily("IBM Plex Mono,monospace")
+        Box()
+            .layout(.left_center)
+            .spacing(8)
+            .items(.{
+            Text(label_text)
+                .font(12, 500, .palette(.tint))
+                .fontFamily("IBM Plex Mono,monospace"),
+            Text(value)
+                .font(12, 300, .palette(.text_color))
+                .fontFamily("IBM Plex Mono,monospace"),
+        });
+        Icon(if (std.mem.eql(u8, copied_label, label_text)) .clipboard else .copy)
+            .fontSize(14)
             .end();
     });
 }
 
 fn TagBadge(tag: []const u8) void {
     Box()
-        .padding(.xy(6, 2))
-        .background(.transparentize(.palette(.tint), 0.85))
-        .border(.simple(.palette(.tint)))
-        .radius(.all(3))
+        .padding(.xy(8, 4))
+        .background(.palette(.tint))
+        .layout(.center)
         .children({
         Text(tag)
-            .font(11, 300, .palette(.tint))
-            .fontFamily("IBM Plex Mono,monospace")
+            .textColor(.palette(.background))
+            .fontSize(14)
+            .weight(200)
+            .fontStyle(.italic)
             .end();
     });
 }
 
 // ── Stack Trace Tab ─────────────────────────────────────────────────
+
+var stack_view: StackView = .tree;
+
+const StackView = enum {
+    tree,
+    stack,
+
+    pub fn label(self: StackView) []const u8 {
+        return switch (self) {
+            .tree => "Tree",
+            .stack => "Stack",
+        };
+    }
+
+    pub fn toggle(self: *StackView) void {
+        switch (self.*) {
+            .tree => self.* = .stack,
+            .stack => self.* = .tree,
+        }
+    }
+};
 
 fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
     Stack()
@@ -149,67 +182,138 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
             Text("Stack Trace")
                 .font(14, 400, .palette(.text_color))
                 .end();
-            Vapor.ButtonCtx(toggleStackAll, .{})
-                .padding(.xy(8, 4))
-                .pointer()
-                .border(.simple(.palette(.border_color_light)))
-                .textColor(.palette(.text_color))
-                .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+            Box()
+                .layout(.right_center)
+                .spacing(8)
                 .children({
-                Text(if (stack_show_all) "App Only" else "Show All")
-                    .font(11, 300, null)
-                    .fontFamily("IBM Plex Mono,monospace")
-                    .end();
+                Vapor.ButtonCtx(toggleStackAll, .{})
+                    .padding(.xy(8, 4))
+                    .pointer()
+                    .border(.simple(.palette(.border_color_light)))
+                    .textColor(.palette(.text_color))
+                    .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+                    .children({
+                    Text(if (stack_show_all) "App Only" else "Show All")
+                        .font(11, 300, null)
+                        .end();
+                });
+                Vapor.ButtonCtx(StackView.toggle, .{&stack_view})
+                    .padding(.xy(8, 4))
+                    .pointer()
+                    .border(.simple(.palette(.border_color_light)))
+                    .textColor(.palette(.text_color))
+                    .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+                    .children({
+                    Text(stack_view.label())
+                        .font(11, 300, null)
+                        .end();
+                });
             });
         });
 
-        // Frames
-        for (err.stack_frames, 0..) |frame, i| {
-            if (!stack_show_all and !frame.is_app_code) continue;
-
-            const is_top = (i == 0);
-            Box()
+        if (stack_view == .stack) {
+            Stack()
                 .width(.percent(100))
-                .border(.sharp(
-                    .all(1),
-                    if (is_top) .hex("#ef4444") else .palette(.border_color_light),
-                ))
-                .background(if (is_top) .transparentize(.hex("#ef4444"), 0.95) else .transparent)
-                .padding(.all(10))
-                .spacing(4)
+                .spacing(12)
                 .children({
 
-                // Function name
-                Box()
-                    .width(.percent(100))
-                    .layout(.left_center)
-                    .spacing(6)
-                    .children({
-                    if (!frame.is_app_code) {
+                // Frames
+                for (err.stack_frames) |frame| {
+                    if (!stack_show_all and !frame.is_app_code) continue;
+                    Box()
+                        .width(.percent(100))
+                        .border(.sharp(.all(1), .palette(.text_color)))
+                        .shadow(.card(.palette(.text_color)))
+                        .padding(.all(10))
+                        .spacing(4)
+                        .children({
+
+                        // Function name
                         Box()
-                            .padding(.xy(4, 1))
-                            .background(.palette(.border_color_light))
-                            .radius(.all(2))
+                            .width(.expand)
+                            .layout(.left_center)
+                            .spacing(6)
                             .children({
-                            Text("lib")
-                                .font(9, 300, .palette(.text_color))
+                            if (!frame.is_app_code) {
+                                Box()
+                                    .padding(.xy(4, 1))
+                                    .background(.palette(.border_color_light))
+                                    .radius(.all(2))
+                                    .children({
+                                    Text("lib")
+                                        .font(9, 300, .palette(.text_color))
+                                        .end();
+                                });
+                            }
+                            Text(frame.function)
+                                .font(13, 400, .palette(.text_color))
+                                .fontFamily("IBM Plex Mono,monospace")
                                 .end();
                         });
-                    }
-                    Text(frame.function)
-                        .font(13, 400, if (is_top) .hex("#ef4444") else .palette(.text_color))
-                        .fontFamily("IBM Plex Mono,monospace")
-                        .end();
-                });
 
-                // File + line
-                TextFmt("{s}:{d}:{d}", .{ frame.file, frame.line, frame.column })
-                    .font(11, 300, .palette(.text_color))
-                    .fontFamily("IBM Plex Mono,monospace")
-                    .end();
+                        // File + line
+                        TextFmt("{s}:{d}:{d}", .{ frame.file, frame.line, frame.column })
+                            .font(13, 400, .palette(.text_color))
+                            .fontFamily("IBM Plex Mono,monospace")
+                            .end();
+                    });
+                }
+            });
+        } else {
+            Box()
+                .width(.percent(100))
+                .layer(.dot(0.5, 12, .transparentize(.palette(.border_color), 0.3)))
+                .border(.simple(.palette(.border_color_light)))
+                .layout(.center)
+                .pos(.relative)
+                .children({
+                Box()
+                    .width(.percent(100))
+                    .scroll(.scroll_x())
+                    .layout(.center)
+                    .children({
+                    ErrorStore.st.render();
+                });
+                if (ErrorStore.st.selectedNode()) |selected_node| {
+                    Stack()
+                        .pos(.tr(.px(0), .px(0), .absolute))
+                        .width(.percent(20))
+                        .height(.percent(100))
+                        .padding(.all(12))
+                        .spacing(12)
+                        .background(.palette(.background))
+                        .border(.left(1, .palette(.border_color_light)))
+                        .children({
+                        // if (ErrorStore.st.selectedNode()) |selected_node| {
+                        Text(selected_node.name).fontSize(16).end();
+                        TextFmt("Moduler: {?s}", .{selected_node.module}).fontSize(12).end();
+                        TextFmt("{?s}:{?d}", .{ selected_node.file, selected_node.line }).fontSize(12).end();
+                        // } else {
+                        //     // for (ErrorStore.st.root.?.children) |child| {
+                        //     //     renderStack(child);
+                        //     // }
+                        // }
+                    });
+                }
             });
         }
     });
+}
+
+fn renderStack(node: Opaque.StackNode) void {
+    if (ErrorStore.st.hovered_node) |hovered| {
+        if (std.mem.eql(u8, hovered.name, node.name)) {
+            Text(node.name).font(13, 400, .palette(.tint)).end();
+        } else {
+            Text(node.name).font(13, 400, .palette(.text_color)).end();
+        }
+    } else {
+        Text(node.name).font(13, 400, .palette(.text_color)).end();
+    }
+
+    for (node.children) |child| {
+        renderStack(child);
+    }
 }
 
 // ── Request Tab ─────────────────────────────────────────────────────
@@ -241,34 +345,31 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
             .wrap(.wrap)
             .children({
             // Replay button
-            Vapor.ButtonCtx(onReplay, .{err})
+            Button(onReplay, .{err})
                 .padding(.xy(12, 6))
                 .pointer()
-                .background(.hex("#8b5cf6"))
-                .radius(.all(4))
-                .hover(.{ .background = .hex("#7c3aed") })
+                .background(.palette(.text_color))
                 .children({
                 Box()
                     .layout(.left_center)
                     .spacing(6)
                     .children({
                     Icon(.arrow_repeat)
-                        .font(14, 300, .hex("#ffffff"))
+                        .fontSize(14)
+                        .textColor(.white)
                         .end();
                     Text("Replay Request")
-                        .font(13, 400, .hex("#ffffff"))
-                        .fontFamily("IBM Plex Mono,monospace")
+                        .fontSize(13)
+                        .textColor(.white)
                         .end();
                 });
             });
 
             // Open in Router
-            Vapor.ButtonCtx(onOpenInRouter, .{err})
+            Button(onOpenInRouter, .{err})
                 .padding(.xy(12, 6))
                 .pointer()
                 .background(.palette(.tint))
-                .radius(.all(4))
-                .hover(.{ .background = .hex("#222160") })
                 .children({
                 Box()
                     .layout(.left_center)
@@ -279,10 +380,20 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
                         .end();
                     Text("Open in API Tester")
                         .font(13, 400, .palette(.background))
-                        .fontFamily("IBM Plex Mono,monospace")
                         .end();
                 });
             });
+        });
+
+        // Method + URL
+        Box()
+            .spacing(8)
+            .children({
+            MethodBadge(req.method);
+            Text(req.url)
+                .font(13, 300, .palette(.text_color))
+                .fontStyle(.italic)
+                .end();
         });
 
         // Request details
@@ -290,28 +401,14 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
             .width(.percent(100))
             .border(.simple(.palette(.border_color_light)))
             .padding(.all(12))
-            .spacing(8)
+            .spacing(16)
             .children({
-
-            // Method + URL
-            Box()
-                .width(.percent(100))
-                .layout(.left_center)
-                .spacing(8)
-                .children({
-                MethodBadge(req.method);
-                Text(req.url)
-                    .font(13, 300, .palette(.text_color))
-                    .fontFamily("IBM Plex Mono,monospace")
-                    .end();
-            });
 
             // Headers
             if (req.headers.len > 0) {
                 Stack()
-                    .width(.percent(100))
                     .spacing(2)
-                    .padding(.xy(0, 8))
+                    // .padding(.xy(0, 8))
                     .children({
                     Text("Headers")
                         .font(12, 500, .palette(.tint))
@@ -320,7 +417,7 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
                     for (req.headers) |header| {
                         Box()
                             .width(.percent(100))
-                            .layout(.left_center)
+                            // .layout(.left_center)
                             .spacing(8)
                             .padding(.xy(0, 2))
                             .children({
@@ -340,9 +437,8 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
             // Body
             if (req.body.len > 0) {
                 Stack()
-                    .width(.percent(100))
+                    .width(.expand)
                     .spacing(4)
-                    .padding(.xy(0, 8))
                     .children({
                     Text("Body")
                         .font(12, 500, .palette(.tint))
@@ -366,37 +462,34 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
         // Original response
         if (err.response) |resp| {
             Box()
-                .width(.percent(100))
                 .border(.simple(.palette(.border_color_light)))
                 .padding(.all(12))
                 .spacing(8)
                 .children({
-
                 Box()
-                    .width(.percent(100))
+                    .width(.expand)
                     .layout(.x_between_center)
                     .children({
-                    Text("Original Response")
-                        .font(13, 400, .palette(.text_color))
-                        .end();
+                    Box()
+                        .spacing(8)
+                        .items(.{
+                        Text("Original Response")
+                            .font(13, 400, .palette(.text_color)),
+                        TextFmt("{d}", .{resp.status_code})
+                            .font(13, 600, statusColor(resp.status_code)),
+                    });
                     Box()
                         .layout(.left_center)
                         .spacing(8)
                         .children({
-                        TextFmt("{d}", .{resp.status_code})
-                            .font(13, 600, statusColor(resp.status_code))
-                            .fontFamily("IBM Plex Mono,monospace")
-                            .end();
                         TextFmt("{d}ms", .{resp.elapsed_ms})
-                            .font(11, 300, .palette(.text_color))
-                            .fontFamily("IBM Plex Mono,monospace")
+                            .font(13, 300, .palette(.text_color))
                             .end();
                     });
                 });
 
                 // Response body
                 Box()
-                    .width(.percent(100))
                     .background(.transparentize(.palette(.border_color_light), 0.5))
                     .padding(.all(8))
                     .radius(.all(4))
@@ -440,13 +533,28 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
             .width(.percent(100))
             .padding(.all(12))
             .children({
-            Box()
+            Stack()
                 .width(.percent(100))
-                .border(.simple(.hex("#ef4444")))
                 .padding(.all(12))
                 .children({
-                Text(msg)
-                    .font(13, 300, .hex("#ef4444"))
+                TextFmt("Error ID: {s}", .{msg.error_name})
+                    .font(13, 300, .palette(.text_color))
+                    .fontFamily("IBM Plex Mono,monospace")
+                    .end();
+                TextFmt("Status Code: {d}", .{msg.code})
+                    .font(13, 300, .palette(.text_color))
+                    .fontFamily("IBM Plex Mono,monospace")
+                    .end();
+                TextFmt("{s}: {s}", .{ Vapor.utils.toUpperCase(msg.error_kind, .frame), msg.url })
+                    .font(13, 300, .palette(.text_color))
+                    .fontFamily("IBM Plex Mono,monospace")
+                    .end();
+                TextFmt("Elapsed Time: {d}ms", .{msg.elapsed_ms})
+                    .font(13, 300, .palette(.text_color))
+                    .fontFamily("IBM Plex Mono,monospace")
+                    .end();
+                TextFmt("Message: {s}", .{msg.message})
+                    .font(13, 300, .palette(.text_color))
                     .fontFamily("IBM Plex Mono,monospace")
                     .end();
             });
@@ -641,17 +749,16 @@ fn renderMetadataTab(err: *ErrorStore.ErrorEvent) void {
         .spacing(4)
         .padding(.all(12))
         .children({
-
-        MetadataRow("Error ID", err.id);
-        MetadataRow("Route", err.route);
-        MetadataRow("Handler", err.handler);
-        MetadataRow("Middleware", err.middleware);
-        MetadataRow("Environment", err.environment);
-        MetadataRow("Release", err.release);
-        MetadataRow("User ID", err.user_id);
-        MetadataRow("First Seen", formatTimestamp(err.first_seen));
-        MetadataRow("Last Seen", formatTimestamp(err.last_seen));
-        MetadataRow("Occurrences", Vapor.fmtArena("{d}", .{err.occurrence_count}, .frame));
+        MetadataRow("Error ID: ", err.id);
+        MetadataRow("Route: ", err.route);
+        MetadataRow("Handler: ", err.handler);
+        MetadataRow("Middleware: ", err.middleware);
+        MetadataRow("Environment: ", err.environment);
+        MetadataRow("Release: ", err.release);
+        MetadataRow("User ID: ", err.user_id);
+        MetadataRow("First Seen: ", formatTimestamp(err.first_seen));
+        MetadataRow("Last Seen: ", formatTimestamp(err.last_seen));
+        MetadataRow("Occurrences: ", Vapor.fmtArena("{d}", .{err.occurrence_count}, .frame));
 
         // Tags
         if (err.tags.len > 0) {
@@ -661,8 +768,7 @@ fn renderMetadataTab(err: *ErrorStore.ErrorEvent) void {
                 .spacing(4)
                 .children({
                 Text("Tags")
-                    .font(12, 500, .palette(.tint))
-                    .fontFamily("IBM Plex Mono,monospace")
+                    .fontSize(20)
                     .end();
                 Box()
                     .wrap(.wrap)
@@ -675,6 +781,14 @@ fn renderMetadataTab(err: *ErrorStore.ErrorEvent) void {
             });
         }
     });
+}
+
+pub fn BracketComponent(_: *Tabs, name: []const u8, is_active: bool) void {
+    Vapor.TextFmt("{{{s}}}", .{Vapor.utils.toLowerCase(name, .frame)})
+        .pointer()
+        .fontFamily("IBM Plex Sans,monospace")
+        .font(16, 300, if (is_active) Theme.text else Theme.text_secondary)
+        .end();
 }
 
 // ── Main Render ─────────────────────────────────────────────────────
@@ -718,6 +832,7 @@ pub fn render() void {
             .border(.bottom(1, .palette(.border_color_light)))
             .spacing(12)
             .wrap(.wrap)
+            .height(.px(114))
             .children({
 
             // Title row
@@ -729,7 +844,7 @@ pub fn render() void {
                     .layout(.left_center)
                     .spacing(8)
                     .children({
-                    SeverityBadge(err.severity);
+                    SeverityBadge(err.severity).fontSize(18).end();
                     Text(err.title)
                         .font(16, 400, .palette(.text_color))
                         .end();
@@ -742,19 +857,20 @@ pub fn render() void {
                     if (!err.resolved) {
                         Vapor.ButtonCtx(onResolve, .{err})
                             .padding(.xy(8, 4))
+                            .height(.px(36))
                             .pointer()
-                            .border(.simple(.hex("#10b981")))
-                            .textColor(.hex("#10b981"))
-                            .hover(.{ .background = .hex("#10b981"), .text_color = .hex("#ffffff") })
+                            .border(.simple(.hex("#16f3b8")))
+                            .textColor(.hex("#16f3b8"))
+                            .hover(.{ .background = .hex("#16f3b8"), .text_color = .hex("#ffffff") })
                             .children({
                             Text("Resolve")
                                 .font(12, 300, null)
-                                .fontFamily("IBM Plex Mono,monospace")
                                 .end();
                         });
                     } else {
                         Vapor.ButtonCtx(onUnresolve, .{err})
                             .padding(.xy(8, 4))
+                            .height(.px(36))
                             .pointer()
                             .border(.simple(.hex("#f59e0b")))
                             .textColor(.hex("#f59e0b"))
@@ -762,12 +878,12 @@ pub fn render() void {
                             .children({
                             Text("Unresolve")
                                 .font(12, 300, null)
-                                .fontFamily("IBM Plex Mono,monospace")
                                 .end();
                         });
                     }
                     Vapor.ButtonCtx(onIgnore, .{err})
                         .padding(.xy(8, 4))
+                        .height(.px(36))
                         .pointer()
                         .border(.simple(.palette(.border_color_light)))
                         .textColor(.palette(.text_color))
@@ -775,18 +891,17 @@ pub fn render() void {
                         .children({
                         Text(if (err.ignored) "Unignore" else "Ignore")
                             .font(12, 300, null)
-                            .fontFamily("IBM Plex Mono,monospace")
                             .end();
                     });
                     Vapor.ButtonCtx(onDelete, .{err})
-                        .padding(.xy(8, 4))
+                        .size(.px(36))
                         .pointer()
-                        .border(.simple(.hex("#ef4444")))
-                        .textColor(.hex("#ef4444"))
-                        .hover(.{ .background = .hex("#ef4444"), .text_color = .hex("#ffffff") })
+                        .border(.simple(.palette(.danger)))
+                        .textColor(.palette(.danger))
+                        .hover(.{ .background = .palette(.danger), .text_color = .white })
                         .children({
                         Icon(.trash)
-                            .fontSize(12)
+                            .fontSize(14)
                             .end();
                     });
                 });
@@ -805,12 +920,12 @@ pub fn render() void {
             .padding(.xy(16, 8))
             .border(.bottom(1, .palette(.border_color_light)))
             .children({
-            detail_tab = Tabs.NavBar("error-detail-tabs", &.{
+            detail_tab = Tabs.create("error-detail-tabs", &.{
                 "Stack Trace",
                 "Request",
                 "Diff",
                 "Metadata",
-            });
+            }).Trigger(BracketComponent);
         });
 
         // Tab content

@@ -4,13 +4,13 @@ const Stack = Vapor.Stack;
 const Text = Vapor.Text;
 const Box = Vapor.Box;
 const Icon = Vapor.Icon;
-const JsonEditor = @import("JsonEditor.zig");
 const ButtonCtx = Vapor.CtxButton;
 const Opaque = @import("../../components/Opaque.zig");
 const PopOver = Opaque.PopOver;
 const Select = Opaque.Select;
 const Tabs = Opaque.Tabs;
 const Field = Opaque.Field;
+const TextFmt = Vapor.TextFmt;
 const Theme = @import("../acorn/Dashboard.zig").Theme;
 
 const RequestStore = @import("RequestStore.zig");
@@ -18,6 +18,7 @@ const ResponseStore = @import("ResponseStore.zig");
 const HistoryPanel = @import("HistoryPanel.zig");
 const HeadersEditor = @import("HeadersEditor.zig");
 const Sidebar = @import("Sidebar.zig");
+const ReplayStore = @import("../error/ReplayStore.zig");
 
 // ── View Toggle ──────────────────────────────────────────────────────
 
@@ -83,7 +84,7 @@ pub fn init() void {
     RequestStore.init(allocator);
     ResponseStore.init(allocator);
     HistoryPanel.init(allocator);
-    HeadersEditor.init(allocator);
+    // HeadersEditor.init(allocator);
     Sidebar.init(allocator);
 
     method_select = Select(RequestStore.Method).fromItems(&.{
@@ -97,6 +98,26 @@ pub fn init() void {
     method_select.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
     method_select.shadow = .{ .color = .transparent };
     method_select.on_select = onMethodSelect;
+}
+
+pub fn openErrorRequest(serialized_error: ?ReplayStore.SerRequest) void {
+    if (serialized_error) |err| {
+        Sidebar.addTab();
+        const body = RequestStore.currentBodyEditor();
+        const index = RequestStore.currentIndex();
+
+        // Headers contain frame-scoped strings — must dupe into persist
+        for (err.headers) |h| {
+            RequestStore.addHeaderWithValues(index, h.key, h.value, h.enabled);
+        }
+
+        RequestStore.updateUrl(index, err.url);
+        RequestStore.updateMethod(index, std.meta.stringToEnum(RequestStore.Method, err.method) orelse .GET);
+        RequestStore.updateBody(index, err.body);
+
+        body.setTextAutoFmt(err.body);
+        RequestStore.selectByOpenedIndex(index);
+    }
 }
 
 // ── Field Component ──────────────────────────────────────────────────
@@ -188,6 +209,7 @@ fn methodBadgeColor(method: RequestStore.Method) Vapor.Types.Color {
         .POST => .hex("#3b82f6"),
         .PUT => .hex("#f59e0b"),
         .DELETE => .hex("#ef4444"),
+        .PATCH => .hex("#8b5cf6"),
     };
 }
 
@@ -225,7 +247,7 @@ fn Menu(tabs_ptr: *Tabs, name: []const u8, is_active: bool) void {
 // ── Response Panel ───────────────────────────────────────────────────
 
 fn ResponsePanel() void {
-    Box()
+    Stack()
         .width(.percent(100))
         .height(.expand)
         .children({
@@ -279,6 +301,33 @@ fn ResponsePanel() void {
                         .fontFamily("IBM Plex Mono,monospace")
                         .end();
                 });
+            } else if (ResponseStore.error_message != null) {
+                Box()
+                    .layout(.right_center)
+                    .spacing(12)
+                    .children({
+                    // Status code
+                    Box()
+                        .padding(.xy(6, 2))
+                        .background(.{ .color = ResponseStore.statusColor() })
+                        .radius(.all(2))
+                        .children({
+                        Vapor.TextFmt("{d}", .{ResponseStore.error_message.?.code})
+                            .font(12, 600, .hex("#ffffff"))
+                            .fontFamily("IBM Plex Mono,monospace")
+                            .end();
+                    });
+                    // // Timing
+                    // Text(ResponseStore.formatTiming())
+                    //     .font(12, 300, .palette(.text_color))
+                    //     .fontFamily("IBM Plex Mono,monospace")
+                    //     .end();
+                    // // Size
+                    // Text(ResponseStore.formatSize())
+                    //     .font(12, 300, .palette(.text_color))
+                    //     .fontFamily("IBM Plex Mono,monospace")
+                    //     .end();
+                });
             }
         });
 
@@ -298,25 +347,30 @@ fn ResponsePanel() void {
                         .end();
                 });
             } else if (ResponseStore.error_message) |err| {
-                Box()
+                Stack()
                     .width(.percent(100))
-                    .height(.expand)
-                    .layout(.center)
+                    .padding(.all(12))
                     .children({
-                    Stack()
-                        .spacing(8)
-                        .width(.percent(50))
-                        .border(.simple(.hex("#ef4444")))
-                        .padding(.all(12))
-                        .children({
-                        Text("Error")
-                            .font(16, 300, .hex("#ef4444"))
-                            .end();
-                        Text(err)
-                            .font(13, 300, .palette(.text_color))
-                            .fontFamily("IBM Plex Mono,monospace")
-                            .end();
-                    });
+                    TextFmt("Error ID: {s}", .{err.error_name})
+                        .font(13, 300, .palette(.text_color))
+                        .fontFamily("IBM Plex Mono,monospace")
+                        .end();
+                    TextFmt("Status Code: {d}", .{err.code})
+                        .font(13, 300, .palette(.text_color))
+                        .fontFamily("IBM Plex Mono,monospace")
+                        .end();
+                    TextFmt("{s}: {s}", .{ Vapor.utils.toUpperCase(err.error_kind, .frame), err.url })
+                        .font(13, 300, .palette(.text_color))
+                        .fontFamily("IBM Plex Mono,monospace")
+                        .end();
+                    TextFmt("Elapsed Time: {d}ms", .{err.elapsed_ms})
+                        .font(13, 300, .palette(.text_color))
+                        .fontFamily("IBM Plex Mono,monospace")
+                        .end();
+                    TextFmt("Message: {s}", .{err.message})
+                        .font(13, 300, .palette(.text_color))
+                        .fontFamily("IBM Plex Mono,monospace")
+                        .end();
                 });
             } else if (ResponseStore.response != null) {
                 switch (tab_index) {
@@ -350,14 +404,21 @@ fn ResponsePanel() void {
 
 fn ResponseTabButton(_: *Tabs, name: []const u8, is_active: bool) void {
     Box()
-        .inlineStyle("min-width: 60px;", .{})
         .layout(.center)
+        .minWidth(.px(60))
+        .pos(.relative)
         .children({
         Vapor.TextFmt("{{{s}}}", .{Vapor.utils.toLowerCase(name, .frame)})
             .pointer()
+            // .textDecoration(if (ResponseStore.error_message != null) .line_through else .none)
             .fontFamily("IBM Plex Sans,monospace")
             .font(14, 300, if (is_active) Theme.text else Theme.text_secondary)
             .end();
+        // if (ResponseStore.error_message != null) {
+        //     Vapor.Spacer(1)
+        //         .width(.px(120))
+        //         .end();
+        // }
     });
 }
 

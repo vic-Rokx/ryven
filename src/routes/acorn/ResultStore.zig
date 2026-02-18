@@ -79,7 +79,7 @@ fn handleError(resp: Vapor.Kit.ErrResponse) void {
     }
 }
 
-fn handleSuccess(resp: anytype) void {
+fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
     const allocator = Vapor.lib.allocator_global;
 
     var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
@@ -136,7 +136,7 @@ fn freeResultData(allocator: std.mem.Allocator) void {
     select_columns.clearRetainingCapacity();
 }
 
-fn putTypedValue(dynamic_row: *DynamicRow, col_name: []const u8, val: anytype, allocator: std.mem.Allocator) void {
+pub fn putTypedValue(dynamic_row: *DynamicRow, col_name: []const u8, val: anytype, allocator: std.mem.Allocator) void {
     const entry: Value = switch (val) {
         .int4 => |v| .{ .int = v },
         .text => |v| .{ .string = allocator.dupe(u8, v) catch unreachable },
@@ -150,8 +150,12 @@ fn putTypedValue(dynamic_row: *DynamicRow, col_name: []const u8, val: anytype, a
                 },
             };
         },
-        .uuid => |v| .{ .string = allocator.dupe(u8, &v) catch unreachable },
-        else => .{ .string = "<other>" },
+        .uuid => |v| .{ .string = allocator.dupe(u8, v) catch unreachable },
+        .json => |v| .{ .json = allocator.dupe(u8, v) catch unreachable },
+        else => blk: {
+            std.log.err("Unexpected type: {any}", .{val});
+            break :blk .{ .string = "<other>" };
+        },
     };
     dynamic_row.put(col_name, entry) catch unreachable;
 }
@@ -166,4 +170,3 @@ pub fn downloadJson() void {
 pub fn renderTable() void {
     table_results.render();
 }
-

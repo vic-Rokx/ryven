@@ -18,6 +18,8 @@ const Toast = Opaque.Toast;
 const Overview = @import("routes/acorn/Overview.zig");
 const Router = @import("routes/ryven/Router.zig");
 const ErrorDashboard = @import("routes/error/Errordashboard.zig");
+const TablesPage = @import("routes/tables/Page.zig");
+const ProfilesPage = @import("routes/profiles/Page.zig");
 
 fn layout(page: *const fn () void) void {
     Box()
@@ -28,6 +30,7 @@ fn layout(page: *const fn () void) void {
         .children({
         Acorn.renderNavigation();
         Stack()
+            .pl(60)
             .width(.grow)
             .height(.percent(100))
             .children({
@@ -52,27 +55,22 @@ fn layout(page: *const fn () void) void {
 
 const S = struct { name: []const u8 };
 
-fn sample(name: S, _: *Vapor.Event) void {
-    // std.log.info("sample {s}", .{name.name});
-    std.log.info("sample {s}", .{name.name});
+fn sample(data: S) void {
+    std.log.info("Hi {s}!", .{data.name});
+    unreachable;
+}
+
+var count: usize = 0;
+fn increment(count_ptr: *usize) void {
+    count_ptr.* += 1;
 }
 
 fn Test() void {
-    Vapor.Box().onEventCtx(.click, sample, .{S{ .name = "test" }}).items(.{
+    Vapor.ButtonCtx(sample, .{S{ .name = "Leon" }}).padding(.all(12)).items(.{
         Text("Test").font(16, 300, .black),
-        Vapor.Box().background(.red).items(.{
-            Text("Inside Box").font(16, 300, .black),
-        }),
-        Vapor.List().children({
-            const item_1 = "Item 1";
-            const item_2 = "Item 2";
-            Text(item_1).font(16, 300, .green).end();
-            Text(item_2).font(16, 300, .blue).end();
-            Vapor.Stack().items(.{
-                Vapor.Icon(.lock).font(16, 300, .black),
-                Vapor.Icon(.unlock).font(16, 300, .black),
-            });
-        }),
+    });
+    Vapor.ButtonCtx(increment, .{&count}).padding(.all(12)).items(.{
+        TextFmt("Increment {d}", .{count}).font(16, 300, .black),
     });
 }
 
@@ -80,19 +78,28 @@ fn Test() void {
 export fn init() void {
     Vapor.init(.{ .mode = .atomic });
     Opaque.initAnimations();
-    Opaque.init();
+
+    Vapor.Animation.init("square-dash")
+        .at(0).set(.strokeDashoffset, 0)
+        .at(100).set(.strokeDashoffset, -184)
+        .duration(1000)
+        .easing(.linear)
+        .infinite()
+        .build();
+
     Opaque.new();
     Overlay.init();
-    // Vapor.Page(.{ .route = "/" }, Counter, null);
     Vapor.lib.registerLayout("/", layout, .{}) catch unreachable;
-    // Router.init();
+    Acorn.init();
+    Router.init();
     ErrorDashboard.init();
-    // Overview.init();
-    // Acorn.init();
-    // Database.init();
-    // SqlEditorPage.init();
+    Overview.init();
+    SqlEditorPage.init();
+    Database.init(); // Must be after SqlEditorPage.init()
+    TablesPage.init();
+    ProfilesPage.init();
 
-    // Vapor.Page(.{ .route = "/" }, Test, null);
+    Vapor.Page(.{ .route = "/" }, Test, null);
 
     // Global style variables
     Vapor.setGlobalStyleVariables(.{ // Adds 11kb
@@ -107,5 +114,18 @@ pub const std_options = std.Options{
     .log_level = .debug,
     .logFn = Vapor.lib.log,
 };
+
+// pub fn panic(msg: []const u8, error_return_trace: ?*std.builtin.StackTrace, ret_addr: ?usize) noreturn {
+//     std.log.err("panic: {s} {any} {any}", .{ msg, error_return_trace, ret_addr });
+//     // Call out to JS to record state before dying
+//     // recordPanic(msg.ptr, msg.len);
+//
+//     // Still need to be noreturn
+//     while (true) {
+//         @breakpoint();
+//     }
+// }
+
+extern fn recordPanic(ptr: [*]const u8, len: usize) void;
 
 pub fn main() void {}

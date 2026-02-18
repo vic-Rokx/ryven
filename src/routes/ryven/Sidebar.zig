@@ -171,6 +171,7 @@ fn methodColor(method: RequestStore.Method) Vapor.Types.Color {
         .POST => .hex("#3b82f6"),
         .PUT => .hex("#f59e0b"),
         .DELETE => .hex("#ef4444"),
+        .PATCH => .hex("#8b5cf6"),
     };
 }
 
@@ -217,12 +218,11 @@ fn RequestList() void {
                     // Method badge
                     Box()
                         .padding(.xy(4, 1))
-                        .background(.{ .color = methodColor(method) })
+                        // .background(.{ .color = methodColor(method) })
                         .radius(.all(2))
                         .children({
                         Text(method.label())
-                            .font(9, 600, .hex("#ffffff"))
-                            .fontFamily("IBM Plex Mono,monospace")
+                            .font(11, 600, method.color())
                             .end();
                     });
                     Text(item)

@@ -53,6 +53,8 @@ pub const ThemeTokens = enum(u8) {
     code_is_added_color,
     chart_bar_color,
     text_muted,
+    success,
+    text_secondary,
 };
 
 pub const Colors = struct {
@@ -100,6 +102,8 @@ pub const Colors = struct {
     code_is_added_color: Color,
     chart_bar_color: Color,
     text_muted: Color,
+    success: Color,
+    text_secondary: Color,
 };
 
 pub const Light = Colors{
@@ -153,6 +157,8 @@ pub const Light = Colors{
     .code_is_added_color = .hex("#16DF8F"),
     .chart_bar_color = .hex("#212121"),
     .text_muted = .hex("#71717a"),
+    .success = .hex("#10b981"),
+    .text_secondary = .hex("#a1a1aa"),
 };
 
 pub const Dark = Colors{
@@ -200,6 +206,8 @@ pub const Dark = Colors{
     .code_is_added_color = .hex("#085436"),
     .chart_bar_color = .hex("#272727"),
     .text_muted = .hex("#71717a"),
+    .success = .hex("#10b981"),
+    .text_secondary = .hex("#a1a1aa"),
 };
 
 pub var mode: Mode = .light;

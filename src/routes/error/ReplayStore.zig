@@ -1,6 +1,10 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const ErrorStore = @import("ErrorStore.zig");
+const Opaque = @import("../../components/Opaque.zig");
+const Router = @import("../ryven/Router.zig");
+const Toast = Opaque.Toast;
+const RequestStore = @import("../ryven/RequestStore.zig");
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -40,10 +44,10 @@ pub const DiffResult = struct {
 pub var status: ReplayStatus = .idle;
 pub var replay_response: ?ErrorStore.ResponseSnapshot = null;
 pub var diff_result: ?DiffResult = null;
-pub var error_message: ?[]const u8 = null;
+pub var error_message: ?Vapor.Kit.ErrResponse = null;
 
 var start_time: i64 = 0;
-var current_error: ?*ErrorStore.ErrorEvent = null;
+pub var current_error: ?*ErrorStore.ErrorEvent = null;
 var allocator: std.mem.Allocator = undefined;
 
 // ── Lifecycle ────────────────────────────────────────────────────────
@@ -116,8 +120,9 @@ fn handleReplayResponse(resp: Vapor.Kit.Response) void {
             computeDiff();
         },
         .Err => |err_resp| {
-            error_message = Vapor.dupe(err_resp.body, .persist);
+            error_message = err_resp.clone(.persist);
             status = .failed;
+            Toast.err(.{ .title = "Error", .description = Vapor.fmtln("{d} {s}", .{ err_resp.code, err_resp.message }) });
         },
     }
 }
@@ -237,6 +242,17 @@ fn splitLines(text: []const u8) []const []const u8 {
 
 // ── Open in API Tester ──────────────────────────────────────────────
 
+pub var serialized_error: ?SerRequest = null;
+
+pub const SerRequest = struct {
+    method: []const u8,
+    url: []const u8,
+    body: []const u8,
+    headers: []const RequestStore.Header = &.{},
+    error_id: []const u8,
+    error_title: []const u8,
+};
+
 /// Navigates to the Router page with this error's request pre-loaded.
 pub fn openInRouter(err: *ErrorStore.ErrorEvent) void {
     const req = err.request orelse return;
@@ -244,29 +260,23 @@ pub fn openInRouter(err: *ErrorStore.ErrorEvent) void {
     // Store the request data for the Router to pick up
     const key = "ryven.error_to_router";
 
-    const SerRequest = struct {
-        method: []const u8,
-        url: []const u8,
-        body: []const u8,
-        headers: []const ErrorStore.Header,
-        error_id: []const u8,
-        error_title: []const u8,
-    };
-
     var writer = std.Io.Writer.fixed(&serialize_buf);
     defer writer.flush() catch unreachable;
-    std.json.Stringify.value(SerRequest{
+    serialized_error = SerRequest{
         .method = req.method.label(),
         .url = req.url,
         .body = req.body,
         .headers = req.headers,
         .error_id = err.id,
         .error_title = err.title,
-    }, .{}, &writer) catch unreachable;
+    };
+
+    std.json.Stringify.value(serialized_error.?, .{}, &writer) catch unreachable;
 
     Vapor.lib.store(key, writer.buffer[0..writer.end]);
 
     // Navigate to the Router
+    Router.openErrorRequest(serialized_error);
     Vapor.Kit.navigate("/router");
 }
 

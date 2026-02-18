@@ -1,5 +1,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
+const RequestStore = @import("../ryven/RequestStore.zig");
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -28,27 +29,7 @@ pub const Severity = enum {
     }
 };
 
-pub const Method = enum {
-    GET,
-    POST,
-    PUT,
-    DELETE,
-    PATCH,
-
-    pub fn label(self: Method) []const u8 {
-        return @tagName(self);
-    }
-
-    pub fn color(self: Method) Vapor.Types.Color {
-        return switch (self) {
-            .GET => .hex("#10b981"),
-            .POST => .hex("#3b82f6"),
-            .PUT => .hex("#f59e0b"),
-            .DELETE => .hex("#ef4444"),
-            .PATCH => .hex("#8b5cf6"),
-        };
-    }
-};
+pub const Method = @import("../ryven/RequestStore.zig").Method;
 
 pub const StackFrame = struct {
     file: []const u8 = "",
@@ -75,10 +56,7 @@ pub const ResponseSnapshot = struct {
     elapsed_ms: i64 = 0,
 };
 
-pub const Header = struct {
-    key: []const u8 = "",
-    value: []const u8 = "",
-};
+pub const Header = RequestStore.Header;
 
 pub const ErrorEvent = struct {
     id: []const u8 = "",
@@ -199,10 +177,107 @@ pub var selected_index: ?usize = null;
 
 const STORAGE_KEY = "ryven.errors";
 
+const Opaque = @import("../../components/Opaque.zig");
+const StackTrace = Opaque.StackTrace;
+const StackNode = Opaque.StackNode;
+pub var st: StackTrace = undefined;
+
+// ============ Sample Data ============
+const parse_headers = StackNode{ .name = "parseHeaders", .file = "src/http/parser.zig", .line = 45, .samples = 30, .self_samples = 30 };
+const parse_body = StackNode{ .name = "parseBody", .file = "src/http/parser.zig", .line = 112, .samples = 25, .self_samples = 25 };
+const auth_verify = StackNode{ .name = "Auth.verify", .file = "src/auth.zig", .line = 55, .samples = 20, .self_samples = 20 };
+const serialize = StackNode{ .name = "serialize", .file = "src/json.zig", .line = 78, .samples = 15, .self_samples = 15 };
+const gc_collect = StackNode{ .name = "GC.collect", .file = "src/gc.zig", .line = 90, .samples = 40, .self_samples = 40 };
+const logger_flush = StackNode{ .name = "Logger.flush", .file = "src/log.zig", .line = 67, .samples = 25, .self_samples = 25 };
+
+const router_dispatch = StackNode{
+    .name = "Router.dispatch",
+    .file = "src/http/router.zig",
+    .line = 89,
+    .samples = 55,
+    .self_samples = 0,
+    .children = &[_]StackNode{ parse_headers, parse_body },
+};
+
+const middleware_run = StackNode{
+    .name = "Middleware.run",
+    .file = "src/http/middleware.zig",
+    .line = 31,
+    .samples = 20,
+    .self_samples = 0,
+    .children = &[_]StackNode{auth_verify},
+};
+
+const response_send = StackNode{
+    .name = "Response.send",
+    .file = "src/http/response.zig",
+    .line = 44,
+    .samples = 15,
+    .self_samples = 0,
+    .children = &[_]StackNode{serialize},
+};
+
+const handle_request = StackNode{
+    .name = "handleRequest",
+    .file = "src/http/handler.zig",
+    .line = 23,
+    .samples = 90,
+    .self_samples = 0,
+    .children = &[_]StackNode{ router_dispatch, middleware_run, response_send },
+};
+
+const timer_expired = StackNode{
+    .name = "Timer.processExpired",
+    .file = "src/io/timer.zig",
+    .line = 45,
+    .samples = 40,
+    .self_samples = 0,
+    .children = &[_]StackNode{gc_collect},
+};
+
+const signal_handle = StackNode{
+    .name = "Signal.handle",
+    .file = "src/io/signal.zig",
+    .line = 12,
+    .samples = 25,
+    .self_samples = 0,
+    .children = &[_]StackNode{logger_flush},
+};
+
+const io_run = StackNode{
+    .name = "io.run",
+    .file = "src/io/loop.zig",
+    .line = 118,
+    .samples = 155,
+    .self_samples = 0,
+    .children = &[_]StackNode{ handle_request, timer_expired, signal_handle },
+};
+
+const root = StackNode{
+    .name = "main",
+    .file = "src/main.zig",
+    .line = 42,
+    .samples = 160,
+    .self_samples = 5,
+    .children = &[_]StackNode{io_run},
+};
+
+// ============ Usage ============
+
 pub fn init(alloc: std.mem.Allocator) void {
     allocator = alloc;
     errors = std.array_list.Managed(ErrorEvent).init(alloc);
+    const width: f32 = Vapor.lib.browser_width;
     loadFromStorage();
+    // Build tree programmatically or parse indented text
+    // ============ Usage ============
+    st = StackTrace.init(allocator, .{
+        .mode = .tree, // or .flame
+        .width = @intFromFloat(width),
+        .height = 600,
+    });
+    st.setRoot(&root);
+    st.build() catch unreachable;
 }
 
 fn loadFromStorage() void {
@@ -227,6 +302,10 @@ fn loadFromStorage() void {
     // If empty, load demo data for development
     if (errors.items.len == 0) {
         loadDemoData();
+    }
+
+    if (Vapor.lib.getStore([]const u8, "selected_error")) |err_id| {
+        selectErrorById(err_id);
     }
 }
 
@@ -396,15 +475,27 @@ pub fn filteredItems() []ErrorEvent {
     return items_slice;
 }
 
+pub fn selectErrorById(err_id: []const u8) void {
+    // Find the index in the main array
+    for (errors.items, 0..) |*e, i| {
+        if (std.mem.eql(u8, e.id, err_id)) {
+            selected_index = i;
+            selected_error = e;
+            break;
+        }
+    }
+}
+
 pub fn selectError(err: *ErrorEvent) void {
-    selected_error = err;
     // Find the index in the main array
     for (errors.items, 0..) |*e, i| {
         if (std.mem.eql(u8, e.id, err.id)) {
             selected_index = i;
+            selected_error = e;
             break;
         }
     }
+    Vapor.lib.store("selected_error", err.id);
 }
 
 pub fn resolveError(err: *ErrorEvent) void {

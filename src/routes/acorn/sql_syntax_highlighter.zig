@@ -1300,6 +1300,7 @@ pub const SQLHighlighter = struct {
                 .Trigger(ErrorText, .{ span.text, font_size, color, text_decoration })
                 .end();
         } else {
+            std.log.info("span.text: {s}", .{span.text});
             Text(span.text)
                 .unmanaged()
                 .style(&.{

@@ -34,6 +34,8 @@ pub const ColumnType = enum {
     time,
     datetime,
     array,
+    json,
+    jsonb,
 };
 
 pub const DataColumn = struct {
@@ -161,24 +163,26 @@ pub const Value = union(enum) {
     datetime: ?Vapor.DateTime,
     null: ?void,
     array: ?[]const Value,
+    json: ?[]const u8,
 
     pub fn toString(self: Value) []const u8 {
         return switch (self) {
             .int => |v| {
                 if (v) |v_int| {
-                    return Vapor.fmtArena("{d}", .{v_int}, .persist);
+                    return Vapor.fmtArena("{d}", .{v_int}, .frame);
                 }
                 return "";
             },
             .float => |v| {
                 if (v) |v_float| {
-                    return Vapor.fmtArena("{d}", .{v_float}, .persist);
+                    return Vapor.fmtArena("{d}", .{v_float}, .frame);
                 }
                 return "";
             },
             .string => |v| if (v) |v_str| v_str else "",
             .boolean => |v| if (v) |v_bool| if (v_bool) "true" else "false" else "",
             .datetime => |v| if (v) |v_datetime| v_datetime.format(Vapor.arena(.frame)) catch "Error Formatting" else "",
+            .json => |v| if (v) |v_json| v_json else "",
             .null => "null",
             .array => "array",
         };
@@ -236,6 +240,9 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
         text_area: Vapor.Binded = .{ .element_type = .TextArea },
         container: Vapor.Binded = .{},
         clickable: bool = true,
+        on_item_click: ?*const fn (*Value) void = null,
+        on_row_click: ?*const fn (*DynamicRow) void = null,
+        click_on_row: bool = false,
 
         pub var table_columns: []const DataColumn = columns;
         var arena_allocator: std.mem.Allocator = undefined;
@@ -243,6 +250,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
         var action_width: f32 = 5;
         var row_height: f32 = 42;
         var row_width: f32 = 256;
+        var column_width: f32 = 256;
         var checkbox_width: f32 = 128;
         var show_actions: bool = if (config.actions != null) true else false;
 
@@ -269,6 +277,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
         var row_index: usize = 0;
         var current_hovered_id: []const u8 = "";
         var current_tapped_id: []const u8 = "";
+        var container_width: f32 = 256;
 
         const TriggerCtx = struct {
             index: usize,
@@ -442,6 +451,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
             };
 
             row_width = 256 * @as(f32, @floatFromInt(table_columns.len)) + 128;
+
             enum_filters = std.StringHashMap(void).init(arena_allocator);
 
             table.data = data;
@@ -463,6 +473,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
             }
 
             table.filtered_data.appendSlice(data[0..]) catch unreachable;
+
             virtual_list = VirtualList(DynamicRow).init(.{
                 .data = table.data,
                 .render_ctx = VirtualRow,
@@ -472,7 +483,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                 .container_height = @as(f32, @floatFromInt(table.per_page)) * row_height,
             });
 
-            Vapor.cycle();
+            Vapor.onEndCtx(calcBounds, .{table});
         }
 
         pub fn refresh(table: *Self) void {
@@ -536,7 +547,6 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                             // .a11y(Vapor.Accessibility.checkbox(is_selected)
                             //     .setLabel(Vapor.fmtln("Select row {d}", .{actual_index + 1})))
                             .border(.solid(.all(1), if (is_selected) .transparentizeHex(.palette(.tint), 0.8) else border_color, .all(6)))
-                            .hoverScale()
                             .layout(.center)
                             .children({
                             if (is_selected) {
@@ -568,13 +578,13 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                             // .children({
                             // RyvenButton(std.log.debug, .{ "{s}", .{"hello"} })
                             Box()
-                                .onEventCtx(.dblclick, editRowColumn, .{EditRowColumnInfo{ .table = table, .id = id, .value = value }})
+                                .onEventCtx(.dblclick, editRowColumn, .{ table, id, value })
                                 .id(id)
                                 .shadow(if (is_tapped) .card(.black) else null)
                                 .transform(.translate(if (is_tapped) -4 else 0, if (is_tapped) -4 else 0, .px))
                                 .background(if (is_tapped) .palette(.tint) else .transparent)
                                 .textColor(if (is_tapped) .palette(.background) else .palette(.text_color))
-                                .width(.px(256))
+                                .width(.px(column_width))
                                 .layout(.left_center)
                                 .onEventCtx(.pointerenter, hoverBtn, .{id})
                                 .onEventCtx(.pointerleave, leaveBtn, .{""})
@@ -675,7 +685,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                                                 .end();
                                         }
                                     },
-                                    .string => |v_op| {
+                                    .string, .json => |v_op| {
                                         if (v_op) |v| {
                                             Text(v)
                                                 .fontFamily(font_family)
@@ -762,7 +772,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
 
         fn fieldToString(value: Value) []const u8 {
             return switch (value) {
-                .string => |v| {
+                .string, .json => |v| {
                     if (v) |v_str| {
                         return v_str;
                     }
@@ -889,17 +899,27 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
             id: []const u8,
         };
 
-        fn editRowColumn(info: EditRowColumnInfo, _: *Vapor.Event) void {
-            std.log.info("Editing {any}", .{info.table.clickable});
-            if (info.table.clickable == false) return;
-            const bounds = Vapor.getComponentOffsets(info.id) orelse return;
-            current_tapped_id = Vapor.dupe(info.id, .scratch);
-            std.log.info("Editing {s}", .{info.id});
-            info.table.y = bounds.top + bounds.height;
-            info.table.x = bounds.left;
-            info.table.current_value_str = info.value.toString();
-            info.table.current_value = info.value;
-            info.table.editMode = .Editing;
+        fn editRowColumn(table: *Self, id: []const u8, value: *Value, _: *Vapor.Event) void {
+            std.log.info("Editing {any}", .{table.clickable});
+            if (table.clickable == false) return;
+            if (table.on_item_click) |cb| {
+                cb(value);
+                return;
+            }
+            const bounds = Vapor.getComponentOffsets(id) orelse return;
+            current_tapped_id = Vapor.dupe(id, .scratch);
+            table.y = bounds.top + bounds.height;
+            table.x = bounds.left;
+            table.current_value_str = value.toString();
+            table.current_value = value;
+            table.editMode = .Editing;
+        }
+
+        fn onRowClick(table: *Self, row: *DynamicRow, _: *Vapor.Event) void {
+            if (table.on_row_click) |cb| {
+                cb(row);
+                return;
+            }
         }
 
         fn mountTextArea(table: *Self) void {
@@ -916,6 +936,16 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
 
                         // Update the value
                         table.current_value.* = Value{ .string = new_string };
+                    }
+                },
+                .json => |v_op| {
+                    if (v_op) |v| {
+                        arena_allocator.free(v);
+                        // Allocate new persistent copy
+                        const new_string = arena_allocator.dupe(u8, table.current_value_str) catch unreachable;
+
+                        // Update the value
+                        table.current_value.* = Value{ .json = new_string };
                     }
                 },
                 .int => |_| {
@@ -987,6 +1017,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
 
             Stack()
                 .width(.px(row_width))
+                .height(.px(@as(f32, @floatFromInt(table.per_page)) * row_height))
                 .spacing(if (table.row_spacing) |sp| sp else 0)
                 .a11y(Vapor.Accessibility.init().setRole(.row_group)) // ✓ You have this
                 .height(.grow)
@@ -1024,8 +1055,8 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                                 // .hidden(if (table.editMode == .Editing) false else true)
                                 .background(.palette(.background))
                                 .border(.sharp(.all(1), .palette(.border_color_light)))
-                                .width(.px(256))
-                                .height(.px(256))
+                                .width(.px(column_width))
+                                .height(.px(column_width))
                                 .layout(.y_between)
                                 .shadow(.card(.black))
                                 // .transform(.translate(-4, -4, .px))
@@ -1120,8 +1151,20 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
 
                     // const id = Vapor.fmtln("checkbox-row-{d}-col-0", .{actual_index});
 
-                    Box()
-                        .border(.{ .thickness = .tblr(0, 1, 0, 0), .color = border_color })
+                    const box = if (table.click_on_row) blk: {
+                        break :blk Box()
+                            .onEventCtx(.dblclick, onRowClick, .{ table, row })
+                            .pointer()
+                            .border(.{ .thickness = .tblr(0, 1, 0, 0), .color = border_color })
+                            .hover(.{
+                            .background = .palette(.tint),
+                            .text_color = .palette(.background),
+                        });
+                    } else blk: {
+                        break :blk Box().border(.{ .thickness = .tblr(0, 1, 0, 0), .color = border_color });
+                    };
+
+                    box
                         .a11y(Vapor.Accessibility.init()
                             .setRole(.row)
                             .setRowIndex(@intCast(actual_index + 1)) // Add row index (1-based)
@@ -1182,21 +1225,37 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                                     const value = entry.value_ptr;
                                     const col_i = j + 1;
                                     const id = Vapor.fmtln("table-column-row-{d}-col-{d}", .{ actual_index, col_i });
-                                    const is_hovered = std.mem.eql(u8, current_hovered_id, id);
-                                    const is_tapped = std.mem.eql(u8, current_tapped_id, id);
+                                    const is_hovered = std.mem.eql(u8, current_hovered_id, id) and !table.click_on_row;
+                                    const is_tapped = std.mem.eql(u8, current_tapped_id, id) and !table.click_on_row;
                                     // Wrap()
                                     //     .height(.px(row_height))
                                     //     .width(.px(256))
                                     // .children({
                                     // RyvenButton(std.log.debug, .{ "{s}", .{"hello"} })
-                                    Box()
-                                        .onEventCtx(.dblclick, editRowColumn, .{EditRowColumnInfo{ .table = table, .id = id, .value = value }})
+
+                                    const col_box = if (!table.click_on_row) blk: {
+                                        break :blk Box()
+                                            .onEventCtx(.dblclick, editRowColumn, .{ table, id, value })
+                                            .hover(.{
+                                                .background = .palette(.tint),
+                                                .text_color = .palette(.background),
+                                                .transform = .{
+                                                    .trans_y = -4,
+                                                    .trans_x = -4,
+                                                    .size_type = .px,
+                                                    // .scale_size = 1.01,
+                                                    .type = &[_]Vapor.Types.TransformType{ .translateY, .translateX },
+                                                },
+                                                .shadow = .card(.black),
+                                            }).width(.px(column_width));
+                                    } else Box().width(.px(column_width));
+
+                                    col_box
                                         .id(id)
                                         .shadow(if (is_tapped) .card(.black) else null)
                                         .transform(.translate(if (is_tapped) -4 else 0, if (is_tapped) -4 else 0, .px))
                                         .background(if (is_tapped) .palette(.tint) else .transparent)
-                                        .textColor(if (is_tapped) .palette(.background) else .palette(.text_color))
-                                        .width(.px(256))
+                                        .textColor(if (is_tapped) .palette(.background) else null)
                                         .layout(.left_center)
                                         .onEventCtx(.pointerenter, hoverBtn, .{id})
                                         .onEventCtx(.pointerleave, leaveBtn, .{""})
@@ -1207,18 +1266,6 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                                         //     if (last_column and std.mem.eql(u8, id, current_hovered_id)) Vapor.fmtln("rgba(var(--{s}))", .{@tagName(.border_color_light)}) else "transparent",
                                         // })
                                         .duration(100)
-                                        .hover(.{
-                                            .background = .palette(.tint),
-                                            .text_color = .palette(.background),
-                                            .transform = .{
-                                                .trans_y = -4,
-                                                .trans_x = -4,
-                                                .size_type = .px,
-                                                // .scale_size = 1.01,
-                                                .type = &[_]Vapor.Types.TransformType{ .translateY, .translateX },
-                                            },
-                                            .shadow = .card(.black),
-                                        })
                                         .height(.px(row_height))
                                         .padding(.horizontal(8))
                                         .pos(.relative)
@@ -1290,6 +1337,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                                                         .ellipsis(.dot)
                                                         .end();
                                                 } else {
+                                                    std.log.info("Empty Value:", .{});
                                                     Text("Empty")
                                                         .fontFamily(font_family)
                                                         .fontSize(14)
@@ -1297,7 +1345,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                                                         .end();
                                                 }
                                             },
-                                            .string => |v_op| {
+                                            .string, .json => |v_op| {
                                                 if (v_op) |v| {
                                                     Text(v)
                                                         .fontFamily(font_family)
@@ -1343,7 +1391,11 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                                                 }
                                             },
                                             else => {
-                                                // Vapor.printErr("Type {any} not supported", .{@TypeOf(value)});
+                                                Text("Empty")
+                                                    .fontFamily(font_family)
+                                                    .fontSize(14)
+                                                    .ellipsis(.dot)
+                                                    .end();
                                             },
                                         }
                                     });
@@ -1773,7 +1825,7 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                 while (it.next()) |entry| {
                     try jw.objectField(entry.key_ptr.*);
                     switch (entry.value_ptr.*) {
-                        .string => |v| {
+                        .string, .json => |v| {
                             try jw.write(v);
                         },
                         .int => |v| {
@@ -1855,8 +1907,25 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                 .hoverScale();
         }
 
+        fn calcBounds(table: *Self) void {
+            if (table.container.getBoundingClientRect()) |rect| {
+                container_width = rect.width;
+                const available = container_width - checkbox_width; // subtract checkbox
+                const min_width: f32 = 256;
+                const calculated_width = available / @as(f32, @floatFromInt(table_columns.len));
+                if (calculated_width < min_width) {
+                    column_width = min_width;
+                } else {
+                    column_width = calculated_width;
+                }
+                row_width = (column_width * @as(f32, @floatFromInt(table_columns.len))) + checkbox_width;
+            }
+            Vapor.cycle();
+        }
+
         fn mount(table: *Self) void {
             table.registerKeyboardNav();
+            // calcBounds(table);
         }
 
         fn destroy(table: *Self) void {
@@ -1868,17 +1937,17 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
             // const total_rows = table.filtered_data.items.len;
             // const selected_count = table.selectedCount();
 
+            const height: Vapor.Types.Sizing = if (table.display_mode != .virtual) .px(@as(f32, @floatFromInt(table.per_page)) * row_height) else .expand;
+
             Stack()
-                .width(.percent(100))
-                // .height(.fit)
-                .height(.grow)
-                // .layout(.y_between)
+                .width(.expand)
+                .ref(&table.container)
+                .height(.expand)
                 .children({
                 Stack()
+                    .height(height)
                     // .ref(&table.container)
                     .scroll(.{ .y = .hidden, .x = .scroll }) // Allow horizontal scroll
-                    .width(.px(row_width))
-                    .height(.grow)
                     // .height(.fit)
                     .direction(.column)
                     .a11y(Vapor.Accessibility.init()
@@ -1890,207 +1959,202 @@ pub fn DynamicTable(columns: []const DataColumn, config: struct { actions: ?[]co
                         null))
                     .tabIndex(0) // Make table focusable
                     .children({
-
-                    // // Live region for announcements
-                    // Box()
-                    //     .a11y(.liveRegion(.polite))
-                    //     .inlineStyle("position: absolute; width: 1px; height: 1px; overflow: hidden;", .{})
-                    //     .children({
-                    //     TextFmt("{d} rows, {d} selected", .{ total_rows, selected_count })
-                    //         .end();
-                    // });
-
-                    Box()
-                        .width(if (table_columns.len == 0) .percent(100) else .px(row_width))
-                        .border(.lr(border_color))
-                        .borderStyle(.dashed)
-                        // .border(.lr(border_color))
-                        .pos(.relative)
+                    Stack()
+                        .height(height)
+                        .width(.px(row_width))
                         .children({
                         Box()
-                            .a11y(Vapor.Accessibility.init().setRole(.row_group))
                             .width(if (table_columns.len == 0) .percent(100) else .px(row_width))
-                            .height(.px(row_height))
-                            .layout(.x_between_center)
+                            .border(.lr(border_color))
+                            .borderStyle(.dashed)
+                            // .border(.lr(border_color))
+                            .pos(.relative)
                             .children({
                             Box()
-                                .a11y(Vapor.Accessibility.init().setRole(.row))
+                                .a11y(Vapor.Accessibility.init().setRole(.row_group))
+                                .width(if (table_columns.len == 0) .percent(100) else .px(row_width))
                                 .height(.px(row_height))
-                                .width(.percent(100))
-                                .border(.tb(border_color))
-                                // .border(.bottom(1, if (!last_row) border_color else .transparent))
-                                .inlineStyle("min-width: 600px", .{}) // Minimum table width
+                                .layout(.x_between_center)
                                 .children({
                                 Box()
-                                    .width(.percent(100))
+                                    .a11y(Vapor.Accessibility.init().setRole(.row))
                                     .height(.px(row_height))
-                                    .layout(.x_between_center).children({
+                                    .width(.percent(100))
+                                    .border(.tb(border_color))
+                                    // .border(.bottom(1, if (!last_row) border_color else .transparent))
+                                    .inlineStyle("min-width: 600px", .{}) // Minimum table width
+                                    .children({
                                     Box()
-                                        .padding(.horizontal(8))
-                                        .a11y(Vapor.Accessibility.init()
-                                            .setRole(.column_header))
-                                        .width(.px(checkbox_width))
-                                        .children({
-                                        const active = table.selection_mode == .all;
-                                        // Box()
-                                        CheckBox(selectAll, .{table})
-                                            .ariaLabel("DynamicTable Row Checkbox")
-                                            .width(.px(20))
-                                            .height(.px(20))
-                                            .cursor(.pointer)
-                                            .duration(100)
-                                            .hoverScale()
-                                            .a11y(Vapor.Accessibility.checkbox(table.selection_mode == .all)
-                                                .setLabel("Select all"))
-                                            .hoverScale()
-                                            .border(.solid(.all(1), if (active) .transparentizeHex(.palette(.tint), 0.8) else border_color, .all(6)))
-                                            .layout(.center)
-                                            .children({
-                                            if (active) {
-                                                Box()
-                                                    .width(.px(14))
-                                                    .height(.px(14))
-                                                    .background(if (active) .transparentizeHex(.palette(.tint), 0.8) else .transparent)
-                                                    .border(.round(if (active) .transparent else border_color, .all(4)))
-                                                    .hoverScale()
-                                                    .layout(.center)
-                                                    .children({});
-                                            }
-                                        });
-                                    });
-                                    // const fields = @typeInfo(T).@"struct".fields;
-                                    Box()
-                                        .width(.px(row_width))
+                                        .width(.percent(100))
                                         .height(.px(row_height))
-                                        .layout(.left_center).children({
-                                        for (table_columns, 0..) |column, i| {
-                                            // const last_column = table_columns.len - 1 == i;
-                                            // const width = table.total_width_percent / table_columns.len;
-                                            // const width = 20;
-                                            Box()
-                                                .a11y(Vapor.Accessibility.init()
-                                                    .setRole(.column_header)
-                                                    .setLabel(column.name))
-                                                .ref(&binded_cols[i])
-                                                .border(.{ .thickness = .l(1), .color = border_color })
-                                                .borderStyle(.dashed)
-                                                // .width(.percent(width))
-                                                .width(.px(256))
-                                                .height(.px(row_height))
-                                                .layout(.left_center)
-                                                .padding(.horizontal(8))
-                                                // .border(.{ .thickness = .tblr(1, 0, 1, 1), .color = border_color })
-                                                // .inlineStyle("border-right-color: {s};", .{
-                                                //     if (last_column) Vapor.fmtln("rgba(var(--{s}))", .{@tagName(.border_color_light)}) else "transparent",
-                                                // })
-                                                .spacing(4)
+                                        .layout(.x_between_center).children({
+                                        Box()
+                                            .padding(.horizontal(8))
+                                            .a11y(Vapor.Accessibility.init()
+                                                .setRole(.column_header))
+                                            .width(.px(checkbox_width))
+                                            .children({
+                                            const active = table.selection_mode == .all;
+                                            // Box()
+                                            CheckBox(selectAll, .{table})
+                                                .ariaLabel("DynamicTable Row Checkbox")
+                                                .width(.px(20))
+                                                .height(.px(20))
+                                                .cursor(.pointer)
+                                                .duration(100)
+                                                .hoverScale()
+                                                .a11y(Vapor.Accessibility.checkbox(table.selection_mode == .all)
+                                                    .setLabel("Select all"))
+                                                .hoverScale()
+                                                .border(.solid(.all(1), if (active) .transparentizeHex(.palette(.tint), 0.8) else border_color, .all(6)))
+                                                .layout(.center)
                                                 .children({
-                                                if (column.primary) {
-                                                    Icon(.plugin)
+                                                if (active) {
+                                                    Box()
+                                                        .width(.px(14))
+                                                        .height(.px(14))
+                                                        .background(if (active) .transparentizeHex(.palette(.tint), 0.8) else .transparent)
+                                                        .border(.round(if (active) .transparent else border_color, .all(4)))
+                                                        .hoverScale()
+                                                        .layout(.center)
+                                                        .children({});
+                                                }
+                                            });
+                                        });
+                                        // const fields = @typeInfo(T).@"struct".fields;
+                                        Box()
+                                            .width(.px(row_width))
+                                            .height(.px(row_height))
+                                            .layout(.left_center).children({
+                                            for (table_columns, 0..) |column, i| {
+                                                // const last_column = table_columns.len - 1 == i;
+                                                // const width = table.total_width_percent / table_columns.len;
+                                                // const width = 20;
+                                                Box()
+                                                    .a11y(Vapor.Accessibility.init()
+                                                        .setRole(.column_header)
+                                                        .setLabel(column.name))
+                                                    .ref(&binded_cols[i])
+                                                    .border(.{ .thickness = .l(1), .color = border_color })
+                                                    .borderStyle(.dashed)
+                                                    // .width(.percent(width))
+                                                    .width(.px(column_width))
+                                                    .height(.px(row_height))
+                                                    .layout(.left_center)
+                                                    .padding(.horizontal(8))
+                                                    // .border(.{ .thickness = .tblr(1, 0, 1, 1), .color = border_color })
+                                                    // .inlineStyle("border-right-color: {s};", .{
+                                                    //     if (last_column) Vapor.fmtln("rgba(var(--{s}))", .{@tagName(.border_color_light)}) else "transparent",
+                                                    // })
+                                                    .spacing(4)
+                                                    .children({
+                                                    if (column.primary) {
+                                                        Icon(.plugin)
+                                                            .fontFamily(font_family)
+                                                            .font(16, null, null).end();
+                                                    }
+                                                    Text(column.name)
                                                         .fontFamily(font_family)
                                                         .font(16, null, null).end();
-                                                }
-                                                Text(column.name)
-                                                    .fontFamily(font_family)
-                                                    .font(16, null, null).end();
-                                                Text(@tagName(column.type))
-                                                    .fontFamily(font_family)
-                                                    .font(16, null, .palette(.text_muted))
-                                                    .end();
+                                                    Text(@tagName(column.type))
+                                                        .fontFamily(font_family)
+                                                        .font(16, null, .palette(.text_muted))
+                                                        .end();
 
-                                                // if (column.sort) |sort_type| {
-                                                //     CommonToggleFilter(sortColumn, .{ table, sort_type, column.key })
-                                                //         .ariaLabel(Vapor.fmtln("Sort by {s} {s}", .{ column.title, if (sort_type == .asc) "ascending" else "descending" }))
-                                                //         .children({
-                                                //         switch (sort_type) {
-                                                //             .asc => Icon(.sort_alpha_down).font(14, 700, null).end(),
-                                                //             .desc => Icon(.sort_alpha_up).font(14, 700, null).end(),
-                                                //             else => {},
-                                                //         }
-                                                //     });
-                                                // }
-                                                // if (column.search) {
-                                                //     CommonToggleFilter(toggleSearch, .{ table, i })
-                                                //         .ariaLabel(Vapor.fmtln("Search by {s} ", .{column.title}))
-                                                //         .children({
-                                                //         Icon(.search).font(14, 700, null).end();
-                                                //     });
-                                                // }
-                                                // if (column.filter) {
-                                                //     CommonToggleFilter(toggleFilter, .{ table, i })
-                                                //         .ariaLabel(Vapor.fmtln("Filter by {s} ", .{column.title}))
-                                                //         .children({
-                                                //         Icon(.funnel).font(14, 700, null).end();
-                                                //     });
-                                                // }
-                                                // Box()
-                                                //     .pos(.tl(.px(0), .percent(0), .absolute))
-                                                //     .width(.fit)
-                                                //     .zIndex(1000)
-                                                //     .inlineStyle("transform: translate({d}px, {d}px)", .{ filter_right, filter_top })
-                                                //     .children({
-                                                //     if (column.filter and show_filter and clicked_index == i) {
-                                                //         inline for (fields) |field| {
-                                                //             const name = field.name;
-                                                //             const field_type = field.type;
-                                                //             if (std.mem.eql(u8, column.key, name)) {
-                                                //                 if (@typeInfo(field_type) == .@"enum") {
-                                                //                     FilterSelect(table, field_type, std.enums.values(field_type));
-                                                //                 }
-                                                //             }
-                                                //         }
-                                                //     }
-                                                // });
+                                                    // if (column.sort) |sort_type| {
+                                                    //     CommonToggleFilter(sortColumn, .{ table, sort_type, column.key })
+                                                    //         .ariaLabel(Vapor.fmtln("Sort by {s} {s}", .{ column.title, if (sort_type == .asc) "ascending" else "descending" }))
+                                                    //         .children({
+                                                    //         switch (sort_type) {
+                                                    //             .asc => Icon(.sort_alpha_down).font(14, 700, null).end(),
+                                                    //             .desc => Icon(.sort_alpha_up).font(14, 700, null).end(),
+                                                    //             else => {},
+                                                    //         }
+                                                    //     });
+                                                    // }
+                                                    // if (column.search) {
+                                                    //     CommonToggleFilter(toggleSearch, .{ table, i })
+                                                    //         .ariaLabel(Vapor.fmtln("Search by {s} ", .{column.title}))
+                                                    //         .children({
+                                                    //         Icon(.search).font(14, 700, null).end();
+                                                    //     });
+                                                    // }
+                                                    // if (column.filter) {
+                                                    //     CommonToggleFilter(toggleFilter, .{ table, i })
+                                                    //         .ariaLabel(Vapor.fmtln("Filter by {s} ", .{column.title}))
+                                                    //         .children({
+                                                    //         Icon(.funnel).font(14, 700, null).end();
+                                                    //     });
+                                                    // }
+                                                    // Box()
+                                                    //     .pos(.tl(.px(0), .percent(0), .absolute))
+                                                    //     .width(.fit)
+                                                    //     .zIndex(1000)
+                                                    //     .inlineStyle("transform: translate({d}px, {d}px)", .{ filter_right, filter_top })
+                                                    //     .children({
+                                                    //     if (column.filter and show_filter and clicked_index == i) {
+                                                    //         inline for (fields) |field| {
+                                                    //             const name = field.name;
+                                                    //             const field_type = field.type;
+                                                    //             if (std.mem.eql(u8, column.key, name)) {
+                                                    //                 if (@typeInfo(field_type) == .@"enum") {
+                                                    //                     FilterSelect(table, field_type, std.enums.values(field_type));
+                                                    //                 }
+                                                    //             }
+                                                    //         }
+                                                    //     }
+                                                    // });
 
-                                                // Box()
-                                                //     .pos(.tl(.px(0), .percent(0), .absolute))
-                                                //     .width(.fit)
-                                                //     .zIndex(1000)
-                                                //     .inlineStyle("transform: translate({d}px, {d}px)", .{ search_right, search_top })
+                                                    // Box()
+                                                    //     .pos(.tl(.px(0), .percent(0), .absolute))
+                                                    //     .width(.fit)
+                                                    //     .zIndex(1000)
+                                                    //     .inlineStyle("transform: translate({d}px, {d}px)", .{ search_right, search_top })
+                                                    //     .children({
+                                                    //     if (column.search and show_search and clicked_index == i) {
+                                                    //         Search(table);
+                                                    //     }
+                                                    // });
+                                                });
+                                            }
+                                        });
+                                        Box()
+                                            .a11y(Vapor.Accessibility.init().setRole(.column_header).setLabel("Actions"))
+                                            .width(.percent(action_width))
+                                            .layout(.right_center)
+                                            .height(.px(24))
+                                            .children({
+                                            Box()
+                                                .width(.percent(100))
+                                                .height(.percent(100))
+                                                .layout(.left_center)
+                                                .spacing(8)
+                                                .children({
+                                                // CommonToggleFilter(download, .{ table, .json })
+                                                //     .layout(.center)
+                                                //     .cursor(.pointer)
+                                                //     .padding(.all(0))
                                                 //     .children({
-                                                //     if (column.search and show_search and clicked_index == i) {
-                                                //         Search(table);
-                                                //     }
+                                                //     Vapor.Icon(.filetype_json)
+                                                //         .font(18, 300, null)
+                                                //         .end();
                                                 // });
                                             });
-                                        }
-                                    });
-                                    Box()
-                                        .a11y(Vapor.Accessibility.init().setRole(.column_header).setLabel("Actions"))
-                                        .width(.percent(action_width))
-                                        .layout(.right_center)
-                                        .height(.px(24))
-                                        .children({
-                                        Box()
-                                            .width(.percent(100))
-                                            .height(.percent(100))
-                                            .layout(.left_center)
-                                            .spacing(8)
-                                            .children({
-                                            // CommonToggleFilter(download, .{ table, .json })
-                                            //     .layout(.center)
-                                            //     .cursor(.pointer)
-                                            //     .padding(.all(0))
-                                            //     .children({
-                                            //     Vapor.Icon(.filetype_json)
-                                            //         .font(18, 300, null)
-                                            //         .end();
-                                            // });
                                         });
                                     });
                                 });
                             });
                         });
+                        if (table.display_mode == .virtual) {
+                            // Box()
+                            //     .width(.px(row_width))
+                            //     .children({
+                            virtual_list.renderWithCtx(@ptrCast(table));
+                            // });
+                        } else {
+                            table.Rows();
+                        }
                     });
-                    if (table.display_mode == .virtual) {
-                        // Box()
-                        //     .width(.px(row_width))
-                        //     .children({
-                        virtual_list.renderWithCtx(@ptrCast(table));
-                        // });
-                    } else {
-                        table.Rows();
-                    }
                 });
                 if (table.display_mode != .virtual) {
                     table.Pagination();

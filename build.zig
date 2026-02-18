@@ -78,6 +78,7 @@ pub fn build(b: *std.Build) void {
     }
 
     exe.rdynamic = true;
+    exe.root_module.strip = false;
 
     b.installArtifact(exe);
 

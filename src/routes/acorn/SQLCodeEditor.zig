@@ -24,7 +24,6 @@ var drag: Vapor.Draggable = .{ .on_drag = onDrag };
 var buffer: [8192]u8 = undefined;
 pub var text: []const u8 = "";
 pub var on_change: ?*const fn (evt: *Vapor.Event) void = null;
-var arena: std.heap.ArenaAllocator = undefined;
 
 // Auto-closing bracket/quote pairs
 const AutoClosePair = struct {
@@ -54,13 +53,12 @@ fn isClosingChar(c: u8) bool {
 }
 
 pub fn init() void {
-    arena = std.heap.ArenaAllocator.init(std.heap.wasm_allocator);
-    highlighter = SQLHighlighter.init(arena.allocator());
+    highlighter = SQLHighlighter.init(Vapor.arena(.persist));
     highlighter.parse(text) catch unreachable;
     highlighter.validateSQL() catch unreachable;
 
     // Initialize autocomplete
-    autocomplete = SQLAutoComplete.init(arena.allocator());
+    autocomplete = SQLAutoComplete.init(Vapor.arena(.persist));
     text = std.fmt.bufPrint(&buffer, "{s}", .{text}) catch unreachable;
 }
 
@@ -125,7 +123,7 @@ fn onKeyDown(evt: *Vapor.Event) void {
     }
 
     // Regular key handling
-    if (std.mem.eql(u8, key, "Enter")) {
+    if (std.mem.eql(u8, key, "Enter") and !holding_meta) {
         evt.preventDefault();
         autocomplete.hide();
         handleEnter();

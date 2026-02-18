@@ -9,9 +9,20 @@ pub const Method = enum {
     POST,
     PUT,
     DELETE,
+    PATCH,
 
     pub fn label(self: Method) []const u8 {
         return @tagName(self);
+    }
+
+    pub fn color(self: Method) Vapor.Types.Color {
+        return switch (self) {
+            .GET => .hex("#16F3B8"),
+            .POST => .hex("#186DF9"),
+            .PUT => .hex("#FB6C19"),
+            .DELETE => .hex("#F41F1F"),
+            .PATCH => .hex("#7D22F4"),
+        };
     }
 };
 
@@ -21,14 +32,57 @@ pub const Header = struct {
     enabled: bool = true,
 };
 
+/// Stable container for headers. Unlike a bare slice, this persists its
+/// identity across add/remove operations — only the backing buffer may
+/// reallocate, and the ArrayList struct itself lives at a fixed address
+/// (persist-allocated). Fields can safely point into `.items[i]` as long
+/// as `create()` refreshes pointers each frame (which it now does).
+pub const HeaderList = struct {
+    list: std.ArrayListUnmanaged(Header) = .{},
+    alloc: std.mem.Allocator,
+
+    pub fn init(a: std.mem.Allocator) HeaderList {
+        return .{ .alloc = a };
+    }
+
+    pub fn items(self: *HeaderList) []Header {
+        return self.list.items;
+    }
+
+    pub fn len(self: *const HeaderList) usize {
+        return self.list.items.len;
+    }
+
+    pub fn append(self: *HeaderList, header: Header) void {
+        self.list.append(self.alloc, header) catch unreachable;
+    }
+
+    pub fn orderedRemove(self: *HeaderList, idx: usize) Header {
+        return self.list.orderedRemove(idx);
+    }
+};
+
+pub fn addHeaderWithValues(index: usize, key: []const u8, value: []const u8, enabled: bool) void {
+    requests.items[index].header_list.append(.{
+        .key = dupeStr(key),
+        .value = dupeStr(value),
+        .enabled = enabled,
+    });
+    persist();
+}
+
 pub const Request = struct {
     id: []const u8 = "",
     title: []const u8 = "",
     method: Method = .GET,
     url: []const u8 = "",
-    headers: []Header = &.{},
+    header_list: *HeaderList,
     body: []const u8 = "",
     opened: bool = false,
+
+    pub fn headers(self: *Request) []Header {
+        return self.header_list.list.items;
+    }
 };
 
 const JsonRequests = struct {
@@ -58,7 +112,6 @@ var current_index: usize = 0;
 var buffer: [16384]u8 = undefined;
 var allocator: std.mem.Allocator = undefined;
 
-// Editor references — each request gets its own body editor
 pub var body_editors: Vapor.Array(*JsonEditor) = undefined;
 
 pub fn items() []Request {
@@ -85,7 +138,6 @@ pub fn currentBodyEditor() *JsonEditor {
     return body_editors.items[current_index];
 }
 
-/// Returns the index of current_index within only the opened tabs.
 pub fn currentOpenedIndex() ?usize {
     var opened_i: usize = 0;
     for (requests.items, 0..) |r, i| {
@@ -96,7 +148,6 @@ pub fn currentOpenedIndex() ?usize {
     return null;
 }
 
-/// Maps an index in the opened-tabs list back to the full requests index.
 pub fn openedIndexToFull(opened_index: usize) ?usize {
     var opened_i: usize = 0;
     for (requests.items, 0..) |r, i| {
@@ -105,6 +156,36 @@ pub fn openedIndexToFull(opened_index: usize) ?usize {
         opened_i += 1;
     }
     return null;
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────
+
+/// Duplicate a string into the persist allocator.
+fn dupeStr(s: []const u8) []const u8 {
+    return allocator.dupe(u8, s) catch |err| {
+        std.log.err("Failed to duplicate string: {any}", .{err});
+        unreachable;
+    };
+}
+
+/// Free a string that was allocated with the persist allocator.
+/// Handles empty string literals (which must not be freed) safely.
+fn freeStr(s: []const u8) void {
+    if (s.len == 0) return;
+    allocator.free(s);
+}
+
+/// Create a new persist-allocated HeaderList.
+fn createHeaderList() *HeaderList {
+    const hl = allocator.create(HeaderList) catch unreachable;
+    hl.* = HeaderList.init(allocator);
+    return hl;
+}
+
+/// Free a header's key and value strings.
+fn freeHeader(h: Header) void {
+    freeStr(h.key);
+    freeStr(h.value);
 }
 
 // ── Lifecycle ────────────────────────────────────────────────────────
@@ -136,30 +217,27 @@ fn loadFromStorage() void {
     if (parsed) |p| {
         defer p.deinit();
         for (p.value.requests) |sr| {
-            var header_list = Vapor.Array(Header).init(allocator);
+            const hl = createHeaderList();
             for (sr.headers) |sh| {
-                header_list.append(.{
-                    .key = allocator.dupe(u8, sh.key) catch unreachable,
-                    .value = allocator.dupe(u8, sh.value) catch unreachable,
+                hl.append(.{
+                    .key = dupeStr(sh.key),
+                    .value = dupeStr(sh.value),
                     .enabled = sh.enabled,
-                }) catch unreachable;
+                });
             }
             requests.append(.{
-                .id = allocator.dupe(u8, sr.id) catch unreachable,
-                .title = allocator.dupe(u8, sr.title) catch unreachable,
+                .id = dupeStr(sr.id),
+                .title = dupeStr(sr.title),
                 .method = parseMethod(sr.method),
-                .url = allocator.dupe(u8, sr.url) catch unreachable,
-                .headers = header_list.items,
-                .body = allocator.dupe(u8, sr.body) catch unreachable,
+                .url = dupeStr(sr.url),
+                .header_list = hl,
+                .body = dupeStr(sr.body),
                 .opened = sr.opened,
             }) catch unreachable;
-            std.log.info("Request {s} {s} {s}", .{ sr.id, sr.title, sr.url });
 
-            // Create editor for this request
             const editor = allocator.create(JsonEditor) catch unreachable;
             editor.* = JsonEditor.init();
-            editor.text = requests.items[requests.items.len - 1].body;
-            editor.parse();
+            editor.setTextAutoFmt(requests.items[requests.items.len - 1].body);
             body_editors.append(editor) catch unreachable;
         }
 
@@ -169,7 +247,6 @@ fn loadFromStorage() void {
         current_url = requests.items[current_index].url;
     }
 
-    // If no requests loaded, create a default
     if (requests.items.len == 0) {
         _ = addRequest();
     }
@@ -179,6 +256,7 @@ fn parseMethod(s: []const u8) Method {
     if (std.mem.eql(u8, s, "POST")) return .POST;
     if (std.mem.eql(u8, s, "PUT")) return .PUT;
     if (std.mem.eql(u8, s, "DELETE")) return .DELETE;
+    if (std.mem.eql(u8, s, "PATCH")) return .PATCH;
     return .GET;
 }
 
@@ -206,9 +284,9 @@ pub fn addRequest() []const u8 {
         .id = Vapor.fmtArena("{d}", .{std.time.milliTimestamp()}, .persist),
         .title = title,
         .method = .GET,
-        .url = allocator.dupe(u8, "") catch unreachable,
-        .headers = &.{},
-        .body = allocator.dupe(u8, "") catch unreachable,
+        .url = dupeStr(""),
+        .header_list = createHeaderList(),
+        .body = dupeStr(""),
         .opened = true,
     }) catch unreachable;
 
@@ -223,21 +301,21 @@ pub fn addRequest() []const u8 {
 
 pub fn duplicateRequest(index: usize) void {
     const src = requests.items[index];
-    var header_list = Vapor.Array(Header).init(allocator);
-    for (src.headers) |h| {
-        header_list.append(.{
-            .key = allocator.dupe(u8, h.key) catch unreachable,
-            .value = allocator.dupe(u8, h.value) catch unreachable,
+    const hl = createHeaderList();
+    for (src.header_list.list.items) |h| {
+        hl.append(.{
+            .key = dupeStr(h.key),
+            .value = dupeStr(h.value),
             .enabled = h.enabled,
-        }) catch unreachable;
+        });
     }
     requests.append(.{
         .id = Vapor.fmtArena("{d}", .{std.time.milliTimestamp()}, .persist),
         .title = Vapor.fmtArena("{s} (copy)", .{src.title}, .persist),
         .method = src.method,
-        .url = allocator.dupe(u8, src.url) catch unreachable,
-        .headers = header_list.items,
-        .body = allocator.dupe(u8, src.body) catch unreachable,
+        .url = dupeStr(src.url),
+        .header_list = hl,
+        .body = dupeStr(src.body),
         .opened = true,
     }) catch unreachable;
 
@@ -253,8 +331,8 @@ pub fn duplicateRequest(index: usize) void {
 pub fn updateTitle(target: []const u8, new_title: []const u8) void {
     for (requests.items, 0..) |item, i| {
         if (std.mem.eql(u8, item.title, target)) {
-            allocator.free(item.title);
-            requests.items[i].title = Vapor.dupe(new_title, .persist);
+            freeStr(item.title);
+            requests.items[i].title = dupeStr(new_title);
             persist();
             break;
         }
@@ -267,73 +345,64 @@ pub fn updateMethod(index: usize, method: Method) void {
 }
 
 pub fn updateUrl(index: usize, url: []const u8) void {
-    requests.items[index].url = Vapor.dupe(url, .persist);
+    freeStr(requests.items[index].url);
+    requests.items[index].url = dupeStr(url);
     current_url = requests.items[index].url;
     persist();
 }
 
 pub fn updateBody(index: usize, body: []const u8) void {
-    allocator.free(requests.items[index].body);
-    requests.items[index].body = Vapor.dupe(body, .persist);
+    freeStr(requests.items[index].body);
+    requests.items[index].body = dupeStr(body);
     persist();
 }
 
 pub fn addHeader(index: usize) void {
-    var header_list = Vapor.Array(Header).init(allocator);
-    for (requests.items[index].headers) |h| {
-        header_list.append(h) catch unreachable;
-    }
-    header_list.append(.{
-        .key = allocator.dupe(u8, "") catch unreachable,
-        .value = allocator.dupe(u8, "") catch unreachable,
+    requests.items[index].header_list.append(.{
+        .key = dupeStr(""),
+        .value = dupeStr(""),
         .enabled = true,
-    }) catch unreachable;
-    requests.items[index].headers = header_list.items;
+    });
     persist();
 }
 
 pub fn removeHeader(index: usize, header_idx: usize) void {
-    var header_list = Vapor.Array(Header).init(allocator);
-    for (requests.items[index].headers, 0..) |h, hi| {
-        if (hi == header_idx) {
-            allocator.free(h.key);
-            allocator.free(h.value);
-            continue;
-        }
-        header_list.append(h) catch unreachable;
-    }
-    requests.items[index].headers = header_list.items;
+    const removed = requests.items[index].header_list.orderedRemove(header_idx);
+    freeHeader(removed);
     persist();
 }
 
 pub fn updateHeaderKey(index: usize, header_idx: usize, key: []const u8) void {
-    allocator.free(requests.items[index].headers[header_idx].key);
-    requests.items[index].headers[header_idx].key = Vapor.dupe(key, .persist);
+    const h = &requests.items[index].header_list.list.items[header_idx];
+    freeStr(h.key);
+    h.key = dupeStr(key);
     persist();
 }
 
 pub fn updateHeaderValue(index: usize, header_idx: usize, value: []const u8) void {
-    allocator.free(requests.items[index].headers[header_idx].value);
-    requests.items[index].headers[header_idx].value = Vapor.dupe(value, .persist);
+    const h = &requests.items[index].header_list.list.items[header_idx];
+    freeStr(h.value);
+    h.value = dupeStr(value);
     persist();
 }
 
 pub fn toggleHeader(index: usize, header_idx: usize) void {
-    requests.items[index].headers[header_idx].enabled = !requests.items[index].headers[header_idx].enabled;
+    requests.items[index].header_list.list.items[header_idx].enabled =
+        !requests.items[index].header_list.list.items[header_idx].enabled;
     persist();
 }
 
 pub fn removeByTitle(name: []const u8) void {
     for (requests.items, 0..) |item, i| {
         if (std.mem.eql(u8, item.title, name)) {
-            // Free resources
-            allocator.free(item.title);
-            allocator.free(item.url);
-            allocator.free(item.body);
-            for (item.headers) |h| {
-                allocator.free(h.key);
-                allocator.free(h.value);
+            freeStr(item.title);
+            freeStr(item.url);
+            freeStr(item.body);
+            for (item.header_list.list.items) |h| {
+                freeHeader(h);
             }
+            item.header_list.list.deinit(allocator);
+            allocator.destroy(item.header_list);
 
             _ = requests.orderedRemove(i);
             _ = body_editors.orderedRemove(i);
@@ -437,7 +506,7 @@ fn persist() void {
 
     for (requests.items) |r| {
         var ser_headers = Vapor.Array(SerializedHeader).init(frame);
-        for (r.headers) |h| {
+        for (r.header_list.list.items) |h| {
             ser_headers.append(.{
                 .key = h.key,
                 .value = h.value,
@@ -465,3 +534,4 @@ fn persistAll() void {
     persist();
     Vapor.lib.store(INDEX_KEY, current_index);
 }
+

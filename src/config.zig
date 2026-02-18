@@ -125,7 +125,7 @@ pub const IconTokens = struct {
     pub const printer = &IconTokens{ .web = "bi bi-printer", .svg = "\u{f0e8}" };
     pub const bar_chart_line = &IconTokens{ .web = "bi bi-bar-chart-line", .svg = "\u{f0e8}" };
     pub const flower = &IconTokens{ .web = "bi bi-flower1", .svg = "\u{f0e8}" };
-    pub const calendar = &IconTokens{ .web = "bi bi-calendar3-range", .svg = "\u{f0e8}" };
+    pub const calendar = &IconTokens{ .web = "bi bi-calendar3", .svg = "\u{f0e8}" };
     pub const share = &IconTokens{ .web = "bi bi-share", .svg = "\u{f0e8}" };
     pub const heart = &IconTokens{ .web = "bi bi-heart", .svg = "\u{f0e8}" };
     pub const bookmark = &IconTokens{ .web = "bi bi-bookmark", .svg = "\u{f0e8}" };
@@ -212,4 +212,10 @@ pub const IconTokens = struct {
     pub const floppy = &IconTokens{ .web = "bi bi-floppy", .svg = "\u{f0e8}" };
     pub const sign_turn_slight_right = &IconTokens{ .web = "bi bi-sign-turn-slight-right", .svg = "\u{f0e8}" };
     pub const geo = &IconTokens{ .web = "bi bi-geo", .svg = "\u{f0e8}" };
+    pub const stack = &IconTokens{ .web = "bi bi-stack", .svg = "\u{f0e8}" };
+    pub const router = &IconTokens{ .web = "bi bi-router", .svg = "\u{f0e8}" };
+    pub const camera2 = &IconTokens{ .web = "bi bi-camera2", .svg = "\u{f0e8}" };
+    pub const broadcast = &IconTokens{ .web = "bi bi-broadcast", .svg = "\u{f0e8}" };
+    pub const table = &IconTokens{ .web = "bi bi-table", .svg = "\u{f0e8}" };
+
 };

@@ -664,6 +664,10 @@ export function createElementByType(uinode) {
           case 8:
             element.type = "tel";
             break;
+          case 9:
+            console.log("Date");
+            element.type = "date";
+            break;
         }
         if (element.type !== "number") {
           if (fieldStruct.max_len) {

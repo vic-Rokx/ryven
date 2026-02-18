@@ -205,7 +205,7 @@ pub fn VirtualList(comptime T: type) type {
             List()
                 .onEventCtx(.scroll, trackScroll, .{self})
                 .ref(&self.inner_container)
-                .width(.percent(100))
+                // .width(.percent(100))
                 .height(.grow)
                 .direction(.column)
                 .scroll(.{ .y = .scroll, .x = .hidden })
@@ -235,7 +235,7 @@ pub fn VirtualList(comptime T: type) type {
                                 ListItem()
                                     .inlineStyle("transform: translate3d({d}px, {d}px, {d}px);", .{ 0, y_pos, 0 })
                                     .height(.px(self.item_height))
-                                    .width(.percent(100))
+                                    // .width(.percent(100))
                                     .pos(.{ .type = .absolute, .top = .px(0), .left = .px(0) })
                                     .children({
                                     if (self.render_ctx) |render_ctx| {
@@ -256,7 +256,7 @@ pub fn VirtualList(comptime T: type) type {
                 .width(.percent(100))
                 .height(.px(self.container_height))
                 .direction(.column)
-                .scroll(.scroll_y())
+                .scroll(.{ .x = .hidden, .y = .scroll_y() })
                 .children({
                 // The Scroll Phantom: Forces the scrollbar to be the correct size
                 // But we don't put children inside it effectively (or we overlay them).

@@ -1254,3 +1254,4 @@ test "validate JSON with unmatched braces" {
 
     try std.testing.expect(highlighter.errors.count() > 0);
 }
+

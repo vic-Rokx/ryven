@@ -25,14 +25,6 @@ pub fn init() void {
     Vapor.Page(.{ .route = "/sql_editor" }, render, null);
     const allocator = Vapor.arena(.persist);
 
-    Vapor.Animation.init("square-dash")
-        .at(0).set(.strokeDashoffset, 0)
-        .at(100).set(.strokeDashoffset, -184)
-        .duration(1000)
-        .easing(.linear)
-        .infinite()
-        .build();
-
     QueryStore.init(allocator);
     Sidebar.init(allocator);
     ResultStore.init(allocator);
@@ -42,6 +34,7 @@ pub fn init() void {
 
     SQLEditor.init();
     SQLEditor.on_change = onSqlChange;
+    SchemaPanel.fetchSchemas();
     _ = Vapor.addGlobalListener(.keydown, submitOnEnter);
 }
 
@@ -55,10 +48,6 @@ fn submitOnEnter(evt: *Vapor.Event) void {
 
 fn onSqlChange(_: *Vapor.Event) void {
     QueryStore.updateCurrentSql(SQLEditor.text);
-}
-
-fn mount() void {
-    SchemaPanel.fetchSchemas();
 }
 
 // ── Tab Menu ─────────────────────────────────────────────────────────
@@ -108,7 +97,6 @@ fn Menu(tabs_ptr: *Tabs, name: []const u8, is_active: bool) void {
 // ── Render ───────────────────────────────────────────────────────────
 
 fn render() void {
-    Vapor.Static.HooksCtx(.mounted, mount, .{})({});
     Box()
         .height(.percent(100))
         .width(.percent(100))
@@ -167,6 +155,11 @@ fn render() void {
                 Box()
                     .spacing(16)
                     .children({
+                    Button(Vapor.lib.checkWasmMemory, .{}).children({
+                        Text("Check Memory")
+                            .fontSize(16)
+                            .end();
+                    });
                     Button(ResultStore.submitSql, .{})
                         .background(.transparentize(.palette(.tint), 1))
                         .height(.px(36))
@@ -174,7 +167,6 @@ fn render() void {
                         .pointer()
                         .children({
                         Text("Submit ⌘ + Enter")
-                            .fontFamily("Montserrat")
                             .font(14, 300, .palette(.background))
                             .end();
                     });

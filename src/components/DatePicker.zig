@@ -67,7 +67,7 @@ months_select: Select(DateTime) = undefined,
 years_select: Select(i32) = undefined,
 
 // Event handlers
-on_date_select: ?*const fn (date: DateTime) void = null,
+on_date_select: ?*const fn (date_picker: *DatePicker, date: DateTime) void = null,
 on_year_select: ?*const fn (year: i32) void = null,
 on_month_select: ?*const fn (month: i32) void = null,
 on_next_month: ?*const fn () void = null,
@@ -87,8 +87,8 @@ pub fn init(date_picker: *DatePicker) void {
         &allocator,
         selected_date.month,
         selected_date.year,
-    ) catch {
-        Vapor.printErr("Error getting calendar view", .{});
+    ) catch |err| {
+        Vapor.printErr("Error getting calendar view {any}", .{err});
         unreachable;
     };
 
@@ -158,7 +158,7 @@ fn selectYear(select: *Select(i32), item: *Select(i32).Item) void {
 fn selectDate(date_picker: *DatePicker, date_time: DateTime) void {
     date_picker._selected_date = date_time;
     if (date_picker.on_date_select) |cb| {
-        @call(.auto, cb, .{date_time});
+        @call(.auto, cb, .{ date_picker, date_time });
     }
 }
 
@@ -369,7 +369,6 @@ pub fn render(date_picker: *DatePicker) void {
                         .children({
                         TextFmt("{d:2}", .{date.day})
                             .layout(.center)
-                            .fontFamily("Montserrat")
                             .font(14, 300, isSelectedText(date_picker, date))
                             .end();
                     });
