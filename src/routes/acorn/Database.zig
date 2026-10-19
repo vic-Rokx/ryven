@@ -1,7 +1,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const Text = Vapor.Text;
-const Box = Vapor.Box;
+const Row = Vapor.Row;
 const Stack = Vapor.Stack;
 const Center = Vapor.Center;
 const Icon = Vapor.Icon;
@@ -10,11 +10,10 @@ const TextFmt = Vapor.TextFmt;
 const TextField = Vapor.TextField;
 const TextArea = Vapor.TextArea;
 const Animation = Vapor.Animation;
-const ButtonCtx = Vapor.CtxButton;
 const toggleTheme = @import("theme").toggleTheme;
 const Dashboard = @import("Dashboard.zig");
 const Theme = Dashboard.Theme;
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Field = Opaque.Field;
 const Tooltip = Opaque.Tooltip;
 const Button = Opaque.Button;
@@ -29,8 +28,9 @@ const PopOver = Opaque.PopOver;
 const DataColumn = Opaque.DataColumn;
 const ColumnType = Opaque.ColumnType;
 const Value = Opaque.Value;
-const RyvenButton = @import("../../components/RyvenButton.zig").Button;
-const Wrap = @import("../../components/RyvenButton.zig").Wrap;
+const Toast = Opaque.Toast;
+// const RyvenButton = @import("../../components/RyvenButton.zig").Button;
+// const Wrap = @import("../../components/RyvenButton.zig").Wrap;
 const Deserializer = @import("../acorn/DeSe_rializer.zig");
 const SqlInsert = @import("sql_insert.zig"); // adjust path to wherever you put it
 const ResultStore = @import("ResultStore.zig");
@@ -58,6 +58,7 @@ var search_select_columns: StringSelect = undefined;
 var new_columns: Vapor.Array(DataColumn) = undefined;
 var rows: Vapor.Array(DynamicRow) = undefined;
 var sheet: Sheet = .{ .content = AddRowEditor, .size = 512 };
+var column_editor: Sheet = .{ .content = ColumnEditor, .size = 512 };
 var date_picker: DatePicker = undefined;
 var current_table_name: []const u8 = "users"; // default fallback
 
@@ -70,7 +71,7 @@ const InsertType = enum { row, column };
 const Insert = struct {
     title: []const u8,
     description: []const u8,
-    icon: *const Vapor.IconTokens,
+    icon: Vapor.IconType,
     type: InsertType,
 };
 
@@ -83,6 +84,7 @@ var select_table: Opaque.StringSelect = undefined;
 pub const ColumnValue = union(enum) {
     field: Field.Value,
     json: *JsonEditor,
+    interval: *Opaque.Interval,
     empty: void,
 };
 
@@ -91,6 +93,30 @@ var values: Vapor.Array(ColumnValue) = undefined;
 /// Local arena for AddRowEditor state (values, json editors, etc.).
 /// Cleared every time the editor is opened so we don't leak across uses.
 var editor_arena: std.heap.ArenaAllocator = undefined;
+
+const SchemaColumn = struct {
+    name: []const u8,
+    type: []const u8 = "",
+    value: i64 = 0,
+    default: []const u8 = "",
+    is_primary_key: bool = false,
+    fn color(self: SchemaColumn) Vapor.Types.Color {
+        const eql = std.mem.eql;
+        if (eql(u8, self.type, "integer") or eql(u8, self.type, "bigint")) return .hex("#E20CB0");
+        if (eql(u8, self.type, "text")) return .hex("#91B44E");
+        if (eql(u8, self.type, "boolean")) return .palette(.tint);
+        if (eql(u8, self.type, "json") or eql(u8, self.type, "jsonb")) return .hex("#F45128");
+        if (std.ascii.startsWithIgnoreCase(self.type, "timestamp")) return .hex("#23DFB3");
+        return .palette(.text_color);
+    }
+};
+
+const Schema = struct {
+    toggle: bool = false,
+    rows: Vapor.Array(SchemaColumn),
+};
+
+pub var schemas: ?std.StringHashMap(Schema) = null;
 
 pub fn init() void {
     Vapor.Page(.{ .route = "/database" }, render, null);
@@ -104,7 +130,7 @@ pub fn init() void {
 
     search_select_columns.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
     search_select_columns.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
-    search_select_columns.shadow = .{ .color = .transparent };
+    search_select_columns.shadow = null;
     search_select_columns.height = .px(32);
 
     search_select_columns.on_select = onSelect;
@@ -119,13 +145,15 @@ pub fn init() void {
 
     insert_columns.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
     insert_columns.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
-    insert_columns.shadow = .{ .color = .transparent };
+    insert_columns.shadow = null;
 
     const allocator = Vapor.arena(.persist);
 
     // Table setup
     table.init(&.{});
     table.per_page = 16;
+    table.on_edit_column = onEditColumn;
+    table.on_select = onSelectRow;
     // table.display_mode = .virtual;
 
     // Dynamic arrays
@@ -136,7 +164,7 @@ pub fn init() void {
     select_table = Opaque.StringSelect.init("Select Table", &.{});
     select_table.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
     select_table.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
-    select_table.shadow = .{ .color = .transparent };
+    select_table.shadow = null;
     select_table.height = .px(32);
     select_table.on_select = onSelectTable;
 
@@ -146,9 +174,114 @@ pub fn init() void {
     json_editor = JsonEditor.init();
 
     date_picker.init();
+
+    // Inside init(), after insert_columns setup:
+    const type_items = blk: {
+        const fields = @typeInfo(ColumnType).@"enum".fields;
+        const items = Vapor.arena(.persist).alloc(Select(ColumnType).Item, fields.len) catch unreachable;
+        inline for (fields, 0..) |f, i| {
+            items[i] = .{
+                .value = @field(ColumnType, f.name),
+                .label = f.name,
+            };
+        }
+        break :blk items;
+    };
+    column_type_select = .fromItems(type_items);
+    column_type_select.height = .px(32);
+    column_type_select.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
+    column_type_select.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    column_type_select.shadow = null;
+    column_type_select.on_select = onSelectColumnType;
+
+    schemas = std.StringHashMap(Schema).init(allocator);
 }
 
+fn onSelectColumnType(_: *Select(ColumnType), item: *Select(ColumnType).Item) void {
+    column_edit_type = item.value;
+}
+
+fn togglePrimary() void {
+    column_edit_primary = !column_edit_primary;
+}
+
+fn toggleNullable() void {
+    column_edit_nullable = !column_edit_nullable;
+}
+
+fn toggleIsUnique() void {
+    column_edit_is_unique = !column_edit_is_unique;
+}
+
+var selected_row: ?*DynamicRow = null;
+var show_row_options: bool = false;
+fn onSelectRow(row: *DynamicRow) void {
+    selected_row = row;
+    show_row_options = true;
+    if (table.selection_mode == .none) {
+        show_row_options = false;
+    }
+    // std.log.info("Selected row with data: {any}", .{row.get(key: []const u8)});
+}
+
+fn deleteRow() void {
+    if (selected_row) |row| {
+        const value = row.get("id") orelse {
+            std.log.err("deleteRow: selected row has no 'id' column", .{});
+            return;
+        };
+        if (table.delete(value.toString())) {
+            Toast.success(.{ .title = "Row deleted", .description = "The row was deleted successfully." });
+            return;
+        }
+        Toast.err(.{ .title = "Delete failed", .description = "Failed to delete the row." });
+    }
+}
+
+var editing_column_index: ?usize = null;
+
+// Scratch state for ColumnEditor — written into new_columns[editing_column_index] on submit
+var column_edit_name: []const u8 = "";
+var column_edit_type: ColumnType = .string;
+var column_edit_primary: bool = false;
+var column_edit_nullable: bool = false;
+var column_edit_is_unique: bool = false;
+
+// For the type dropdown
+var column_type_select: Select(ColumnType) = undefined;
+fn onEditColumn(column: DataColumn) void {
+
+    // Find the column's index in new_columns
+    for (new_columns.items, 0..) |c, i| {
+        if (std.mem.eql(u8, c.name, column.name)) {
+            editing_column_index = i;
+            break;
+        }
+    } else {
+        std.log.err("onEditColumn: column {s} not found", .{column.name});
+        return;
+    }
+
+    // Reset the editor arena and seed scratch values from the column
+    _ = editor_arena.reset(.retain_capacity);
+    const alloc = editor_arena.allocator();
+
+    column_edit_name = alloc.dupe(u8, column.name) catch unreachable;
+    column_edit_type = column.type;
+    column_edit_primary = column.primary;
+    column_edit_nullable = column.search;
+    column_edit_is_unique = column.filter;
+    column_type_select.default(.{ .label = @tagName(column.type), .value = column.type });
+
+    column_editor.open();
+}
+
+var selected_schema: ?Schema = null;
 fn onSelectInsert(item: *Select(Insert).Item) void {
+    const sc = schemas orelse {
+        std.log.err("onSelectInsert: schemas not loaded", .{});
+        return;
+    };
     // Reset the editor arena — frees all previous values, json editors, etc.
     _ = editor_arena.reset(.retain_capacity);
     const alloc = editor_arena.allocator();
@@ -156,9 +289,16 @@ fn onSelectInsert(item: *Select(Insert).Item) void {
     // Re-init values with the freshly-reset arena
     values = Vapor.Array(ColumnValue).init(alloc);
 
+    selected_schema = sc.get(current_table_name);
+
     for (new_columns.items) |col| {
         switch (col.type) {
             .string => {
+                const string = alloc.create([]const u8) catch unreachable;
+                string.* = "";
+                values.append(ColumnValue{ .field = .{ .string = string } }) catch unreachable;
+            },
+            .uuid => {
                 const string = alloc.create([]const u8) catch unreachable;
                 string.* = "";
                 values.append(ColumnValue{ .field = .{ .string = string } }) catch unreachable;
@@ -188,6 +328,11 @@ fn onSelectInsert(item: *Select(Insert).Item) void {
                 editor.* = JsonEditor.init();
                 values.append(.{ .json = editor }) catch unreachable;
             },
+            .interval => {
+                const interval = alloc.create(Opaque.Interval) catch unreachable;
+                interval.* = Opaque.Interval{ .months = 0, .days = 0, .microseconds = 0 };
+                values.append(.{ .interval = interval }) catch unreachable;
+            },
             else => {
                 values.append(.{ .empty = {} }) catch unreachable;
             },
@@ -205,90 +350,280 @@ fn toggleRowCol() void {
 
 var json_editor: JsonEditor = undefined;
 
-fn AddRowEditor(_: *Sheet) void {
+fn submitColumnEdit() void {
+    const idx = editing_column_index orelse {
+        std.log.err("submitColumnEdit: no column selected", .{});
+        return;
+    };
+    if (idx >= new_columns.items.len) return;
+
+    const old_col = new_columns.items[idx];
+    const allocator = Vapor.arena(.frame);
+
+    const sql = SqlInsert.buildAlterColumnSql(allocator, .{
+        .table_name = current_table_name,
+        .old_name = old_col.name,
+        .old_type = old_col.type,
+        .old_primary = old_col.primary,
+        .new_name = column_edit_name,
+        .new_type = column_edit_type,
+        .new_primary = column_edit_primary,
+    });
+
+    if (sql) |s| {
+        std.log.info("ALTER SQL: {s}", .{s});
+        // fetch("http://localhost:8080/sql_raw", .{
+        //     .method = .POST,
+        //     .use_credentials = true,
+        //     .body = s,
+        // }).handle(handleAlterResponse);
+    } else {
+        // Only search/filter flags changed — update locally, no SQL needed.
+        const persist = Vapor.arena(.persist);
+        new_columns.items[idx] = .{
+            .name = old_col.name,
+            .type = old_col.type,
+            .primary = old_col.primary,
+            .allow_nullable = column_edit_nullable,
+            .is_unique = column_edit_is_unique,
+        };
+        _ = persist;
+        table.regenerate(new_columns.items, rows.items);
+    }
+
+    column_editor.close();
+    editing_column_index = null;
+}
+
+fn handleAlterResponse(response: Vapor.Fetch.Result) void {
+    switch (response) {
+        .ok => {
+            std.log.info("Column altered successfully", .{});
+            // Re-fetch to pick up the new schema and rekeyed row data
+            fetchTable(current_table_name);
+        },
+        .err => |resp| {
+            std.log.err("Alter failed: {s}", .{resp.body});
+            handleError(resp);
+        },
+    }
+}
+
+fn ColumnEditor(_: *Sheet) void {
     Stack()
         .width(.percent(100))
         .height(.percent(100))
         .layout(.top_left)
         .padding(.all(12))
-        .scroll(.scroll_y())
-        .spacing(8)
+        .spacing(32)
         .children({
-        for (new_columns.items, 0..) |col, i| {
-            Stack()
-                .width(.percent(100))
-                .layout(.left_center)
-                .spacing(8)
-                .children({
-                Box().spacing(8).children({
-                    if (col.primary) Icon(.plugin).fontSize(14).end() else Vapor.Null();
-                    Text(col.name).font(14, 300, .palette(.text_color)).end();
-                    Text(@tagName(col.type)).font(14, 300, .palette(.tint)).end();
+        Stack()
+            .width(.percent(100))
+            .height(.expand)
+            .layout(.top_left)
+            .scroll(.scroll_y())
+            .spacing(32)
+            .children({
+            // Header
+            Row().spacing(8).children({
+                Text("Edit Column").font(18, 400, .palette(.text_color)).end();
+            });
+
+            // Name
+            Stack().width(.percent(100)).spacing(8).children({
+                Text("Name").font(14, 300, .palette(.text_color)).end();
+                Field.create(.{
+                    .label = "name",
+                    .type = .string,
+                    .value = .{ .string = &column_edit_name },
+                }).Component(FieldComp);
+            });
+
+            // Type
+            Stack().width(.percent(100)).spacing(8).children({
+                Text("Type").font(14, 300, .palette(.text_color)).end();
+                column_type_select.render();
+            });
+
+            // Flags — primary / search / filter
+            Stack().width(.percent(100)).spacing(12).children({
+                Row().width(.percent(100)).layout(.x_between_center).children({
+                    Text("Primary key").font(14, 300, .palette(.text_color)).end();
+                    Switch.render("col-edit-primary", togglePrimary, .{});
                 });
-                switch (col.type) {
-                    .string => {
-                        Field.create(.{ .label = "string", .type = .string, .value = values.items[i].field })
-                            .Component(FieldComp);
-                    },
-                    .int => {
-                        Field.create(.{ .label = "int", .type = .number, .value = values.items[i].field })
-                            .Component(FieldComp);
-                    },
-                    .float => {
-                        Field.create(.{ .label = "float", .type = .float, .value = values.items[i].field })
-                            .Component(FieldComp);
-                    },
-                    .boolean => {
-                        Switch.render("row-bool-switch", toggleRowCol, .{});
-                    },
-                    .datetime => {
-                        Box()
-                            .pos(.relative)
-                            .width(.percent(100))
-                            .children({
-                            Box()
-                                .layout(.left_center)
+                Row().width(.percent(100)).layout(.x_between_center).children({
+                    Text("Nullable").font(14, 300, .palette(.text_color)).end();
+                    Switch.render("col-edit-nullable", toggleNullable, .{});
+                });
+                Row().width(.percent(100)).layout(.x_between_center).children({
+                    Text("Is Unique").font(14, 300, .palette(.text_color)).end();
+                    Switch.render("col-edit-is-unique", toggleIsUnique, .{});
+                });
+            });
+        });
+
+        Row()
+            .width(.percent(100))
+            .height(.percent(10))
+            .layout(.bottom_right)
+            .mb(32)
+            .spacing(8)
+            .children({
+            Button(cancelColumnEdit, .{})
+                .background(.palette(.tint))
+                .textColor(.palette(.background))
+                .child(
+                Text("Cancel").fontSize(14),
+            );
+            Button(submitColumnEdit, .{})
+                .background(.palette(.tint))
+                .textColor(.palette(.background))
+                .child(
+                Text("Save Changes").fontSize(14),
+            );
+        });
+    });
+}
+
+fn cancelColumnEdit() void {
+    column_edit_name = "";
+    column_edit_type = .string;
+    column_edit_primary = false;
+    column_edit_nullable = false;
+    column_edit_is_unique = false;
+    column_type_select.default(.{ .label = @tagName(column_edit_type), .value = column_edit_type });
+    column_edit_primary = false;
+    column_edit_nullable = false;
+    column_edit_is_unique = false;
+    column_editor.close();
+}
+
+fn AddRowEditor(_: *Sheet) void {
+    const sc = selected_schema orelse return;
+    Stack()
+        .width(.percent(100))
+        .height(.percent(100))
+        .layout(.top_left)
+        .padding(.all(12))
+        .spacing(32)
+        .children({
+        Stack()
+            .width(.percent(100))
+            .height(.expand)
+            .layout(.top_left)
+            .scroll(.scroll_y())
+            .spacing(24)
+            .children({
+            for (new_columns.items, 0..) |col, i| {
+                const schema_val = sc.rows.items[i];
+                Stack()
+                    .width(.percent(100))
+                    .spacing(8)
+                    .layout(.left_center)
+                    .children({
+                    Row().spacing(8).children({
+                        if (schema_val.is_primary_key) Icon(.plugin).fontSize(16).end() else Vapor.Null();
+                        Text(col.name).font(16, 300, .palette(.text_color)).end();
+                        Text(@tagName(col.type)).font(16, 300, .palette(.tint)).end();
+                    });
+                    switch (col.type) {
+                        .string => {
+                            Field.create(.{
+                                .label = "string",
+                                .type = .string,
+                                .value = values.items[i].field,
+                                .placeholder = .{ .string = schema_val.default },
+                            })
+                                .Component(FieldComp);
+                        },
+                        .int => {
+                            Field.create(.{ .label = "int", .type = .number, .value = values.items[i].field })
+                                .Component(FieldComp);
+                        },
+                        .float => {
+                            Field.create(.{ .label = "float", .type = .float, .value = values.items[i].field })
+                                .Component(FieldComp);
+                        },
+                        .boolean => {
+                            Switch.render("row-bool-switch", toggleRowCol, .{});
+                        },
+                        .datetime => {
+                            Row()
+                                .pos(.relative)
                                 .width(.percent(100))
                                 .children({
-                                Field.create(.{
-                                    .label = "date",
-                                    .value = values.items[i].field,
-                                    .placeholder = .{ .string = "dd/mm/yyyy, --:--:--" },
-                                    .type = .date,
-                                })
-                                    .Component(FieldComp);
+                                Row()
+                                    .layout(.left_center)
+                                    .width(.percent(100))
+                                    .children({
+                                    Field.create(.{
+                                        .label = "date",
+                                        .value = values.items[i].field,
+                                        .placeholder = .{ .string = "dd/mm/yyyy, --:--:--" },
+                                        .type = .date,
+                                    })
+                                        .Component(FieldComp);
+                                });
                             });
-                        });
-                    },
-                    .jsonb => {
-                        Box()
-                            .width(.percent(100))
-                            .height(.px(256))
-                            .children({
-                            values.items[i].json.render();
-                        });
-                    },
-                    else => {},
-                }
-            });
-        }
-        Stack()
-            .size(.expand)
-            .layout(.bottom_left)
+                        },
+                        .jsonb => {
+                            Row()
+                                .width(.percent(100))
+                                .height(.px(256))
+                                .children({
+                                values.items[i].json.render();
+                            });
+                        },
+                        .interval => {
+                            Row()
+                                .width(.percent(100))
+                                .height(.px(256))
+                                .children({
+                                values.items[i].interval.render(FieldComp);
+                            });
+                        },
+                        .uuid => {
+                            Field.create(.{
+                                .label = "uuid",
+                                .type = .string,
+                                .value = values.items[i].field,
+                                .placeholder = .{ .string = schema_val.default },
+                            })
+                                .Component(FieldComp);
+                        },
+                        else => {},
+                    }
+                });
+            }
+        });
+        Row()
+            .width(.percent(100))
+            .layout(.bottom_right)
+            .spacing(8)
             .mb(32)
             .children({
-            ButtonCtx(submitNewRow, .{})
+            Button(submitNewRow, .{})
+                .background(.palette(.tint))
+                .textColor(.palette(.background))
+                .height(.px(36))
+                .layout(.center)
                 .pointer()
-                .width(.expand)
-                .padding(.xy(8, 4))
-                .border(.simple(.palette(.border_color_light)))
-                .duration(100)
-                .hover(.{
-                    .border = .simple(.palette(.tint)),
-                })
-                .child(
-                Text("Submit").font(14, 300, .palette(.text_color)),
-            );
+                .spacing(8)
+                .items(.{
+                Text("Submit ⌘ + Enter")
+                    .fontSize(14),
+            });
+            Button(Sheet.close, .{&sheet})
+                .background(.palette(.text))
+                .textColor(.palette(.background))
+                .height(.px(36))
+                .layout(.center)
+                .pointer()
+                .spacing(8)
+                .items(.{
+                Text("Cancel")
+                    .fontSize(14),
+            });
         });
     });
 }
@@ -314,48 +649,53 @@ fn submitNewRow() void {
 
     std.log.info("INSERT SQL: {s}", .{sql});
 
-    // fetch("http://localhost:8080/sql_raw", .{
-    //     .method = .POST,
-    //     .use_credentials = true,
-    //     .body = sql,
-    // }).handle(handleInsertResponse);
+    fetch("http://localhost:8080/sql_raw", .{
+        .method = .POST,
+        .use_credentials = true,
+        .body = sql,
+    }).handle(handleInsertResponse, .{});
 
     sheet.close();
 }
 
-fn handleInsertResponse(response: Vapor.Kit.Response) void {
+fn handleInsertResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => {
+        .ok => {
             std.log.info("Row inserted successfully", .{});
             // Re-fetch the current table to show the new row
             fetchTable(current_table_name);
         },
-        .Err => |resp| {
+        .err => |resp| {
             std.log.err("Insert failed: {s}", .{resp.body});
             handleError(resp);
         },
     }
 }
 fn onSelectTable(_: *Opaque.StringSelect, item: *Opaque.StringSelect.Item) void {
-    requesting = true;
     current_table_name = item.value; // ← NEW: remember which table
     Vapor.lib.store("ryven.current_selected_table", current_table_name);
     fetchTable(item.value);
 }
 
+fn refresh() void {
+    fetchTable(current_table_name);
+}
+
+var table_fetch: ?*Vapor.Fetch.Fetch = null;
 fn fetchTable(table_name: []const u8) void {
-    fetch("http://localhost:8080/sql_raw", .{
+    table_fetch = fetch("http://localhost:8080/sql_raw", .{
         .method = .POST,
         .use_credentials = true,
         .body = Vapor.fmtln("select * from {s}", .{table_name}),
-    }).handle(handleResponse);
+    });
+    table_fetch.?.handle(handleResponse, .{});
 }
 
 // ============================================================================
 // DATA FETCHING
 // ============================================================================
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.Fetch.Fetch.fetch;
 
 /// Structured error returned by the SQL backend.
 pub const ErrResponse = struct {
@@ -373,26 +713,17 @@ var err_response: ?ErrResponse = null;
 var requesting: bool = false;
 
 /// Kicks off a POST to the SQL endpoint. The response is handled async.
-pub fn fetchUsers() void {
-    requesting = true;
-    fetch("http://localhost:8080/sql_raw", .{
-        .method = .POST,
-        .use_credentials = true,
-        .body = "select * from users",
-    }).handle(handleResponse);
-}
-
 /// Top-level response router.
-fn handleResponse(response: Vapor.Kit.Response) void {
+fn handleResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleSuccess(resp),
-        .Err => |resp| handleError(resp),
+        .ok => |resp| handleSuccess(resp),
+        .err => |resp| handleError(resp),
     }
     requesting = false;
 }
 
 /// Parses a backend error body into `ErrResponse`.
-fn handleError(resp: Vapor.Kit.ErrResponse) void {
+fn handleError(resp: Vapor.Fetch.ErrorResponse) void {
     err_response = Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch |err| {
         std.log.err("Failed to parse error response: {any}", .{err});
         return;
@@ -401,7 +732,7 @@ fn handleError(resp: Vapor.Kit.ErrResponse) void {
 
 /// Parses a successful SQL response, rebuilds columns + rows, and refreshes
 /// the table widget.
-fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleSuccess(resp: Vapor.Fetch.Response) void {
     const allocator = Vapor.arena(.persist);
 
     var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
@@ -421,11 +752,11 @@ fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
             }) catch unreachable;
         }
         table.regenerate(new_columns.items, &.{});
-        //         err_response = .{
-        //     .message = "No results found",
-        //     .code = "200",
-        //     .severity = "INFO",
-        // };
+        err_response = .{
+            .message = "No results found",
+            .code = "200",
+            .severity = "INFO",
+        };
         return;
     } else {
         err_response = null;
@@ -454,6 +785,7 @@ fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
 
     table.regenerate(new_columns.items, rows.items);
     search_select_columns.reset(select_columns.items);
+    search_select_columns.default(select_columns.items[0]);
 }
 
 // ============================================================================
@@ -477,20 +809,20 @@ fn freeResultData(allocator: std.mem.Allocator) void {
 /// Maps a raw SQL value (from the deserializer) to the Opaque `Value` union
 /// and inserts it into the dynamic row under `col_name`.
 pub fn fetchSchemas() void {
-    Vapor.Kit.Fetch.fetch("http://localhost:8080/sql_schemas", .{
+    fetch("http://localhost:8080/sql_schemas", .{
         .method = .GET,
         .use_credentials = true,
-    }).handle(handleSchemaResponse);
+    }).handle(handleSchemaResponse, .{});
 }
 
-fn handleSchemaResponse(response: Vapor.Kit.Response) void {
+fn handleSchemaResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleSchemaSuccess(resp),
-        .Err => |resp| std.log.err("Failed to fetch schemas: {s} {s} {s}", .{ resp.error_name, resp.message, resp.body }),
+        .ok => |resp| handleSchemaSuccess(resp),
+        .err => |resp| handleError(resp),
     }
 }
 
-fn handleSchemaSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleSchemaSuccess(resp: Vapor.Fetch.Response) void {
     const allocator = Vapor.arena(.persist);
 
     var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
@@ -500,6 +832,10 @@ fn handleSchemaSuccess(resp: Vapor.Kit.OkResponse) void {
     defer result.deinit(allocator);
     var names: Vapor.Array([]const u8) = .init(allocator);
     defer names.deinit();
+
+    var sc = schemas orelse return;
+
+    var schema: *Schema = undefined;
 
     for (result.rows) |row| {
         for (row, 0..) |val, col_idx| {
@@ -518,10 +854,55 @@ fn handleSchemaSuccess(resp: Vapor.Kit.OkResponse) void {
                     names.append(Vapor.dupe(table_name, .persist)) catch unreachable;
                 }
             }
+
+            if (std.mem.eql(u8, col_name, "table_name")) {
+                schema = sc.getPtr(val.text) orelse blk: {
+                    const name = Vapor.dupe(val.text, .persist);
+                    sc.put(
+                        name,
+                        Schema{ .rows = Vapor.Array(SchemaColumn).init(allocator) },
+                    ) catch unreachable;
+                    break :blk sc.getPtr(val.text) orelse unreachable;
+                };
+                continue;
+            }
+
+            if (std.mem.eql(u8, col_name, "column_name")) {
+                schema.rows.append(.{
+                    .name = Vapor.dupe(val.text, .persist),
+                }) catch unreachable;
+            }
+
+            if (std.mem.eql(u8, col_name, "data_type")) {
+                schema.rows.items[schema.rows.items.len - 1].type = Vapor.dupe(val.text, .persist);
+            }
+
+            if (std.mem.eql(u8, col_name, "column_default")) {
+                switch (val) {
+                    .text => |text| {
+                        schema.rows.items[schema.rows.items.len - 1].default = Vapor.dupe(text, .persist);
+                    },
+                    .null_ => {
+                        schema.rows.items[schema.rows.items.len - 1].default = "NULL";
+                    },
+                    else => {},
+                }
+            }
+
+            if (std.mem.eql(u8, col_name, "is_primary_key")) {
+                switch (val) {
+                    .bool_ => |b| {
+                        schema.rows.items[schema.rows.items.len - 1].is_primary_key = b;
+                    },
+                    else => {},
+                }
+            }
         }
     }
     select_table.reset(names.items);
     select_table.default(current_table_name);
+
+    schemas = sc;
 }
 
 // ============================================================================
@@ -534,12 +915,11 @@ pub fn downloadJson() void {
 
 var selected_column: usize = 0;
 fn onSearch(evt: *Vapor.Event) void {
-    std.log.info("onSearch", .{});
     table.onSearch(evt.text(), selected_column);
 }
 
 fn onSelect(_: *StringSelect, item: *StringSelect.Item) void {
-    for (columns, 0..) |column, i| {
+    for (new_columns.items, 0..) |column, i| {
         if (std.mem.eql(u8, column.name, item.value)) {
             selected_column = i;
         }
@@ -561,7 +941,7 @@ fn InsertComponent(select: *Select(Insert)) void {
     for (select.groups.items) |*group| {
         for (group.items) |*item| {
             const rotation: f16 = if (std.mem.indexOf(u8, item.value.title, "Column") == null) 0 else 90;
-            ButtonCtx(onSelectInsert, .{item})
+            Vapor.Button(onSelectInsert, .{item})
                 .width(.px(320))
                 .hover(.{
                     .background = .palette(.tint),
@@ -569,7 +949,7 @@ fn InsertComponent(select: *Select(Insert)) void {
                 })
                 .layout(.left_center)
                 .children({
-                Box()
+                Row()
                     .inlineStyle("text-align: left;", .{})
                     .width(.px(320))
                     .hover(.{
@@ -601,10 +981,10 @@ fn InsertComponent(select: *Select(Insert)) void {
 }
 
 fn FilterBtn() void {
-    Box()
+    Row()
         .background(.transparent)
         .children({
-        Box()
+        Row()
             .width(.px(32))
             .height(.px(32))
             .background(if (filtering) .hex("#222160") else .transparent)
@@ -631,7 +1011,7 @@ var current_filter: []const u8 = "=";
 const options: []const []const u8 = &.{ "=", "<", ">", "<=", ">=", "!=" };
 
 fn FilterIcon() void {
-    Box()
+    Row()
         .width(.px(32))
         .height(.px(32))
         .border(.sharp(.all(1), .palette(.border_color_light)))
@@ -648,19 +1028,19 @@ fn FilterIcon() void {
 }
 
 fn FilterSelectComponent() void {
-    Box()
+    Row()
         .border(.sharp(.all(1), .palette(.border_color_light)))
         .background(.palette(.background))
         .width(.fit)
         .children({
-        Box()
+        Row()
             .width(.percent(100))
             .padding(.xy(12, 8))
             .spacing(8)
             .layout(.left_center)
             .children({
             for (options) |option| {
-                Box()
+                Row()
                     .width(.px(32))
                     .height(.px(32))
                     .background(.transparent)
@@ -683,12 +1063,12 @@ fn FilterSelectComponent() void {
 }
 
 fn FilterComponent() void {
-    Box()
+    Row()
         .background(.palette(.background))
         .margin(.l(-32))
         .width(.px(400))
         .children({
-        Box()
+        Row()
             .width(.percent(100))
             .padding(.xy(12, 8))
             .spacing(8)
@@ -699,7 +1079,7 @@ fn FilterComponent() void {
                 .Component(FilterSelectComponent, .{})
                 .end();
 
-            Box().width(.grow).children({
+            Row().width(.grow).children({
                 Field.create(.{ .label = "value", .value = .{ .string = &query }, .on_change = onSearch })
                     .Component(FieldComp);
             });
@@ -723,59 +1103,110 @@ fn mount() void {
 // ============================================================================
 pub fn render() void {
     Stack()
+        .onMount(mount, .{})
         .width(.percent(100))
-        .height(.expand)
         .padding(.all(28))
         .scroll(.none())
         .spacing(8)
+        .fontFamily("Montserrat")
         .children({
-        Box()
-            .width(.percent(100))
-            .layout(.left_center)
-            .spacing(8)
-            .children({
-            PopOver.create(.{ .position = .bottom_right, .on_trigger = onFilterTrigger })
-                .Trigger(FilterBtn, .{})
-                .Component(FilterComponent, .{})
-                .end();
-
-            Box()
-                .width(.percent(30))
+        if (show_row_options) {
+            Row()
+                .width(.percent(100))
                 .layout(.left_center)
-                .children({
-                Field.create(.{ .label = "Search...", .value = .{ .string = &search_query }, .on_change = onSearch })
-                    .Component(FieldComp);
-            });
-            Box()
-                .width(.percent(20))
-                .layout(.left_center)
+                .height(.px(36))
                 .spacing(8)
                 .children({
-                search_select_columns.render();
-                Stack()
-                    .width(.expand)
-                    .spacing(4)
-                    .pos(.relative)
+                Button(deleteRow, .{})
+                    .background(.palette(.tint))
+                    .textColor(.palette(.background))
+                    .height(.px(36))
+                    .layout(.center)
+                    .pointer()
+                    .spacing(8)
+                    .items(.{
+                    Vapor.Icon(.trash)
+                        .font(14, 300, .palette(.background)),
+                    Text("Delete")
+                        .fontSize(14),
+                });
+
+                Button(downloadJson, .{})
+                    .background(.palette(.tint))
+                    .height(.px(36))
+                    .width(.px(36))
+                    .layout(.center)
+                    .padding(.all(0))
+                    .pointer()
+                    .children({
+                    Vapor.Icon(.filetype_json)
+                        .font(14, 300, .palette(.background))
+                        .end();
+                });
+            });
+        } else {
+            Row()
+                .width(.percent(100))
+                .layout(.left_center)
+                .spacing(8)
+                .height(.px(36))
+                .children({
+                PopOver.create(.{ .position = .bottom_right, .on_trigger = onFilterTrigger })
+                    .Trigger(FilterBtn, .{})
+                    .Component(FilterComponent, .{})
+                    .end();
+
+                Row()
+                    .width(.percent(30))
                     .layout(.left_center)
                     .children({
-                    insert_columns.renderTrigger();
-                    insert_columns.renderSelectByComponent(InsertComponent);
+                    Field.create(.{ .label = "Search...", .value = .{ .string = &search_query }, .on_change = onSearch })
+                        .Component(FieldComp);
                 });
-            });
-            Box()
-                .width(.expand)
-                .layout(.right_center)
-                .children({
-                Box()
-                    .width(.percent(25))
-                    .layout(.right_center)
+                Row()
+                    .width(.percent(20))
+                    .layout(.left_center)
+                    .spacing(8)
                     .children({
-                    select_table.render();
+                    search_select_columns.render();
+                    Stack()
+                        .width(.expand)
+                        .spacing(4)
+                        .pos(.relative)
+                        .layout(.left_center)
+                        .children({
+                        insert_columns.renderTrigger();
+                        insert_columns.renderSelectByComponent(InsertComponent);
+                    });
+                });
+                Row()
+                    .width(.expand)
+                    .layout(.right_center)
+                    .spacing(16)
+                    .children({
+                    Row()
+                        .width(.percent(25))
+                        .layout(.right_center)
+                        .children({
+                        select_table.render();
+                    });
+                    Button(refresh, .{})
+                        .background(.palette(.tint))
+                        .height(.px(32))
+                        .width(.px(32))
+                        .layout(.center)
+                        .padding(.all(0))
+                        .pointer()
+                        .children({
+                        Vapor.Icon(.arrow_clockwise)
+                            .font(14, 300, .palette(.background))
+                            .end();
+                    });
                 });
             });
-        });
+        }
         if (requesting) {
-            Box()
+            Row()
                 .layout(.center)
                 .width(.expand)
                 .height(.expand)
@@ -785,7 +1216,7 @@ pub fn render() void {
                     .end();
             });
         } else if (err_response) |err| {
-            Box()
+            Row()
                 .layout(.center)
                 .width(.expand)
                 .height(.expand)
@@ -809,6 +1240,7 @@ pub fn render() void {
             table.render();
         }
     });
-    Vapor.Static.HooksCtx(.mounted, mount, .{})({});
+    // Vapor.onMount(mount, .{});
     sheet.render();
+    column_editor.render();
 }

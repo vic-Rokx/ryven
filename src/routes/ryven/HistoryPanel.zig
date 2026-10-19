@@ -1,8 +1,8 @@
+// HistoryPanel.zig
 const std = @import("std");
 const Vapor = @import("vapor");
 const RequestStore = @import("RequestStore.zig");
 
-const Opaque = @import("../../components/Opaque.zig");
 const Icon = Vapor.Icon;
 const Box = Vapor.Box;
 const Stack = Vapor.Stack;
@@ -251,7 +251,7 @@ pub fn render() void {
                         // Method badge
                         Box()
                             .padding(.xy(6, 2))
-                            .background(.{ .color = methodColor(entry.method) })
+                            .background(methodColor(entry.method))
                             .radius(.all(2))
                             .children({
                             Text(entry.method)
@@ -292,7 +292,7 @@ pub fn render() void {
                     .layout(.right_center)
                     .spacing(4)
                     .children({
-                    Vapor.ButtonCtx(loadAsRequest, .{entry})
+                    Vapor.Button(loadAsRequest, .{entry})
                         .padding(.xy(6, 3))
                         .pointer()
                         .textColor(.palette(.text_color))
@@ -306,7 +306,7 @@ pub fn render() void {
                             .fontFamily("IBM Plex Mono,monospace")
                             .end();
                     });
-                    Vapor.ButtonCtx(deleteEntry, .{entry})
+                    Vapor.Button(deleteEntry, .{entry})
                         .padding(.xy(6, 3))
                         .pointer()
                         .textColor(.palette(.text_color))

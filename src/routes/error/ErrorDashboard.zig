@@ -1,7 +1,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Button = Opaque.Button;
 const Tabs = Opaque.Tabs;
 const Chart = Opaque.Chart;
@@ -17,48 +17,28 @@ const ReplayStore = @import("ReplayStore.zig");
 const ErrorListPanel = @import("ErrorListPanel.zig");
 const ErrorDetailPanel = @import("ErrorDetailPanel.zig");
 
-// ── Chart Data ──────────────────────────────────────────────────────
+// ── Chart ──────────────────────────────────────────────────────────
 
 var error_rate_chart: Chart = undefined;
-const error_rate_points = [_]Chart.Point{
-    .{ .x = 1, .y = 5 },   .{ .x = 2, .y = 3 },
-    .{ .x = 3, .y = 8 },   .{ .x = 4, .y = 12 },
-    .{ .x = 5, .y = 4 },   .{ .x = 6, .y = 15 },
-    .{ .x = 7, .y = 47 },  .{ .x = 8, .y = 23 },
-    .{ .x = 9, .y = 18 },  .{ .x = 10, .y = 9 },
-    .{ .x = 11, .y = 6 },  .{ .x = 12, .y = 14 },
-    .{ .x = 13, .y = 7 },  .{ .x = 14, .y = 3 },
-    .{ .x = 15, .y = 11 }, .{ .x = 16, .y = 8 },
-    .{ .x = 17, .y = 19 }, .{ .x = 18, .y = 25 },
-    .{ .x = 19, .y = 10 }, .{ .x = 20, .y = 6 },
-    .{ .x = 21, .y = 4 },  .{ .x = 22, .y = 13 },
-    .{ .x = 23, .y = 7 },  .{ .x = 24, .y = 9 },
-};
+var chart_built: bool = false;
 
-const error_rate_points_fatal = [_]Chart.Point{
-    // Night - few jobs, mostly cron, ~120-160ms
-    .{ .x = 1, .y = 12 },  .{ .x = 2, .y = 11 },  .{ .x = 3, .y = 18 },  .{ .x = 4, .y = 15 },  .{ .x = 5, .y = 16 },
-    .{ .x = 6, .y = 52 },  .{ .x = 7, .y = 19 },  .{ .x = 8, .y = 27 },  .{ .x = 9, .y = 18 },  .{ .x = 10, .y = 34 },
-    .{ .x = 11, .y = 13 }, .{ .x = 12, .y = 19 }, .{ .x = 13, .y = 51 }, .{ .x = 14, .y = 37 }, .{ .x = 15, .y = 46 },
-    .{ .x = 16, .y = 13 }, .{ .x = 17, .y = 12 }, .{ .x = 18, .y = 55 }, .{ .x = 19, .y = 38 }, .{ .x = 20, .y = 31 },
-    .{ .x = 21, .y = 19 }, .{ .x = 22, .y = 15 }, .{ .x = 23, .y = 44 },
-};
-
-// ── View State ──────────────────────────────────────────────────────
+// ── View State ─────────────────────────────────────────────────────
 
 var view_mode: ViewMode = .split;
 
-const ViewMode = enum {
-    split,
-    overview,
-};
+const ViewMode = enum { split, overview };
 
 fn toggleViewMode() void {
     view_mode = if (view_mode == .split) .overview else .split;
     Vapor.lib.store("view_mode", view_mode);
 }
 
-// ── Lifecycle ───────────────────────────────────────────────────────
+fn refreshData() void {
+    ErrorStore.fetchErrorGroups();
+    ErrorStore.fetchTimeSeries();
+}
+
+// ── Lifecycle ──────────────────────────────────────────────────────
 
 pub fn init() void {
     Vapor.Page(.{ .route = "/errors" }, render, null);
@@ -72,48 +52,63 @@ pub fn init() void {
     error_rate_chart = .init(Vapor.arena(.persist), .{
         .height = 240,
         .width = @as(u32, @intFromFloat(width * 0.8)),
-        .palette = .{ .colors = &.{ "#6366f1", "#10b981", "#f59e0b" } },
+        .palette = .{ .colors = &.{ "#ef4444", "#6b7280" } },
         .show_line = true,
-        // .show_bottom_line = true,
     });
-    error_rate_chart.addSeries(.line_smooth, "Error Rate", &error_rate_points, .{ .color = .palette(.danger), .show_dots = false }) catch unreachable;
-    error_rate_chart.addSeries(.line_smooth, "Fatal Rate", &error_rate_points_fatal, .{ .color = .palette(.text_color), .show_dots = false }) catch unreachable;
-    error_rate_chart.xAxis(.{ .label = "Time", .tick_count = error_rate_points.len });
-    error_rate_chart.yAxis(.{ .label = "Errors", .tick_count = 5 });
-    error_rate_chart.build() catch unreachable;
 
     view_mode = Vapor.lib.getStore(ViewMode, "view_mode") orelse .split;
 }
 
-// ── Summary Cards ───────────────────────────────────────────────────
+/// Rebuild chart with latest timeseries data. Called from render when data arrives.
+fn rebuildChart() void {
+    if (!ErrorStore.timeseries_loaded) return;
+    if (chart_built) return;
 
-const CardKind = enum { unresolved, fatal, events_24h, total };
+    const points = ErrorStore.getTimeSeriesPoints();
+    const fatal_points = ErrorStore.getTimeSeriesFatalPoints();
+    const width: f32 = Vapor.lib.browser_width;
+
+    // Re-init the chart with real data (Chart doesn't have clearSeries,
+    // so we re-create it — this only runs once when timeseries loads)
+    error_rate_chart = .init(Vapor.arena(.persist), .{
+        .height = 240,
+        .width = @as(u32, @intFromFloat(width * 0.8)),
+        .palette = .{ .colors = &.{ "#ef4444", "#6b7280" } },
+        .show_line = true,
+    });
+    error_rate_chart.addSeries(.line_smooth, "Errors", points, .{
+        .color = .palette(.danger),
+        .show_dots = false,
+    }) catch unreachable;
+    error_rate_chart.addSeries(.line_smooth, "Fatal", fatal_points, .{
+        .color = .palette(.text_color),
+        .show_dots = false,
+    }) catch unreachable;
+    error_rate_chart.xAxis(.{ .label = "Hour", .tick_count = @intCast(points.len) });
+    error_rate_chart.yAxis(.{ .label = "Errors", .tick_count = 5 });
+    error_rate_chart.build() catch unreachable;
+    chart_built = true;
+}
+
+// ── Summary Cards ──────────────────────────────────────────────────
+
+const CardKind = enum { unresolved, fatal, events_24h, regressed, total };
 
 fn SummaryCard(kind: CardKind) void {
     const label_text = switch (kind) {
         .unresolved => "Unresolved",
         .fatal => "Fatal",
         .events_24h => "Last 24h",
+        .regressed => "Regressed",
         .total => "Total Events",
     };
     const value = switch (kind) {
         .unresolved => ErrorStore.unresolvedCount(),
         .fatal => ErrorStore.fatalCount(),
         .events_24h => ErrorStore.errorsInLast24h(),
+        .regressed => ErrorStore.regressedCount(),
         .total => ErrorStore.totalOccurrences(),
     };
-    // const icon_token: *const Vapor.IconTokens = switch (kind) {
-    //     .unresolved => .bug,
-    //     .fatal => .exclamation_triangle,
-    //     .events_24h => .clock,
-    //     .total => .graph_up,
-    // };
-    // const accent = switch (kind) {
-    //     .unresolved => Vapor.Types.Color.hex("#ef4444"),
-    //     .fatal => Vapor.Types.Color.hex("#dc2626"),
-    //     .events_24h => Vapor.Types.Color.hex("#f59e0b"),
-    //     .total => Vapor.Types.Color.hex("#3b82f6"),
-    // };
 
     Box()
         .background(.palette(.background))
@@ -129,20 +124,19 @@ fn SummaryCard(kind: CardKind) void {
             Text(label_text)
                 .font(18, 300, .palette(.text_color))
                 .end();
-            // Vapor.Icon(icon_token)
-            //     .font(16, 300, accent)
-            //     .end();
         });
         TextFmt("{d}", .{value})
             .fontSize(28)
-            // .font(28, 300, accent)
             .end();
     });
 }
 
-// ── Overview Mode (stats + chart) ───────────────────────────────────
+// ── Overview Mode ──────────────────────────────────────────────────
 
 fn renderOverview() void {
+    // Rebuild chart if timeseries arrived
+    rebuildChart();
+
     Stack()
         .width(.percent(100))
         .layer(.dot(0.5, 12, .transparentize(.palette(.border_color), 0.3)))
@@ -151,18 +145,19 @@ fn renderOverview() void {
         .padding(.all(24))
         .children({
 
-        // Summary cards
+        // Summary cards — now includes regressed
         Box()
             .width(.percent(100))
             .spacing(16)
             .children({
             SummaryCard(.unresolved);
             SummaryCard(.fatal);
+            SummaryCard(.regressed);
             SummaryCard(.events_24h);
             SummaryCard(.total);
         });
 
-        // Error rate chart
+        // Error rate chart — real data
         Stack()
             .width(.percent(100))
             .spacing(8)
@@ -172,12 +167,18 @@ fn renderOverview() void {
             Text("Error Rate (24h)")
                 .font(16, 300, .palette(.text_color))
                 .end();
-            error_rate_chart.render();
+            if (ErrorStore.timeseries_loaded) {
+                error_rate_chart.render();
+            } else {
+                Text("Loading chart data...")
+                    .font(14, 300, .palette(.text_color))
+                    .end();
+            }
         });
     });
 }
 
-// ── Main Render ─────────────────────────────────────────────────────
+// ── Main Render ────────────────────────────────────────────────────
 
 fn render() void {
     Box()
@@ -204,33 +205,52 @@ fn render() void {
                         .layout(.left_center)
                         .spacing(8)
                         .children({
-                        // Icon(.bug)
-                        //     .font(20, 300, .palette(.text_color))
-                        //     .end();
                         Text("Error Dashboard")
                             .font(20, 200, .palette(.text_color))
                             .end();
                     });
-                    Vapor.ButtonCtx(toggleViewMode, .{})
-                        .height(.px(36))
-                        .padding(.xy(16, 0))
-                        .background(.palette(.tint))
-                        .duration(100)
-                        .pointer()
-                        .layout(.center)
-                        .hover(.{ .background = .hex("#222160"), .text_color = .white })
+                    Box()
+                        .spacing(8)
                         .children({
-                        Box()
-                            .layout(.left_center)
-                            .spacing(6)
+                        Vapor.Button(refreshData, .{})
+                            .height(.px(36))
+                            .padding(.xy(16, 0))
+                            .border(.simple(.palette(.border_color_light)))
+                            .pointer()
+                            .layout(.center)
+                            .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
                             .children({
-                            // Icon(.stack)
-                            //     .font(14, 300, .palette(.background))
-                            //     .end();
-                            Text("Issue View")
-                                .font(14, 300, .palette(.background))
-                                .fontFamily("IBM Plex Sans,monospace")
-                                .end();
+                            Box()
+                                .layout(.left_center)
+                                .spacing(6)
+                                .children({
+                                Icon(.arrow_repeat)
+                                    .font(14, 300, .palette(.text_color))
+                                    .end();
+                                Text("Refresh")
+                                    .font(14, 300, .palette(.text_color))
+                                    .fontFamily("IBM Plex Sans,monospace")
+                                    .end();
+                            });
+                        });
+                        Vapor.Button(toggleViewMode, .{})
+                            .height(.px(36))
+                            .padding(.xy(16, 0))
+                            .background(.palette(.tint))
+                            .duration(100)
+                            .pointer()
+                            .layout(.center)
+                            .hover(.{ .background = .hex("#222160"), .text_color = .white })
+                            .children({
+                            Box()
+                                .layout(.left_center)
+                                .spacing(6)
+                                .children({
+                                Text("Issue View")
+                                    .font(14, 300, .palette(.background))
+                                    .fontFamily("IBM Plex Sans,monospace")
+                                    .end();
+                            });
                         });
                     });
                 });
@@ -263,7 +283,19 @@ fn render() void {
                     Box()
                         .spacing(8)
                         .children({
-                        Vapor.ButtonCtx(toggleViewMode, .{})
+                        Vapor.Button(refreshData, .{})
+                            .height(.px(36))
+                            .padding(.xy(16, 0))
+                            .border(.simple(.palette(.border_color_light)))
+                            .pointer()
+                            .layout(.center)
+                            .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
+                            .children({
+                            Icon(.arrow_repeat)
+                                .font(14, 300, .palette(.text_color))
+                                .end();
+                        });
+                        Vapor.Button(toggleViewMode, .{})
                             .height(.px(36))
                             .padding(.xy(16, 0))
                             .background(.palette(.tint))

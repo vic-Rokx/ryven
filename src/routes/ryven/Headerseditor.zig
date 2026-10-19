@@ -2,7 +2,7 @@ const std = @import("std");
 const Vapor = @import("vapor");
 const RequestStore = @import("RequestStore.zig");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Field = Opaque.Field;
 const Icon = Vapor.Icon;
 const Box = Vapor.Box;
@@ -106,7 +106,7 @@ pub fn render() void {
                 });
 
                 // Toggle enabled
-                Vapor.ButtonCtx(toggleHeader, .{HeaderCtx{ .header_idx = hi }})
+                Vapor.Button(toggleHeader, .{HeaderCtx{ .header_idx = hi }})
                     .size(.square_px(28))
                     .pointer()
                     .layout(.center)
@@ -119,7 +119,7 @@ pub fn render() void {
                 });
 
                 // Remove button
-                Vapor.ButtonCtx(removeHeader, .{HeaderCtx{ .header_idx = hi }})
+                Vapor.Button(removeHeader, .{HeaderCtx{ .header_idx = hi }})
                     .size(.square_px(28))
                     .pointer()
                     .layout(.center)
@@ -134,7 +134,7 @@ pub fn render() void {
         }
 
         // Add header button
-        Vapor.ButtonCtx(addHeader, .{})
+        Vapor.Button(addHeader, .{})
             .padding(.xy(8, 4))
             .border(.simple(.palette(.border_color_light)))
             .pointer()

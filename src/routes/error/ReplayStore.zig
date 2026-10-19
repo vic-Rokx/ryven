@@ -1,7 +1,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const ErrorStore = @import("ErrorStore.zig");
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Router = @import("../ryven/Router.zig");
 const Toast = Opaque.Toast;
 const RequestStore = @import("../ryven/RequestStore.zig");
@@ -70,7 +70,7 @@ pub fn replayRequest(err: *ErrorStore.ErrorEvent) void {
     error_message = null;
     replay_response = null;
     diff_result = null;
-    start_time = std.time.milliTimestamp();
+    start_time = Vapor.Kit.milliTimestamp();
 
     // Build URL
     const url = if (std.mem.startsWith(u8, req.url, "http"))
@@ -94,7 +94,7 @@ pub fn replayRequest(err: *ErrorStore.ErrorEvent) void {
 }
 
 fn handleReplayResponse(resp: Vapor.Kit.Response) void {
-    const elapsed = std.time.milliTimestamp() - start_time;
+    const elapsed = Vapor.Kit.milliTimestamp() - start_time;
 
     switch (resp) {
         .Ok => |ok_resp| {

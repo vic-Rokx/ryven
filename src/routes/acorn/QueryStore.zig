@@ -1,6 +1,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
-const SQLEditor = @import("SQLCodeEditor.zig");
+const SQLEditor = @import("Sqleditorpage.zig");
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -17,7 +17,7 @@ const JsonQueries = struct {
 
 // ── State ────────────────────────────────────────────────────────────
 
-var queries: Vapor.Array(Query) = undefined;
+var queries = Vapor.persist.array(Query);
 var json_queries: JsonQueries = .{};
 var current_index: usize = 0; // index into the FULL queries list
 var buffer: [8192]u8 = undefined;
@@ -68,12 +68,17 @@ pub fn openedIndexToFull(opened_index: usize) ?usize {
 // ── Lifecycle ────────────────────────────────────────────────────────
 
 pub fn init(allocator: std.mem.Allocator) void {
-    queries = Vapor.Array(Query).init(allocator);
     loadFromStorage(allocator);
 }
 
 fn loadFromStorage(allocator: std.mem.Allocator) void {
-    const queries_json = Vapor.lib.getStore([]const u8, "ryven.sql") orelse "";
+    const queries_json = Vapor.lib.getStore([]const u8, "ryven.sql") orelse {
+        queries.append(Query{ .id = "1", .title = "Query #1", .sql = "", .opened = true });
+        current_index = 0;
+        SQLEditor.editor.text = "";
+        return;
+    };
+
     current_index = Vapor.lib.getStore(usize, "ryven.query_index") orelse 0;
 
     const parsed: ?std.json.Parsed(JsonQueries) = std.json.parseFromSlice(
@@ -83,6 +88,7 @@ fn loadFromStorage(allocator: std.mem.Allocator) void {
         .{},
     ) catch |err| blk: {
         std.log.err("Failed to parse queries: {any}", .{err});
+        std.debug.print("{s}", .{queries_json});
         break :blk null;
     };
 
@@ -90,20 +96,21 @@ fn loadFromStorage(allocator: std.mem.Allocator) void {
         defer parsed_json.deinit();
         json_queries = parsed_json.value;
         for (json_queries.queries) |query| {
-            const title = Vapor.arena(.persist).dupe(u8, query.title) catch unreachable;
-            const sql = Vapor.arena(.persist).dupe(u8, query.sql) catch unreachable;
-            queries.append(.{ .title = title, .sql = sql, .opened = query.opened }) catch unreachable;
+            const title = Vapor.persist.dupe(query.title);
+            const sql = Vapor.persist.dupe(query.sql);
+            queries.append(.{ .title = title, .sql = sql, .opened = query.opened });
         }
         // Clamp current_index
         if (current_index >= queries.items.len) {
             current_index = if (queries.items.len > 0) queries.items.len - 1 else 0;
         }
-        SQLEditor.text = queries.items[current_index].sql;
+        SQLEditor.editor.text = queries.items[current_index].sql;
     } else {
-        queries.append(Query{ .id = "1", .title = "Query #1", .sql = "", .opened = true }) catch unreachable;
+        queries.append(Query{ .id = "1", .title = "Query #1", .sql = "", .opened = true });
         current_index = 0;
-        SQLEditor.text = "";
+        SQLEditor.editor.text = "";
     }
+    SQLEditor.editor.parse();
 }
 
 // ── Mutations ────────────────────────────────────────────────────────
@@ -115,8 +122,7 @@ fn setCurrentIndex(index: usize) void {
 
 pub fn selectAndLoad(index: usize) void {
     setCurrentIndex(index);
-    SQLEditor.text = queries.items[index].sql;
-    SQLEditor.parse();
+    SQLEditor.editor.setTextAutoFmt(queries.items[index].sql);
 }
 
 pub fn updateCurrentSql(text: []const u8) void {
@@ -127,7 +133,7 @@ pub fn updateCurrentSql(text: []const u8) void {
 
 pub fn addQuery() []const u8 {
     const title = Vapor.fmtArena("Query #{d}", .{queries.items.len + 1}, .persist);
-    queries.append(Query{ .id = "", .title = title, .sql = "", .opened = true }) catch unreachable;
+    queries.append(Query{ .id = "", .title = title, .sql = "", .opened = true });
     // Select the newly added query
     selectAndLoad(queries.items.len - 1);
     persist();
@@ -137,7 +143,7 @@ pub fn addQuery() []const u8 {
 pub fn update(target: []const u8, title: []const u8) void {
     for (queries.items, 0..) |item, i| {
         if (std.mem.eql(u8, item.title, target)) {
-            Vapor.arena(.persist).free(item.title);
+            Vapor.persist.free(item.title);
             queries.items[i].title = Vapor.dupe(title, .persist);
             persist();
             break;
@@ -152,7 +158,7 @@ pub fn removeByTitle(name: []const u8) void {
 
             if (queries.items.len == 0) {
                 // Re-add a default query
-                queries.append(Query{ .id = "1", .title = "Query #1", .sql = "", .opened = true }) catch unreachable;
+                queries.append(Query{ .id = "1", .title = "Query #1", .sql = "", .opened = true });
                 selectAndLoad(0);
             } else if (current_index >= queries.items.len) {
                 selectAndLoad(queries.items.len - 1);
@@ -235,10 +241,10 @@ pub fn selectByOpenedIndex(opened_index: usize) void {
 
 /// Returns titles of opened queries (for the tab bar).
 pub fn openedTitles() [][]const u8 {
-    var result = Vapor.Array([]const u8).init(Vapor.arena(.frame));
+    var result = Vapor.frame.array([]const u8);
     for (queries.items) |q| {
         if (q.opened) {
-            result.append(q.title) catch unreachable;
+            result.append(q.title);
         }
     }
     return result.items;
@@ -248,7 +254,7 @@ pub fn openedTitles() [][]const u8 {
 pub fn allTitles() [][]const u8 {
     var result = Vapor.Array([]const u8).init(Vapor.arena(.frame));
     for (queries.items) |q| {
-        result.append(q.title) catch unreachable;
+        result.append(q.title);
     }
     return result.items;
 }
@@ -258,8 +264,14 @@ pub fn allTitles() [][]const u8 {
 fn persist() void {
     json_queries.queries = queries.items;
     var writer = std.Io.Writer.fixed(&buffer);
-    defer writer.flush() catch unreachable;
-    std.json.Stringify.value(json_queries, .{}, &writer) catch unreachable;
+    std.json.Stringify.value(json_queries, .{}, &writer) catch |err| {
+        std.log.err("Failed to stringify queries: {any}", .{err});
+        return;
+    };
+    writer.flush() catch |err| {
+        std.log.err("Failed to flush queries: {any}", .{err});
+        return;
+    };
     Vapor.lib.store("ryven.sql", writer.buffer[0..writer.end]);
 }
 
@@ -267,4 +279,3 @@ fn persistAll() void {
     persist();
     Vapor.lib.store("ryven.query_index", current_index);
 }
-

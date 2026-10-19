@@ -1,8 +1,8 @@
 const std = @import("std");
 const Vapor = @import("vapor");
-const SQLEditor = @import("SQLCodeEditor.zig");
+const SQLEditor = @import("SQLEditor.zig");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Button = Opaque.Button;
 const Tabs = Opaque.Tabs;
 const Icon = Vapor.Icon;
@@ -21,20 +21,22 @@ const Sidebar = @import("Sidebar.zig");
 
 // ── Lifecycle ────────────────────────────────────────────────────────
 
+pub var editor: SQLEditor = undefined;
 pub fn init() void {
-    Vapor.Page(.{ .route = "/sql_editor" }, render, null);
-    const allocator = Vapor.arena(.persist);
-
-    QueryStore.init(allocator);
-    Sidebar.init(allocator);
-    ResultStore.init(allocator);
-    ChartPanel.init(allocator, &ResultStore.rows);
-    SchemaPanel.init(allocator);
-    HistoryPanel.init(allocator);
-
-    SQLEditor.init();
-    SQLEditor.on_change = onSqlChange;
-    SchemaPanel.fetchSchemas();
+    // Vapor.Page(.{ .route = "/sql_editor" }, render, null);
+    // const allocator = Vapor.arena(.persist);
+    //
+    // editor = SQLEditor.init();
+    // editor.on_change = onSqlChange;
+    //
+    // QueryStore.init(allocator);
+    // Sidebar.init(allocator);
+    // ResultStore.init(allocator);
+    // ChartPanel.init(allocator, &ResultStore.rows);
+    // SchemaPanel.init(allocator);
+    // HistoryPanel.init(allocator);
+    //
+    // SchemaPanel.fetchSchemas();
     _ = Vapor.addGlobalListener(.keydown, submitOnEnter);
 }
 
@@ -47,7 +49,7 @@ fn submitOnEnter(evt: *Vapor.Event) void {
 }
 
 fn onSqlChange(_: *Vapor.Event) void {
-    QueryStore.updateCurrentSql(SQLEditor.text);
+    QueryStore.updateCurrentSql(editor.text);
 }
 
 // ── Tab Menu ─────────────────────────────────────────────────────────
@@ -62,7 +64,7 @@ fn MenuComponent(name: []const u8) void {
         .layout(.x_even_center)
         .spacing(4)
         .children({
-        Vapor.ButtonCtx(copy, .{})
+        Vapor.Button(copy, .{})
             .pointer()
             .size(.px(32))
             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
@@ -71,7 +73,7 @@ fn MenuComponent(name: []const u8) void {
                 .fontSize(14)
                 .end();
         });
-        Vapor.ButtonCtx(Sidebar.deleteTab, .{name})
+        Vapor.Button(Sidebar.deleteTab, .{name})
             .size(.px(32))
             .pointer()
             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
@@ -117,7 +119,6 @@ fn render() void {
             // SQL Editor pane
             Stack()
                 .width(.percent(100))
-                // .height(.percent(50))
                 .children({
                 Box()
                     .width(.percent(100))
@@ -128,7 +129,7 @@ fn render() void {
                         .default(Sidebar.currentTabDefault())
                         .onClick(Sidebar.reparseSql)
                         .Trigger(Menu);
-                    Vapor.ButtonCtx(Sidebar.addTab, .{})
+                    Vapor.Button(Sidebar.addTab, .{})
                         .size(.hw(.px(28), .px(28)))
                         .border(.simple(.palette(.text_color)))
                         .children({
@@ -137,7 +138,7 @@ fn render() void {
                             .end();
                     });
                 });
-                SQLEditor.render();
+                editor.render();
             });
 
             // Tab bar + submit button
@@ -155,11 +156,11 @@ fn render() void {
                 Box()
                     .spacing(16)
                     .children({
-                    Button(Vapor.lib.checkWasmMemory, .{}).children({
-                        Text("Check Memory")
-                            .fontSize(16)
-                            .end();
-                    });
+                    // Button(Vapor.lib.checkWasmMemory, .{}).children({
+                    //     Text("Check Memory")
+                    //         .fontSize(16)
+                    //         .end();
+                    // });
                     Button(ResultStore.submitSql, .{})
                         .background(.transparentize(.palette(.tint), 1))
                         .height(.px(36))
@@ -210,27 +211,49 @@ fn renderResultsTab() void {
         .border(.simple(.palette(.border_color_light)))
         .layout(.center)
         .children({
-        if (ResultStore.requesting) {
-            Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
-                .size(.px(36))
-                .end();
-        } else {
-            if (ResultStore.err_response) |err| {
-                Stack()
-                    .spacing(8)
-                    .width(.percent(30))
-                    .border(.simple(.palette(.text_color)))
-                    .padding(.all(8))
-                    .children({
-                    Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
-                        .font(16, 300, .palette(.text_color))
+        if (ResultStore.current_req) |req| {
+            switch (req.state()) {
+                .idle => {
+                    Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
+                        .size(.px(36))
                         .end();
-                    Text(err.message)
-                        .font(14, 300, .palette(.text_color))
+                },
+                .loading => {
+                    Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
+                        .size(.px(36))
                         .end();
-                });
-            } else {
-                ResultStore.renderTable();
+                },
+                .err => {
+                    if (ResultStore.err_response) |err| {
+                        Stack()
+                            .spacing(8)
+                            .width(.percent(30))
+                            .border(.simple(.palette(.text_color)))
+                            .padding(.all(8))
+                            .children({
+                            Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
+                                .font(16, 300, .palette(.text_color))
+                                .end();
+                            Text(err.message)
+                                .font(14, 300, .palette(.text_color))
+                                .end();
+                        });
+                    } else {
+                        Stack()
+                            .spacing(8)
+                            .width(.percent(30))
+                            .border(.simple(.palette(.text_color)))
+                            .padding(.all(8))
+                            .children({
+                            Text("Unknown Error")
+                                .font(16, 300, .palette(.text_color))
+                                .end();
+                        });
+                    }
+                },
+                .ok => {
+                    ResultStore.renderTable();
+                },
             }
         }
     });

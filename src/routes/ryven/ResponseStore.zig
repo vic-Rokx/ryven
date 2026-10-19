@@ -23,7 +23,7 @@ pub const ResponseData = struct {
 
 pub var requesting: bool = false;
 pub var response: ?ResponseData = null;
-pub var error_message: ?Vapor.Kit.ErrResponse = null;
+pub var error_message: ?Vapor.Fetch.ErrorResponse = null;
 
 var start_time: i64 = 0;
 var allocator: std.mem.Allocator = undefined;
@@ -36,7 +36,7 @@ pub fn init(alloc: std.mem.Allocator) void {
 
 // ── Submit ───────────────────────────────────────────────────────────
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.Fetch.Fetch.fetch;
 
 pub fn submitRequest() void {
     const req = RequestStore.currentRequest();
@@ -45,7 +45,7 @@ pub fn submitRequest() void {
     error_message = null;
     response = null;
     requesting = true;
-    start_time = std.time.milliTimestamp();
+    start_time = Vapor.Kit.milliTimestamp();
 
     // Build full URL
     const url = if (std.mem.startsWith(u8, req.url, "http"))
@@ -67,36 +67,36 @@ pub fn submitRequest() void {
     fetch(url, .{
         .method = method,
         .body = if (body_text.len > 0) body_text else null,
-    }).handle(handleResponse);
+    }).handle(handleResponse, .{});
 }
 
-fn handleResponse(resp: Vapor.Kit.Response) void {
-    const elapsed = std.time.milliTimestamp() - start_time;
+fn handleResponse(resp: Vapor.Fetch.Result) void {
+    const elapsed = Vapor.Kit.milliTimestamp() - start_time;
     requesting = false;
 
     switch (resp) {
-        .Ok => |ok_resp| handleSuccess(ok_resp, elapsed),
-        .Err => |err_resp| handleError(err_resp, elapsed),
+        .ok => |ok_resp| handleSuccess(ok_resp, elapsed),
+        .err => |err_resp| handleError(err_resp, elapsed),
     }
 }
 
-fn handleSuccess(resp: Vapor.Kit.OkResponse, elapsed: i64) void {
+fn handleSuccess(resp: Vapor.Fetch.Response, elapsed: i64) void {
     var header_list = Vapor.Array(ResponseHeader).init(allocator);
 
     // Parse headers if available
-    const hdrs = resp.headers;
-    var iter = hdrs.map.iterator();
+    const hdrs = resp.headers orelse return;
+    var iter = hdrs.iterator();
     while (iter.next()) |entry| {
         header_list.append(.{
-            .key = Vapor.dupe(entry.key_ptr.*, .persist),
-            .value = Vapor.dupe(entry.value_ptr.*, .persist),
+            .key = Vapor.dupe(entry.name, .persist),
+            .value = Vapor.dupe(entry.value, .persist),
         }) catch unreachable;
     }
 
     const body = Vapor.dupe(resp.body, .persist);
 
     response = .{
-        .status_code = resp.code,
+        .status_code = resp.status,
         // .status_text = if (resp.ok) Vapor.dupe(st, .persist) else "OK",
         .body = body,
         .headers = header_list.items,
@@ -108,7 +108,7 @@ fn handleSuccess(resp: Vapor.Kit.OkResponse, elapsed: i64) void {
     HistoryPanel.recordSuccess(req.method.label(), req.url, response.?.status_code, elapsed);
 }
 
-fn handleError(resp: Vapor.Kit.ErrResponse, elapsed: i64) void {
+fn handleError(resp: Vapor.Fetch.ErrorResponse, elapsed: i64) void {
     // var header_list = Vapor.Array(ResponseHeader).init(allocator);
     //
     // if (resp.headers) |hdrs| {
@@ -132,7 +132,7 @@ fn handleError(resp: Vapor.Kit.ErrResponse, elapsed: i64) void {
     //     .size_bytes = body.len,
     // };
 
-    error_message = resp.clone(.persist);
+    error_message = resp;
 
     const req = RequestStore.currentRequest();
     HistoryPanel.recordError(req.method.label(), req.url, resp.body, elapsed);

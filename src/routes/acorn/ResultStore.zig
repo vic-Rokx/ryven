@@ -1,11 +1,11 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const Deserializer = @import("DeSe_rializer.zig");
-const SQLEditor = @import("SQLCodeEditor.zig");
+const SQLEditor = @import("Sqleditorpage.zig");
 const ChartPanel = @import("ChartPanel.zig");
 const HistoryPanel = @import("HistoryPanel.zig");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const DynamicTable = Opaque.DynamicTable;
 const DataColumn = Opaque.DataColumn;
 const DynamicRow = Opaque.DynamicRow;
@@ -20,8 +20,6 @@ var table_results: DynamicTable(columns, .{}) = undefined;
 var new_columns: Vapor.Array(DataColumn) = undefined;
 pub var rows: Vapor.Array(DynamicRow) = undefined;
 var select_columns: Vapor.Array(Select([]const u8).Item) = undefined;
-
-pub var requesting: bool = false;
 
 pub const ErrResponse = struct {
     code: []const u8,
@@ -41,7 +39,7 @@ pub var err_response: ?ErrResponse = null;
 pub fn init(allocator: std.mem.Allocator) void {
     table_results.init(&.{});
     table_results.clickable = false;
-    table_results.display_mode = .virtual;
+    // table_results.display_mode = .virtual;
     new_columns = Vapor.Array(DataColumn).init(allocator);
     rows = Vapor.Array(DynamicRow).init(allocator);
     select_columns = Vapor.Array(Select([]const u8).Item).init(allocator);
@@ -49,37 +47,62 @@ pub fn init(allocator: std.mem.Allocator) void {
 
 // ── Submit ───────────────────────────────────────────────────────────
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.Fetch.Fetch.fetch;
 
+pub var current_req: ?*Vapor.Fetch.Fetch = null;
 pub fn submitSql() void {
     err_response = null;
-    requesting = true;
-    fetch("http://localhost:8080/sql_raw", .{
+    current_req = fetch("http://localhost:8080/sql_raw", .{
         .method = .POST,
         .use_credentials = true,
-        .body = SQLEditor.text,
-    }).handle(handleResponse);
+        .body = SQLEditor.editor.text,
+    });
+    // current_req.?.mock = .{ .error_response = .{
+    //     .code = 404,
+    //     .body = "{ \"code\": \"400\", \"severity\": \"ERROR\", \"message\": \"Forced Error\" }",
+    //     .message = "Forced Error",
+    //     .kind = .http,
+    //     .elapsed_ms = 300,
+    //     .url = "http://localhost:8080/sql_raw",
+    // } };
+    current_req.?.handle(handleResponse, .{});
+    // current_req.?.force_error = true;
+    // current_req.?.forced_error_response = .{ .Err = .{
+    //     .code = 404,
+    //     .message = "Forced Error",
+    //     .body = "{ \"code\": \"400\", \"severity\": \"ERROR\", \"message\": \"Forced Error\" }",
+    //     .type = "",
+    //     .ok = false,
+    //     .url = "",
+    //     .redirected = false,
+    //     .headers = null,
+    //     .content_type = "",
+    //     .content_length = 0,
+    //     .elapsed_ms = 0,
+    //     .error_kind = "",
+    //     .error_name = "",
+    // } };
+    // current_req.?.handle(handleResponse);
 }
 
-fn handleResponse(response: Vapor.Kit.Response) void {
+fn handleResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleSuccess(resp),
-        .Err => |resp| handleError(resp),
+        .ok => |resp| handleSuccess(resp),
+        .err => |resp| handleError(resp),
     }
-    requesting = false;
 }
 
-fn handleError(resp: Vapor.Kit.ErrResponse) void {
+fn handleError(resp: Vapor.Fetch.ErrorResponse) void {
     err_response = Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch |err| {
         std.log.err("Failed to parse error response: {any}", .{err});
         return;
     };
     if (err_response) |e| {
-        HistoryPanel.recordError(SQLEditor.text, e.message);
+        HistoryPanel.recordError(SQLEditor.editor.text, e.message);
     }
 }
 
-fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleSuccess(resp: Vapor.Fetch.Response) void {
     const allocator = Vapor.lib.allocator_global;
 
     var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
@@ -120,7 +143,7 @@ fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
 
     ChartPanel.resetColumns(select_columns.items);
     table_results.regenerate(new_columns.items, rows.items);
-    HistoryPanel.recordSuccess(SQLEditor.text, rows.items.len);
+    HistoryPanel.recordSuccess(SQLEditor.editor.text, rows.items.len);
 }
 
 fn freeResultData(allocator: std.mem.Allocator) void {

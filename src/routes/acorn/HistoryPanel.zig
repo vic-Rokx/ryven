@@ -1,14 +1,14 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Icon = Vapor.Icon;
-const Box = Vapor.Box;
+const Row = Vapor.Row;
 const Stack = Vapor.Stack;
 const Text = Vapor.Text;
 
 const QueryStore = @import("QueryStore.zig");
-const SQLEditor = @import("SQLCodeEditor.zig");
+const SQLEditor = @import("Sqleditorpage.zig");
 const Theme = @import("Overview.zig").Theme;
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -162,8 +162,8 @@ fn deleteEntry(entry: *const Entry) void {
 }
 
 fn loadEntry(entry: *const Entry) void {
-    SQLEditor.text = entry.sql;
-    SQLEditor.parse();
+    SQLEditor.editor.text = entry.sql;
+    SQLEditor.editor.parse();
 }
 
 fn saveAsQuery(entry: *const Entry) void {
@@ -175,8 +175,8 @@ fn saveAsQuery(entry: *const Entry) void {
     const idx = QueryStore.count() - 1;
     QueryStore.selectAndLoad(idx);
     QueryStore.updateCurrentSql(entry.sql);
-    SQLEditor.text = entry.sql;
-    SQLEditor.parse();
+    SQLEditor.editor.text = entry.sql;
+    SQLEditor.editor.parse();
 }
 
 // ── Render Helpers ───────────────────────────────────────────────────
@@ -196,7 +196,7 @@ fn formatTimestamp(ts: i64) []const u8 {
 
 pub fn render() void {
     if (entries.items.len == 0) {
-        Box()
+        Row()
             .width(.expand)
             .padding(.xy(12, 16))
             .layout(.center)
@@ -218,7 +218,7 @@ pub fn render() void {
         for (entries.items) |*entry| {
             const is_error = entry.status == .error_;
 
-            Box()
+            Row()
                 .width(.expand)
                 .border(.simple(if (is_error) .hex("#ef4444") else .palette(.border_color_light)))
                 .padding(.xy(10, 8))
@@ -227,16 +227,16 @@ pub fn render() void {
                 .children({
 
                 // ── Top row: status badge + timestamp ──
-                Box()
+                Row()
                     .width(.percent(100))
                     .layout(.x_between_center)
                     .children({
-                    Box()
+                    Row()
                         .layout(.left_center)
                         .spacing(6)
                         .children({
                         // Status dot
-                        Box()
+                        Row()
                             .size(.square_px(8))
                             .background(if (is_error) .hex("#ef4444") else .hex("#10b981"))
                             .radius(.all(4))
@@ -264,12 +264,12 @@ pub fn render() void {
                 }
 
                 // ── Action buttons ──
-                Box()
+                Row()
                     .width(.percent(100))
                     .layout(.right_center)
                     .spacing(4)
                     .children({
-                    Vapor.ButtonCtx(loadEntry, .{entry})
+                    Vapor.Button(loadEntry, .{entry})
                         .padding(.xy(8, 4))
                         .pointer()
                         .textColor(.palette(.text_color))
@@ -283,7 +283,7 @@ pub fn render() void {
                             .fontFamily("IBM Plex Mono,monospace")
                             .end();
                     });
-                    Vapor.ButtonCtx(saveAsQuery, .{entry})
+                    Vapor.Button(saveAsQuery, .{entry})
                         .padding(.xy(8, 4))
                         .pointer()
                         .textColor(.palette(.text_color))
@@ -297,7 +297,7 @@ pub fn render() void {
                             .fontFamily("IBM Plex Mono,monospace")
                             .end();
                     });
-                    Vapor.ButtonCtx(deleteEntry, .{entry})
+                    Vapor.Button(deleteEntry, .{entry})
                         .padding(.xy(8, 4))
                         .pointer()
                         .textColor(.palette(.text_color))

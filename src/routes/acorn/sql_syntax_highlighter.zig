@@ -9,7 +9,7 @@ const Icon = Vapor.Icon;
 const Graphic = Vapor.Graphic;
 const List = Vapor.List;
 const ListItem = Vapor.ListItem;
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Tooltip = Opaque.Tooltip;
 
 const svg_bug =
@@ -796,7 +796,10 @@ pub const SQLHighlighter = struct {
 
     pub fn parse(self: *SQLHighlighter, source: []const u8) !void {
         var parser = Parser.init(self.allocator, source);
-        const new_source = self.allocator.dupe(u8, source) catch unreachable;
+        const new_source = self.allocator.dupe(u8, source) catch |err| {
+            std.log.err("Failed to duplicate source: {any}", .{err});
+            unreachable;
+        };
         self.local_copy_code = new_source;
         self.root = try parser.parse();
         try self.buildCoalescedSpans();
@@ -1089,7 +1092,7 @@ pub const SQLHighlighter = struct {
     fn copy(highlighter: *SQLHighlighter) void {
         Vapor.Clipboard.copy(highlighter.local_copy_code);
         highlighter.show_cpy_btn = true;
-        Vapor.registerCtxTimeout("copy_btn_sql_editor", 500, toggleIcon, .{highlighter});
+        Vapor.timeout("copy_btn_sql_editor", 500, toggleIcon, .{highlighter});
     }
 
     fn toggleIcon(highlighter: *SQLHighlighter) void {
@@ -1229,7 +1232,7 @@ pub const SQLHighlighter = struct {
                 .visual = .{ .background = if (is_added) .palette(.code_is_added_color) else if (is_removed) .hex("#FF0000") else .transparent },
             }).children({
                 // Line number
-                Text(line_idx + 1)
+                Vapor.Number(line_idx + 1)
                     .font(14, 600, .palette(.disabled))
                     .fontFamily("DM Mono, monospace")
                     .width(.px(24))
@@ -1240,7 +1243,7 @@ pub const SQLHighlighter = struct {
                     .size = .h(.px(22.5)),
                     .visual = .{ .white_space = .pre },
                     .layout = .left_center,
-                    .padding = .l(12),
+                    .padding = .left(12),
                     .font_family = "DM Mono, monospace",
                 }).children({
                     // Render each coalesced span
@@ -1300,7 +1303,6 @@ pub const SQLHighlighter = struct {
                 .Trigger(ErrorText, .{ span.text, font_size, color, text_decoration })
                 .end();
         } else {
-            std.log.info("span.text: {s}", .{span.text});
             Text(span.text)
                 .unmanaged()
                 .style(&.{

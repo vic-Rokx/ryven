@@ -1,7 +1,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Icon = Vapor.Icon;
 const Box = Vapor.Box;
 const Stack = Vapor.Stack;
@@ -94,7 +94,7 @@ fn copy(label_text: []const u8, value: []const u8) void {
     Vapor.Clipboard.copy(value);
     Toast.success(.{ .title = "Copied", .description = Vapor.fmtln("{s} {s}", .{ label_text, value }) });
     copied_label = label_text;
-    Vapor.registerCtxTimeout("copy_btn_sql_editor", 500, toggleIcon, .{{}});
+    Vapor.timeout("copy_btn_sql_editor", 500, toggleIcon, .{{}});
 }
 
 fn toggleIcon(_: void) void {
@@ -103,7 +103,7 @@ fn toggleIcon(_: void) void {
 
 fn MetadataRow(comptime label_text: []const u8, value: []const u8) void {
     if (value.len == 0) return;
-    Vapor.ButtonCtx(copy, .{ label_text, value })
+    Vapor.Button(copy, .{ label_text, value })
         .border(.simple(.palette(.border_color_light)))
         .width(.percent(100))
         .layout(.x_between_center)
@@ -145,7 +145,7 @@ fn TagBadge(tag: []const u8) void {
 
 // ── Stack Trace Tab ─────────────────────────────────────────────────
 
-var stack_view: StackView = .tree;
+var stack_view: StackView = .stack;
 
 const StackView = enum {
     tree,
@@ -186,7 +186,7 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
                 .layout(.right_center)
                 .spacing(8)
                 .children({
-                Vapor.ButtonCtx(toggleStackAll, .{})
+                Vapor.Button(toggleStackAll, .{})
                     .padding(.xy(8, 4))
                     .pointer()
                     .border(.simple(.palette(.border_color_light)))
@@ -197,7 +197,7 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
                         .font(11, 300, null)
                         .end();
                 });
-                Vapor.ButtonCtx(StackView.toggle, .{&stack_view})
+                Vapor.Button(StackView.toggle, .{&stack_view})
                     .padding(.xy(8, 4))
                     .pointer()
                     .border(.simple(.palette(.border_color_light)))
@@ -727,7 +727,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
 
                     Box()
                         .width(.percent(100))
-                        .background(.{ .color = bg })
+                        .background(bg)
                         .padding(.xy(8, 4))
                         .children({
                         TextFmt("{s}{s}", .{ prefix, display })
@@ -743,24 +743,67 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
 
 // ── Metadata Tab ────────────────────────────────────────────────────
 
+// ════════════════════════════════════════════════════════════════════
+// Replace renderMetadataTab() in ErrorDetailPanel.zig with this version.
+// Shows the new context fields: environment, release, user_agent, session, url.
+// ════════════════════════════════════════════════════════════════════
+
 fn renderMetadataTab(err: *ErrorStore.ErrorEvent) void {
     Stack()
         .width(.percent(100))
         .spacing(4)
         .padding(.all(12))
         .children({
+
+        // Identity
         MetadataRow("Error ID: ", err.id);
+        MetadataRow("Fingerprint: ", err.fingerprint);
+
+        // Location
         MetadataRow("Route: ", err.route);
-        MetadataRow("Handler: ", err.handler);
-        MetadataRow("Middleware: ", err.middleware);
+        MetadataRow("URL: ", err.url);
+
+        // Deployment
         MetadataRow("Environment: ", err.environment);
         MetadataRow("Release: ", err.release);
+
+        // User context
         MetadataRow("User ID: ", err.user_id);
+        MetadataRow("Session: ", err.session_id);
+        MetadataRow("User Agent: ", err.user_agent);
+
+        // Timing
         MetadataRow("First Seen: ", formatTimestamp(err.first_seen));
         MetadataRow("Last Seen: ", formatTimestamp(err.last_seen));
         MetadataRow("Occurrences: ", Vapor.fmtArena("{d}", .{err.occurrence_count}, .frame));
 
-        // Tags
+        MetadataRow("Args", current_args);
+
+        // Request context (the fetch call that triggered the error)
+        if (err.request) |req| {
+            Box()
+                .width(.percent(100))
+                .padding(.xy(0, 8))
+                .spacing(4)
+                .children({
+                Text("Triggering Request")
+                    .font(14, 400, .palette(.text_color))
+                    .end();
+                MetadataRow("Method: ", req.method.label());
+                MetadataRow("URL: ", req.url);
+                if (req.status_code) |code| {
+                    MetadataRow("Status: ", Vapor.fmtArena("{d}", .{code}, .frame));
+                }
+                if (req.elapsed_ms) |ms| {
+                    MetadataRow("Elapsed: ", Vapor.fmtArena("{d}ms", .{ms}, .frame));
+                }
+            });
+        }
+
+        // Legacy fields
+        MetadataRow("Handler: ", err.handler);
+        MetadataRow("Middleware: ", err.middleware);
+
         if (err.tags.len > 0) {
             Box()
                 .width(.percent(100))
@@ -782,7 +825,6 @@ fn renderMetadataTab(err: *ErrorStore.ErrorEvent) void {
         }
     });
 }
-
 pub fn BracketComponent(_: *Tabs, name: []const u8, is_active: bool) void {
     Vapor.TextFmt("{{{s}}}", .{Vapor.utils.toLowerCase(name, .frame)})
         .pointer()
@@ -790,6 +832,198 @@ pub fn BracketComponent(_: *Tabs, name: []const u8, is_active: bool) void {
         .font(16, 300, if (is_active) Theme.text else Theme.text_secondary)
         .end();
 }
+
+// ════════════════════════════════════════════════════════════════════
+// Add these to ErrorDetailPanel.zig
+// ════════════════════════════════════════════════════════════════════
+
+// ── Event type helpers ──────────────────────────────────────────────
+
+fn eventTypeIcon(event_type: []const u8) Vapor.IconType {
+    if (std.mem.eql(u8, event_type, "click")) return .cursor;
+    if (std.mem.eql(u8, event_type, "dblclick")) return .cursor_fill;
+    if (std.mem.eql(u8, event_type, "input")) return .input_cursor_text;
+    if (std.mem.eql(u8, event_type, "scroll")) return .arrows_expand;
+    if (std.mem.eql(u8, event_type, "hover")) return .hand_index;
+    if (std.mem.eql(u8, event_type, "mousemove")) return .arrows_move;
+    if (std.mem.eql(u8, event_type, "state_change")) return .gear;
+    return .record_circle;
+}
+
+fn eventTypeColor(event_type: []const u8) Vapor.Types.Color {
+    if (std.mem.eql(u8, event_type, "click")) return .hex("#3b82f6");
+    if (std.mem.eql(u8, event_type, "dblclick")) return .hex("#6366f1");
+    if (std.mem.eql(u8, event_type, "input")) return .hex("#10b981");
+    if (std.mem.eql(u8, event_type, "scroll")) return .hex("#8b5cf6");
+    if (std.mem.eql(u8, event_type, "state_change")) return .hex("#f59e0b");
+    return .palette(.text_color);
+}
+
+// ── Events (Breadcrumbs) Tab ────────────────────────────────────────
+
+fn renderEventsTab(err: *ErrorStore.ErrorEvent) void {
+    Stack()
+        .width(.percent(100))
+        .spacing(4)
+        .padding(.all(12))
+        .children({
+
+        // Header
+        Box()
+            .width(.percent(100))
+            .layout(.x_between_center)
+            .padding(.xy(0, 8))
+            .children({
+            Text("User Actions (Breadcrumbs)")
+                .font(14, 400, .palette(.text_color))
+                .end();
+            if (err.events_loaded) {
+                TextFmt("{d} events", .{err.trace_events.len})
+                    .font(12, 300, .palette(.text_color))
+                    .end();
+            }
+        });
+
+        if (!err.events_loaded) {
+            Box()
+                .width(.expand)
+                .height(.px(120))
+                .layout(.center)
+                .children({
+                Text("Loading events...")
+                    .font(14, 300, .palette(.text_color))
+                    .end();
+            });
+        } else if (err.trace_events.len == 0) {
+            Box()
+                .width(.expand)
+                .height(.px(120))
+                .layout(.center)
+                .children({
+                Stack()
+                    .layout(.center)
+                    .spacing(8)
+                    .children({
+                    Icon(.clock_history)
+                        .font(32, 300, .palette(.border_color_light))
+                        .end();
+                    Text("No trace events recorded for this error")
+                        .font(14, 300, .palette(.text_color))
+                        .end();
+                });
+            });
+        } else {
+            // Timeline: each event is a dot + line + content
+            Stack()
+                .width(.percent(100))
+                .spacing(0)
+                .children({
+                for (err.trace_events, 0..) |event, i| {
+                    const is_last = (i == err.trace_events.len - 1);
+                    const color = eventTypeColor(event.event_type);
+
+                    Box()
+                        .width(.percent(100))
+                        .layout(.top_left)
+                        .spacing(12)
+                        .padding(.xy(4, 0))
+                        .children({
+
+                        // Timeline dot + connector
+                        Stack()
+                            .width(.px(24))
+                            .layout(.center)
+                            .children({
+                            Box()
+                                .size(.px(10))
+                                .background(color)
+                                .radius(.all(5))
+                                .children({});
+                            if (!is_last) {
+                                Box()
+                                    .width(.px(2))
+                                    .height(.px(32))
+                                    .background(.palette(.border_color_light))
+                                    .children({});
+                            }
+                        });
+
+                        // Event content
+                        Stack()
+                            .width(.expand)
+                            .spacing(2)
+                            .children({
+                            // Type + element
+                            Box()
+                                .layout(.left_center)
+                                .spacing(8)
+                                .children({
+                                Icon(eventTypeIcon(event.event_type))
+                                    .font(12, 300, color)
+                                    .end();
+                                Text(event.event_type)
+                                    .font(13, 400, .palette(.text_color))
+                                    .fontFamily("IBM Plex Mono,monospace")
+                                    .end();
+                                if (event.element_id.len > 0) {
+                                    Text(event.element_id)
+                                        .font(11, 300, .palette(.tint))
+                                        .fontFamily("IBM Plex Mono,monospace")
+                                        .end();
+                                }
+                            });
+
+                            // Delta time (negative = before crash)
+                            TextFmt("{d}ms before crash", .{@as(i64, @intCast(-event.delta_ms))})
+                                .font(11, 300, .palette(.text_color))
+                                .end();
+
+                            // Args preview
+                            // if (event.serialized_args.len > 2) {
+                                for (event.serialized_args) |arg| {
+                                    Text(truncateBody(arg, 80))
+                                        .font(11, 300, .palette(.text_color))
+                                        .fontFamily("IBM Plex Mono,monospace")
+                                        .end();
+                                }
+                            // }
+
+                            Box().height(.px(8)).children({});
+                        });
+                    });
+                }
+
+                // Crash marker
+                Box()
+                    .width(.percent(100))
+                    .layout(.left_center)
+                    .spacing(12)
+                    .padding(.xy(4, 4))
+                    .children({
+                    Box()
+                        .size(.px(10))
+                        .background(.hex("#ef4444"))
+                        .radius(.all(5))
+                        .children({});
+                    Box()
+                        .layout(.left_center)
+                        .spacing(6)
+                        .children({
+                        Icon(.exclamation_triangle)
+                            .font(12, 300, .hex("#ef4444"))
+                            .end();
+                        Text("CRASH")
+                            .font(13, 600, .hex("#ef4444"))
+                            .fontFamily("IBM Plex Mono,monospace")
+                            .end();
+                    });
+                });
+            });
+        }
+    });
+}
+
+pub var current_args: []const u8 = "";
 
 // ── Main Render ─────────────────────────────────────────────────────
 
@@ -855,7 +1089,7 @@ pub fn render() void {
                     .spacing(4)
                     .children({
                     if (!err.resolved) {
-                        Vapor.ButtonCtx(onResolve, .{err})
+                        Vapor.Button(onResolve, .{err})
                             .padding(.xy(8, 4))
                             .height(.px(36))
                             .pointer()
@@ -868,7 +1102,7 @@ pub fn render() void {
                                 .end();
                         });
                     } else {
-                        Vapor.ButtonCtx(onUnresolve, .{err})
+                        Vapor.Button(onUnresolve, .{err})
                             .padding(.xy(8, 4))
                             .height(.px(36))
                             .pointer()
@@ -881,7 +1115,7 @@ pub fn render() void {
                                 .end();
                         });
                     }
-                    Vapor.ButtonCtx(onIgnore, .{err})
+                    Vapor.Button(onIgnore, .{err})
                         .padding(.xy(8, 4))
                         .height(.px(36))
                         .pointer()
@@ -893,7 +1127,7 @@ pub fn render() void {
                             .font(12, 300, null)
                             .end();
                     });
-                    Vapor.ButtonCtx(onDelete, .{err})
+                    Vapor.Button(onDelete, .{err})
                         .size(.px(36))
                         .pointer()
                         .border(.simple(.palette(.danger)))
@@ -925,7 +1159,9 @@ pub fn render() void {
                 "Request",
                 "Diff",
                 "Metadata",
-            }).Trigger(BracketComponent);
+                "Events",
+            })
+                .Trigger(BracketComponent);
         });
 
         // Tab content
@@ -939,6 +1175,7 @@ pub fn render() void {
                 1 => renderRequestTab(err),
                 2 => renderDiffTab(err),
                 3 => renderMetadataTab(err),
+                4 => renderEventsTab(err),
                 else => {},
             }
         });

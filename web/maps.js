@@ -18,3 +18,9 @@ export let timeouts = new Map();
 export let hooksMountedCtx = new Map();
 export let hooksDestroyCtx = new Map();
 export let sockets = new Map();
+export let invokedHooks = new Map();
+export let elementEvents = new Map();
+
+export function resetEventStorage() {
+  eventStorage = {};
+}

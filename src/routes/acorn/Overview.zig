@@ -17,7 +17,7 @@ const data = @import("exception_data.zig").exceptions_data;
 const traces_data = @import("traces_data.zig").traces_data;
 const Dashboard = @import("Dashboard.zig");
 pub const Theme = Dashboard.Theme;
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Field = Opaque.Field;
 const Tooltip = Opaque.Tooltip;
 const Button = Opaque.Button;
@@ -602,7 +602,7 @@ var time_range_select: Opaque.Select(TimeRange) = undefined;
 var select_environment: Opaque.Select(Environment) = undefined;
 
 pub fn init() void {
-    Vapor.Page(.{ .route = "/overview" }, render, null);
+    Vapor.Page(.{ .route = "/" }, render, null);
     const chart_color: Vapor.Types.Color = .transparentize(.palette(.text_color), 0.1);
     initSampleData();
     SchemaPanel.fetchScehmasDetails();
@@ -836,7 +836,7 @@ pub fn init() void {
     });
     time_range_select.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
     time_range_select.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
-    time_range_select.shadow = .{ .color = .transparent };
+    time_range_select.shadow = null;
     time_range_select.height = .px(32);
     time_range_select.trigger = "Time Range";
 
@@ -847,14 +847,14 @@ pub fn init() void {
     });
     select_environment.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
     select_environment.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
-    select_environment.shadow = .{ .color = .transparent };
+    select_environment.shadow = null;
     select_environment.height = .px(32);
     select_environment.trigger = "Environment";
 }
 
 // Import UI Components
 
-fn Panel(title: []const u8, description: []const u8, chart: *Chart, icon: *const Vapor.IconTokens) void {
+fn Panel(title: []const u8, description: []const u8, chart: *Chart, icon: Vapor.IconType) void {
     Stack()
         .hw(.grow, .grow)
         .padding(.all(16))
@@ -863,8 +863,6 @@ fn Panel(title: []const u8, description: []const u8, chart: *Chart, icon: *const
         // .background(.hex("#fbfbfc"))
         .border(.sharp(.tblr(1, 1, 1, 1), .palette(.text_color)))
         .borderStyle(.dashed)
-        // .newShadow(Vapor.Types.NewShadow.init()
-        //     .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.1)))
         .children({
         Box()
             .layout(.left_center)
@@ -1096,7 +1094,7 @@ const Severity = enum {
         };
     }
 
-    pub fn icon(self: Severity) *const Vapor.IconTokens {
+    pub fn icon(self: Severity) Vapor.IconType {
         return switch (self) {
             .low => .flag,
             .medium => .flag_fill,
@@ -1398,7 +1396,7 @@ const Status = enum {
         };
     }
 
-    pub fn icon(self: Status) *const Vapor.IconTokens {
+    pub fn icon(self: Status) Vapor.IconType {
         return switch (self) {
             .healthy => .activity,
             .degraded => .exclamation_circle,
@@ -1416,7 +1414,8 @@ fn StatusBox(status: Status) void {
         Box()
             .duration(100)
             .hover(.{
-                .shadow = .{ .top = 8, .left = 8, .blur = 0, .color = .palette(.tint) },
+                // .shadow = .{ .top = 8, .left = 8, .blur = 0, .color = .palette(.tint) },
+                .new_shadow = Vapor.Types.NewShadow.init().drop(8, 8, 0, .palette(.tint)),
                 .border = .simple(.palette(.tint)),
                 .text_color = .palette(.tint),
                 .transform = .translate(-4, -4, .px),
@@ -1426,7 +1425,7 @@ fn StatusBox(status: Status) void {
             Icon(status.icon()).font(24, 300, null),
         }),
         Stack().items(.{
-            Text(status.title()).font(16, 300, .palette(.light_text)),
+            Text(status.title()).font(16, 300, .palette(.tint)),
             Text(status.value()).font(18, 300, .palette(.text_color)),
         }),
     });
@@ -1541,7 +1540,7 @@ pub fn render() void {
                     .width(.percent(100))
                     .height(.percent(100))
                     // .layer(.line(8, 14, .diagonal_up, .palette(.text_color)))
-                    .layer(.dot(2, 12, .hex("#222160")))
+                    .layer(.dot(2, 12, .palette(.text_color)))
                     .layout(.center)
                     .items(.{
                     Stack()
@@ -1550,7 +1549,7 @@ pub fn render() void {
                         .border(.simple(.palette(.border_color_light)))
                         .width(.percent(50))
                         .padding(.all(16))
-                        .newShadow(Vapor.Types.NewShadow.init()
+                        .shadow(Vapor.Types.NewShadow.init()
                             .inset(0, -2, .transparentizeHex(.black, 0.3))
                             .drop(0, 1, 3, .transparentizeHex(.black, 0.1)))
                         .spacing(8)

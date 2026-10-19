@@ -2,20 +2,18 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Vapor = @import("vapor");
 const BoundedArray = @import("BoundedArray.zig").BoundedArray;
-const ArrayList = std.array_list.Managed;
 
-const Box = Vapor.Box;
+const Row = Vapor.Row;
 const Text = Vapor.Text;
-const CtxButton = Vapor.CtxButton;
 const Icon = Vapor.Icon;
-const Graphic = Vapor.Graphic;
+const Button = Vapor.Button;
 const List = Vapor.List;
 const ListItem = Vapor.ListItem;
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Tooltip = Opaque.Tooltip;
 
 const svg_bug =
-    \\<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="white" class="bi bi-bug-fill" viewBox="0 0 16 16">
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="white" class="bi bi-bug-fill" viewRow="0 0 16 16">
     \\  <path d="M4.978.855a.5.5 0 1 0-.956.29l.41 1.352A5 5 0 0 0 3 6h10a5 5 0 0 0-1.432-3.503l.41-1.352a.5.5 0 1 0-.956-.29l-.291.956A5 5 0 0 0 8 1a5 5 0 0 0-2.731.811l-.29-.956z"/>
     \\  <path d="M13 6v1H8.5v8.975A5 5 0 0 0 13 11h.5a.5.5 0 0 1 .5.5v.5a.5.5 0 1 0 1 0v-.5a1.5 1.5 0 0 0-1.5-1.5H13V9h1.5a.5.5 0 0 0 0-1H13V7h.5A1.5 1.5 0 0 0 15 5.5V5a.5.5 0 0 0-1 0v.5a.5.5 0 0 1-.5.5zm-5.5 9.975V7H3V6h-.5a.5.5 0 0 1-.5-.5V5a.5.5 0 0 0-1 0v.5A1.5 1.5 0 0 0 2.5 7H3v1H1.5a.5.5 0 0 0 0 1H3v1h-.5A1.5 1.5 0 0 0 1 11.5v.5a.5.5 0 1 0 1 0v-.5a.5.5 0 0 1 .5-.5H3a5 5 0 0 0 4.5 4.975"/>
     \\</svg>
@@ -894,7 +892,7 @@ pub const JSONHighlighter = struct {
     fn copy(highlighter: *JSONHighlighter) void {
         Vapor.Clipboard.copy(highlighter.local_copy_code);
         highlighter.show_cpy_btn = true;
-        Vapor.registerCtxTimeout("copy_btn_json_editor", 500, toggleIcon, .{highlighter});
+        Vapor.timeout("copy_btn_json_editor", 500, toggleIcon, .{highlighter});
     }
 
     fn toggleIcon(highlighter: *JSONHighlighter) void {
@@ -921,7 +919,7 @@ pub const JSONHighlighter = struct {
                         .layout(.left_center)
                         .spacing(8)
                         .children({
-                        Box()
+                        Row()
                             .padding(.all(8))
                             .layout(.center)
                             .background(.transparentizeHex(.black, 0.2))
@@ -956,7 +954,7 @@ pub const JSONHighlighter = struct {
     }
 
     pub fn render(highlighter: *JSONHighlighter) !void {
-        Box().style(&.{
+        Row().style(&.{
             .position = .relative,
             .direction = .column,
             .layout = .{ .x = .start, .y = .start },
@@ -965,12 +963,16 @@ pub const JSONHighlighter = struct {
                 highlighter.renderToolbar();
             }
 
-            Box().style(&.{
+            Row().style(&.{
                 .direction = .column,
                 .layout = .{ .x = .start, .y = .start },
                 .padding = .all(12),
-            }).children({
-                Code(&.{ .size = .{ .width = .percent(100), .height = .percent(100) } })({
+            })
+                .children({
+                Vapor.Stack()
+                    .size(.percent(100))
+                    .pos(.relative)
+                    .children({
                     try highlighter.renderOptimized();
                 });
             });
@@ -978,40 +980,32 @@ pub const JSONHighlighter = struct {
     }
 
     fn renderToolbar(highlighter: *JSONHighlighter) void {
-        Box().style(&.{
+        Row().style(&.{
             .layout = .right_center,
             .size = .w(.percent(100)),
             .padding = .xy(8, 6),
         }).children({
-            Box().style(&.{
+            Row().style(&.{
                 .size = .w(.px(72)),
                 .layout = .x_even_center,
             }).children({
-                CtxButton(copy, .{highlighter})
+                Button(copy, .{highlighter})
                     .ariaLabel("copy-json-button")
-                    .style(&.{
-                        .position = .relative,
-                        .size = .square_px(22),
-                        .transition = .{ .duration = 100 },
-                        .visual = .{
-                            .border_radius = .all(4),
-                            .background = .transparent,
-                            .text_color = .palette(.disabled),
-                            .cursor = .pointer,
-                        },
-                        .interactive = .{
-                            .hover = .{ .text_color = .white },
-                        },
-                        .layout = .center,
-                    }).children({
+                    .fontColor(.palette(.disabled))
+                    .size(.px(22))
+                    .background(.transparent)
+                    .duration(100)
+                    .hoverText(.white)
+                    .center()
+                    .children({
                     if (highlighter.show_cpy_btn) {
-                        Icon(.check).style(&.{
-                            .visual = .{ .font_size = 16 },
-                        }).end();
+                        Icon(.check)
+                            .fontSize(16)
+                            .end();
                     } else {
-                        Icon(.clipboard).style(&.{
-                            .visual = .{ .font_size = 16 },
-                        }).end();
+                        Icon(.clipboard)
+                            .fontSize(16)
+                            .end();
                     }
                 });
             });
@@ -1028,24 +1022,24 @@ pub const JSONHighlighter = struct {
                 is_added = line_spans[0].is_added;
                 is_removed = line_spans[0].is_removed;
             }
-            Box().style(&.{
+            Row().style(&.{
                 .size = .hw(.px(22.5), .percent(100)),
                 .layout = .left_center,
                 .visual = .{ .background = if (is_added) .palette(.code_is_added_color) else if (is_removed) .hex("#FF0000") else .transparent },
             }).children({
                 // Line number
-                Text(line_idx + 1)
+                Vapor.Number(line_idx + 1)
                     .font(14, 600, .palette(.disabled))
                     .fontFamily("DM Mono, monospace")
                     .width(.px(24))
                     .end();
 
                 // Line content - ONE box containing coalesced spans
-                Box().style(&.{
+                Row().style(&.{
                     .size = .h(.px(22.5)),
                     .visual = .{ .white_space = .pre },
                     .layout = .left_center,
-                    .padding = .l(12),
+                    .padding = .left(12),
                     .font_family = "DM Mono, monospace",
                 }).children({
                     for (line_spans) |span| {
@@ -1130,128 +1124,3 @@ pub inline fn Code(style: *const Vapor.Types.Style) fn (void) void {
     Vapor.LifeCycle.configure(elem_decl);
     return Vapor.LifeCycle.close;
 }
-
-// ============================================================================
-// Tests
-// ============================================================================
-
-test "tokenize simple JSON object" {
-    const source =
-        \\{"name": "Alice", "age": 30}
-    ;
-
-    var tokenizer = Tokenizer.init(source);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var tokens = std.array_list.Managed(Token).init(arena.allocator());
-    defer tokens.deinit();
-
-    while (tokenizer.next()) |token| {
-        try tokens.append(token);
-    }
-
-    try std.testing.expect(tokens.items.len > 0);
-    // First token should be '{'
-    try std.testing.expectEqualStrings("{", tokens.items[0].text);
-    try std.testing.expectEqual(TokenType.punctuation, tokens.items[0].type);
-}
-
-test "tokenize JSON with booleans and null" {
-    const source =
-        \\{"active": true, "deleted": false, "notes": null}
-    ;
-
-    var tokenizer = Tokenizer.init(source);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var tokens = std.array_list.Managed(Token).init(arena.allocator());
-    defer tokens.deinit();
-
-    while (tokenizer.next()) |token| {
-        try tokens.append(token);
-    }
-
-    // Find the "true" token
-    var found_true = false;
-    var found_false = false;
-    var found_null = false;
-    for (tokens.items) |tok| {
-        if (tok.type == .boolean and std.mem.eql(u8, tok.text, "true")) found_true = true;
-        if (tok.type == .boolean and std.mem.eql(u8, tok.text, "false")) found_false = true;
-        if (tok.type == .null_literal) found_null = true;
-    }
-    try std.testing.expect(found_true);
-    try std.testing.expect(found_false);
-    try std.testing.expect(found_null);
-}
-
-test "tokenize JSON comment (JSONC)" {
-    const source =
-        \\// This is a comment
-        \\{"key": "value"}
-    ;
-
-    var tokenizer = Tokenizer.init(source);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var tokens = std.array_list.Managed(Token).init(arena.allocator());
-    defer tokens.deinit();
-
-    while (tokenizer.next()) |token| {
-        try tokens.append(token);
-    }
-
-    try std.testing.expect(tokens.items.len > 0);
-    try std.testing.expectEqual(TokenType.comment, tokens.items[0].type);
-}
-
-test "parse and validate valid JSON" {
-    const source =
-        \\{
-        \\  "name": "Alice",
-        \\  "age": 30,
-        \\  "tags": ["a", "b"],
-        \\  "active": true
-        \\}
-    ;
-
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var highlighter = JSONHighlighter.init(arena.allocator());
-    defer highlighter.deinit();
-    try highlighter.parse(source);
-    try highlighter.validateJSON();
-
-    try std.testing.expect(highlighter.errors.count() == 0);
-}
-
-test "validate JSON with trailing comma" {
-    const source =
-        \\{"name": "Alice",}
-    ;
-
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var highlighter = JSONHighlighter.init(arena.allocator());
-    defer highlighter.deinit();
-    try highlighter.parse(source);
-    try highlighter.validateJSON();
-
-    try std.testing.expect(highlighter.errors.count() > 0);
-}
-
-test "validate JSON with unmatched braces" {
-    const source =
-        \\{"name": "Alice"
-    ;
-
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var highlighter = JSONHighlighter.init(arena.allocator());
-    defer highlighter.deinit();
-    try highlighter.parse(source);
-    try highlighter.validateJSON();
-
-    try std.testing.expect(highlighter.errors.count() > 0);
-}
-

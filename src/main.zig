@@ -7,12 +7,13 @@ const TextFmt = Vapor.TextFmt;
 const TextField = Vapor.TextField;
 const Heading = Vapor.Heading;
 const Acorn = @import("routes/acorn/Dashboard.zig");
-const Opaque = @import("components/Opaque.zig");
-const Overlay = @import("components/OverlayManager.zig");
+const Opaque = @import("opaque-ui");
+const KeyStone = Vapor.KeyStone;
+const backend = @import("routes/backend.zig");
 const Database = @import("routes/acorn/Database.zig");
 const Theme = @import("theme");
 const SqlEditorPage = @import("routes/acorn/Sqleditorpage.zig");
-const Box = Vapor.Box;
+const Row = Vapor.Row;
 const Stack = Vapor.Stack;
 const Toast = Opaque.Toast;
 const Overview = @import("routes/acorn/Overview.zig");
@@ -20,9 +21,13 @@ const Router = @import("routes/ryven/Router.zig");
 const ErrorDashboard = @import("routes/error/Errordashboard.zig");
 const TablesPage = @import("routes/tables/Page.zig");
 const ProfilesPage = @import("routes/profiles/Page.zig");
+const SettingsPage = @import("routes/settings/Page.zig");
+const Fetch = Vapor.Fetch.Fetch;
+const LoginPage = @import("routes/auth/login/Page.zig");
+const CallbackPage = @import("routes/auth/callback/Page.zig");
 
 fn layout(page: *const fn () void) void {
-    Box()
+    Row()
         .width(.percent(100))
         .height(.percent(100))
         .scroll(.none())
@@ -53,31 +58,27 @@ fn layout(page: *const fn () void) void {
     Toast.renderStackAt(.top_right);
 }
 
-const S = struct { name: []const u8 };
-
-fn sample(data: S) void {
-    std.log.info("Hi {s}!", .{data.name});
-    unreachable;
-}
-
-var count: usize = 0;
-fn increment(count_ptr: *usize) void {
-    count_ptr.* += 1;
-}
-
-fn Test() void {
-    Vapor.ButtonCtx(sample, .{S{ .name = "Leon" }}).padding(.all(12)).items(.{
-        Text("Test").font(16, 300, .black),
-    });
-    Vapor.ButtonCtx(increment, .{&count}).padding(.all(12)).items(.{
-        TextFmt("Increment {d}", .{count}).font(16, 300, .black),
+fn loginLayout(page: *const fn () void) void {
+    Row()
+        .width(.percent(100))
+        .height(.percent(100))
+        .scroll(.none())
+        .layout(.top_left)
+        .children({
+        page();
     });
 }
 
 // Initialize Vapor
-export fn init() void {
+pub export fn init() void {
     Vapor.init(.{ .mode = .atomic });
+
+    Fetch.init();
+    Vapor.Fetch.Fetch.init(); // We need to handle this better when we forget to call init()
+    Vapor.Animation.new();
+    Opaque.new();
     Opaque.initAnimations();
+    Opaque.OverlayManager.init();
 
     Vapor.Animation.init("square-dash")
         .at(0).set(.strokeDashoffset, 0)
@@ -87,26 +88,33 @@ export fn init() void {
         .infinite()
         .build();
 
-    Opaque.new();
-    Overlay.init();
-    Vapor.lib.registerLayout("/", layout, .{}) catch unreachable;
     Acorn.init();
+    // LoginPage.init();
+    // CallbackPage.init();
     Router.init();
-    ErrorDashboard.init();
-    Overview.init();
-    SqlEditorPage.init();
-    Database.init(); // Must be after SqlEditorPage.init()
-    TablesPage.init();
-    ProfilesPage.init();
+    // ErrorDashboard.init();
+    // Overview.init();
+    // SettingsPage.init();
+    // SqlEditorPage.init();
+    // Database.init(); // Must be after SqlEditorPage.init()
+    // TablesPage.init();
+    // ProfilesPage.init();
 
-    Vapor.Page(.{ .route = "/" }, Test, null);
-
+    Vapor.lib.registerLayout("/", layout, .{}) catch unreachable;
+    Vapor.lib.registerLayout("/auth", loginLayout, .{ .reset = true }) catch unreachable;
     // Global style variables
     Vapor.setGlobalStyleVariables(.{ // Adds 11kb
         .themes = &.{
             Vapor.ThemeDefinition{ .name = "light", .theme = Theme.Light, .default = true },
             Vapor.ThemeDefinition{ .name = "dark", .theme = Theme.Dark },
         },
+    });
+    KeyStone.init(.{
+        .clients = .{
+            .google = .{ .client_id = "403015953227-ed9i03idht6bvapcp8esnf0bgen24nl6.apps.googleusercontent.com" },
+        },
+        .hook_path = "/auth/callback",
+        .backend_url = backend.baseUrl(),
     });
 }
 
@@ -115,17 +123,4 @@ pub const std_options = std.Options{
     .logFn = Vapor.lib.log,
 };
 
-// pub fn panic(msg: []const u8, error_return_trace: ?*std.builtin.StackTrace, ret_addr: ?usize) noreturn {
-//     std.log.err("panic: {s} {any} {any}", .{ msg, error_return_trace, ret_addr });
-//     // Call out to JS to record state before dying
-//     // recordPanic(msg.ptr, msg.len);
-//
-//     // Still need to be noreturn
-//     while (true) {
-//         @breakpoint();
-//     }
-// }
-
 extern fn recordPanic(ptr: [*]const u8, len: usize) void;
-
-pub fn main() void {}

@@ -1,7 +1,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Icon = Vapor.Icon;
 const Box = Vapor.Box;
 const Stack = Vapor.Stack;
@@ -84,7 +84,7 @@ fn filterResolved() void {
 // ── Helpers ──────────────────────────────────────────────────────────
 
 fn timeAgo(ts: i64) []const u8 {
-    const now = std.time.milliTimestamp();
+    const now = Vapor.Kit.milliTimestamp();
     const diff = now - ts;
 
     if (diff < 60_000) return "just now";
@@ -129,7 +129,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
 
     const has_request = ErrorStore.hasReplayableRequest(err);
 
-    Vapor.ButtonCtx(selectError, .{err})
+    Vapor.Button(selectError, .{err})
         .layout(.left_center)
         .width(.expand)
         .border(.sharp(
@@ -264,7 +264,7 @@ fn FilterTab(_: *Tabs, label: []const u8, active: bool) void {
 }
 
 fn FilterButton(comptime label: []const u8, comptime action: fn () void, active: bool) void {
-    Vapor.ButtonCtx(action, .{})
+    Vapor.Button(action, .{})
         .padding(.xy(8, 4))
         .pointer()
         .background(if (active) .palette(.tint) else .transparent)

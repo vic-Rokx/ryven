@@ -2,7 +2,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const Text = Vapor.Text;
-const Box = Vapor.Box;
+const Row = Vapor.Row;
 const Stack = Vapor.Stack;
 const Center = Vapor.Center;
 const Icon = Vapor.Icon;
@@ -11,7 +11,6 @@ const TextFmt = Vapor.TextFmt;
 const TextField = Vapor.TextField;
 const TextArea = Vapor.TextArea;
 const Animation = Vapor.Animation;
-const ButtonCtx = Vapor.CtxButton;
 const toggleTheme = @import("theme").toggleTheme;
 const data = @import("exception_data.zig").exceptions_data;
 const traces_data = @import("traces_data.zig").traces_data;
@@ -20,6 +19,7 @@ const Database = @import("Database.zig");
 const SqlEditor = @import("Sqleditorpage.zig");
 const font_family: []const u8 = "Barlow";
 const Writer = Vapor.Writer;
+const Router = @import("../ryven/Router.zig");
 
 const Polygons = Vapor.Polygons;
 
@@ -46,7 +46,7 @@ const hex_inner_inner = Polygons.init("hex-button-inner-inner")
     .transition(200);
 
 // Import UI Components
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Dashboard = @This();
 
 // ============================================================================
@@ -57,11 +57,11 @@ const Select = Opaque.Select;
 const Table = Opaque.Table;
 const Column = Opaque.Column;
 const Action = Opaque.Action;
-const Row = Opaque.Row;
+const TableRow = Opaque.Row;
 //  const Chart = ChartStruct;
 const ChartEnhanced = Opaque.Chart;
 const DatePicker = Opaque.DatePicker;
-const ComboBox = Opaque.ComboBox;
+const ComboRow = Opaque.ComboRow;
 const Toast = Opaque.Toast;
 const Sheet = Opaque.Sheet;
 const Field = Opaque.Field;
@@ -143,7 +143,7 @@ pub fn color(self: EventType) Vapor.Types.Color {
     };
 }
 
-pub fn icon(self: EventType) *const Vapor.IconTokens {
+pub fn icon(self: EventType) Vapor.IconType {
     return switch (self) {
         .pageview => .eye,
         .click => .cursor,
@@ -187,6 +187,7 @@ const NavItem = enum {
     profiles,
     tables,
     insights,
+    settings,
 
     pub fn label(self: NavItem) []const u8 {
         return switch (self) {
@@ -200,12 +201,13 @@ const NavItem = enum {
             .profiles => "Profiles",
             .tables => "Tables",
             .insights => "Insights",
+            .settings => "Settings",
         };
     }
 
     pub fn route(self: NavItem) []const u8 {
         return switch (self) {
-            .overview => "/overview",
+            .overview => "/",
             // .dashboard => "/dashboard",
             .errors => "/errors",
             // .analytics => "/routes",
@@ -215,10 +217,11 @@ const NavItem = enum {
             .profiles => "/profiles",
             .tables => "/tables",
             .insights => "/insights",
+            .settings => "/settings",
         };
     }
 
-    pub fn icon(self: NavItem) *const Vapor.IconTokens {
+    pub fn icon(self: NavItem) Vapor.IconType {
         return switch (self) {
             .overview => .camera2,
             // .dashboard => .grid_3x3,
@@ -230,6 +233,7 @@ const NavItem = enum {
             .profiles => .lock,
             .tables => .table,
             .insights => .lightbulb,
+            .settings => .gear,
         };
     }
 };
@@ -368,7 +372,7 @@ const trace_columns = [_]Column(Trace){
 };
 
 fn codeRender(trace: *Trace) void {
-    Box()
+    Row()
         .background(.palette(.border_color))
         .padding(.xy(12, 8))
         .border(.round(.palette(.border_color_light), .all(4)))
@@ -385,7 +389,7 @@ fn copy(exception_id: []const u8) void {
 }
 
 fn idRender(exception: *Exception) void {
-    ButtonCtx(copy, .{exception.id})
+    Button(copy, .{exception.id})
         .pointer()
         .scroll(.none())
         .children({
@@ -410,7 +414,7 @@ fn userComponent(email: []const u8) void {
 }
 
 fn UserPopUp(exception: *Exception) void {
-    Box()
+    Row()
         .width(.px(320))
         .padding(.all(16))
         .background(Theme.bg_card)
@@ -420,7 +424,7 @@ fn UserPopUp(exception: *Exception) void {
         .animationEnter("kanban-fade-scale")
         .children({
         // Header with title and priority badge
-        Box()
+        Row()
             .layout(.x_between_center)
             .children({
             Text(exception.user.name)
@@ -434,7 +438,7 @@ fn UserPopUp(exception: *Exception) void {
         // Divider
         Vapor.Spacer(1)
             .width(.percent(100))
-            .background(.{ .color = .palette(.border_color_light) })
+            .background(.palette(.border_color_light))
             .end();
 
         // Details section
@@ -442,12 +446,12 @@ fn UserPopUp(exception: *Exception) void {
             .width(.percent(100))
             .children({
             // Due date
-            Box()
+            Row()
                 .width(.percent(100))
                 .layout(.left_center)
                 .spacing(8)
                 .children({
-                Box()
+                Row()
                     .layout(.left_center)
                     .spacing(6)
                     .children({
@@ -754,12 +758,12 @@ const cpu_points = [_]ChartEnhanced.Point{
 // ============================================================================
 
 pub const Theme = struct {
-    pub const row_background = Vapor.Types.Background.hex("#FBFBF9");
-    // pub const bg_base = Vapor.Types.Background.hex("#f8f7f3");
-    pub const bg_base = Vapor.Types.Background.palette(.background);
-    pub const bg_card = Vapor.Types.Background.palette(.background);
-    pub const bg_elevated = Vapor.Types.Background.palette(.background);
-    pub const bg_hover = Vapor.Types.Background.hex("#3f3f46");
+    pub const row_background = Vapor.Types.Color.hex("#FBFBF9");
+    // pub const bg_base = Vapor.Types.Color.hex("#f8f7f3");
+    pub const bg_base = Vapor.Types.Color.palette(.background);
+    pub const bg_card = Vapor.Types.Color.palette(.background);
+    pub const bg_elevated = Vapor.Types.Color.palette(.background);
+    pub const bg_hover = Vapor.Types.Color.hex("#3f3f46");
     pub const border = Vapor.Types.Color.hex("#27272a");
     pub const border_light = Vapor.Types.Color.hex("#3f3f46");
     pub const text = Vapor.Types.Color.palette(.text_color);
@@ -803,7 +807,6 @@ fn toggleDatePicker() void {
 }
 
 fn handleViewException(txn: *Exception) void {
-    Vapor.print("handleViewException {s}", .{txn.user.email});
     selected_exception = txn;
     detail_sheet.open();
 }
@@ -837,7 +840,6 @@ fn handleRefresh() void {
 }
 
 fn onSearch(evt: *Vapor.Event) void {
-    std.log.info("onSearch", .{});
     errors_table.onSearch(evt.text(), 0);
 }
 
@@ -1028,12 +1030,12 @@ const SIDEBAR_EXPANDED = 240; // or whatever you want
 
 fn SmallMenu() void {
     // Logo
-    Box()
+    Row()
         .width(.percent(100))
         .layout(.left_center)
         .spacing(12)
         .children({
-        Box()
+        Row()
             .height(.px(40))
             .width(.px(ICON_AREA_WIDTH))
             .layout(.center)
@@ -1051,63 +1053,65 @@ fn SmallMenu() void {
 
     // Navigation Items
     Stack()
+        .height(.expand)
         .width(.percent(100))
-        .layout(.left_center)
+        .layout(.top_left)
         .children({
         for (std.enums.values(NavItem)) |nav_item| {
+            if (nav_item == .settings) continue;
             const is_active = selected_nav == nav_item;
-            Box()
+            Row()
                 .layout(.left_center)
                 .width(.px(40))
                 .height(.px(40))
                 .pointer()
-                .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
                 .duration(150)
+                .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
                 .pos(.relative)
                 .children({
-                Box()
+                Row()
                     .height(.px(40))
                     .width(.px(40))
                     .layout(.center)
                     .children({
                     Icon(nav_item.icon())
-                        .font(14, 100, if (nav_item == selected_nav) .white else Theme.text_secondary)
+                        .font(14, 100, if (nav_item == selected_nav) .palette(.background) else Theme.text_secondary)
                         .end();
                 });
                 if (is_active) {
-                    const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .hex("#222160"));
+                    const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
                     const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
-                    Box()
+                    Row()
                         .pos(border_tl_pos)
                         .width(.px(6))
                         .height(.px(6))
                         .border(border_tl)
                         .children({});
 
-                    const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .hex("#222160"));
+                    const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
                     const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
 
-                    Box()
+                    Row()
                         .pos(border_tr_pos)
                         .width(.px(6))
                         .height(.px(6))
                         .border(border_tr)
                         .children({});
 
-                    const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .hex("#222160"));
+                    const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
                     const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
 
-                    Box()
+                    Row()
                         .pos(border_bl_pos)
                         .width(.px(6))
                         .height(.px(6))
                         .border(border_bl)
                         .children({});
 
-                    const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .hex("#222160"));
+                    const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
                     const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
 
-                    Box()
+                    Row()
                         .pos(border_br_pos)
                         .width(.px(6))
                         .height(.px(6))
@@ -1119,6 +1123,69 @@ fn SmallMenu() void {
             });
         }
     });
+    const is_active = selected_nav == .settings;
+    const nav_item = NavItem.settings;
+    Row()
+        .layout(.left_center)
+        .width(.px(40))
+        .height(.px(40))
+        .pointer()
+        .duration(150)
+        .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
+        .pos(.relative)
+        .children({
+        Row()
+            .height(.px(40))
+            .width(.px(40))
+            .layout(.center)
+            .children({
+            Icon(nav_item.icon())
+                .font(14, 100, if (nav_item == selected_nav) .palette(.background) else Theme.text_secondary)
+                .end();
+        });
+        if (is_active) {
+            const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
+            const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
+            Row()
+                .pos(border_tl_pos)
+                .width(.px(6))
+                .height(.px(6))
+                .border(border_tl)
+                .children({});
+
+            const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
+            const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
+
+            Row()
+                .pos(border_tr_pos)
+                .width(.px(6))
+                .height(.px(6))
+                .border(border_tr)
+                .children({});
+
+            const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
+            const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
+
+            Row()
+                .pos(border_bl_pos)
+                .width(.px(6))
+                .height(.px(6))
+                .border(border_bl)
+                .children({});
+
+            const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
+            const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
+
+            Row()
+                .pos(border_br_pos)
+                .width(.px(6))
+                .height(.px(6))
+                .border(border_br)
+                .children({});
+        } else {
+            Vapor.Null();
+        }
+    });
 }
 
 fn hover(_: *Vapor.Event) void {
@@ -1126,6 +1193,7 @@ fn hover(_: *Vapor.Event) void {
 }
 
 fn leave(_: *Vapor.Event) void {
+    is_hovered = false;
     sidebar.show_menu = false;
 }
 
@@ -1139,16 +1207,39 @@ fn onHoverNav(is_active: bool, _: *Vapor.Event) void {
     }
 }
 
-fn onLeaveNav(_: *Vapor.Event) void {
-    is_hovered = false;
+fn openSettings() void {
+    Vapor.Kit.navigate(NavItem.settings.route());
+    Vapor.lib.store("selected_nav", @tagName(NavItem.settings));
+    selected_nav = NavItem.settings;
+    is_hovered = true;
 }
 
 pub fn renderNavigation() void {
-    const nav = Vapor.lib.getStore([]const u8, "selected_nav") orelse "dashboard";
-    selected_nav = std.meta.stringToEnum(NavItem, nav) orelse .overview;
+    const path = Vapor.Kit.Window.path();
+    selected_nav = blk: {
+        if (std.mem.eql(u8, path, "/")) {
+            break :blk .overview;
+        } else if (std.mem.eql(u8, path, "/errors")) {
+            break :blk .errors;
+        } else if (std.mem.eql(u8, path, "/database")) {
+            break :blk .database;
+        } else if (std.mem.eql(u8, path, "/router")) {
+            break :blk .router;
+        } else if (std.mem.eql(u8, path, "/sql_editor")) {
+            break :blk .sql_editor;
+        } else if (std.mem.eql(u8, path, "/profiles")) {
+            break :blk .profiles;
+        } else if (std.mem.eql(u8, path, "/tables")) {
+            break :blk .tables;
+        } else if (std.mem.eql(u8, path, "/insights")) {
+            break :blk .insights;
+        } else {
+            break :blk .settings;
+        }
+    };
 
     const sidebar_width: Vapor.Types.Sizing = if (sidebar.show_menu) .px(SIDEBAR_EXPANDED) else .px(SIDEBAR_COLLAPSED);
-    Box()
+    Row()
         .pos(.tl(.percent(0), .percent(0), .fixed))
         .zIndex(100)
         .width(sidebar_width)
@@ -1157,8 +1248,8 @@ pub fn renderNavigation() void {
         .transformOrigin(.left)
         .transition(.{ .properties = &.{ .transform, .width, .opacity, .padding }, .duration = 100, .timing = .easeInOut })
         .border(.right(1, .palette(.border_color_light)))
-        .onHover(hover)
-        .onLeave(leave)
+        .onHover(hover, .{})
+        .onLeave(leave, .{})
         .children({
         Stack()
             .pos(.tl(.percent(0), .percent(0), .absolute))
@@ -1171,11 +1262,11 @@ pub fn renderNavigation() void {
                 SmallMenu();
             } else {
                 // Logo
-                Box()
+                Row()
                     .layout(.left_center)
                     .spacing(12)
                     .children({
-                    Box()
+                    Row()
                         .height(.px(40))
                         .width(.px(ICON_AREA_WIDTH))
                         .layout(.center)
@@ -1201,11 +1292,13 @@ pub fn renderNavigation() void {
                 // Navigation Items
                 Stack()
                     .width(.percent(100))
-                    .layout(.left_center)
+                    .height(.expand)
+                    .layout(.top_left)
                     .children({
                     for (std.enums.values(NavItem)) |nav_item| {
+                        if (nav_item == .settings) continue;
                         const is_active = selected_nav == nav_item;
-                        ButtonCtx(selectNav, .{nav_item})
+                        Vapor.Button(selectNav, .{nav_item})
                             .pos(.relative)
                             .layout(.left_center)
                             .spacing(12)
@@ -1215,15 +1308,15 @@ pub fn renderNavigation() void {
                             .duration(150)
                             .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
                             .hover(.{
-                                .background = if (is_active) .hex("#222160") else .palette(.highlight_color),
+                                // .color_mix = if (is_active) .darken(.background_color, .palette(.tint), 0.5) else .darken(.background_color, .palette(.highlight_color), 0),
+                                .background = if (is_active) .darken(.palette(.tint), 0.5) else .palette(.highlight_color),
                             })
-                            .onHoverCtx(onHoverNav, .{is_active})
-                            .onLeave(onLeaveNav)
+                            .onHover(onHoverNav, .{is_active})
                             .children({
                             if (is_active) {
-                                const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .hex("#222160"));
+                                const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
                                 const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
-                                Box()
+                                Row()
                                     .id("nav-button-top-left")
                                     .pos(border_tl_pos)
                                     .width(.px(6))
@@ -1231,10 +1324,10 @@ pub fn renderNavigation() void {
                                     .border(border_tl)
                                     .children({});
 
-                                const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .hex("#222160"));
+                                const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
                                 const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
 
-                                Box()
+                                Row()
                                     .id("nav-button-top-right")
                                     .pos(border_tr_pos)
                                     .width(.px(6))
@@ -1242,10 +1335,10 @@ pub fn renderNavigation() void {
                                     .border(border_tr)
                                     .children({});
 
-                                const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .hex("#222160"));
+                                const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
                                 const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
 
-                                Box()
+                                Row()
                                     .id("nav-button-bottom-left")
                                     .pos(border_bl_pos)
                                     .width(.px(6))
@@ -1253,10 +1346,10 @@ pub fn renderNavigation() void {
                                     .border(border_bl)
                                     .children({});
 
-                                const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .hex("#222160"));
+                                const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
                                 const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
 
-                                Box()
+                                Row()
                                     .id("nav-button-bottom-right")
                                     .pos(border_br_pos)
                                     .width(.px(6))
@@ -1267,7 +1360,7 @@ pub fn renderNavigation() void {
                                 Vapor.Null();
                             }
 
-                            Box()
+                            Row()
                                 .height(.px(40))
                                 .width(.px(40))
                                 .layout(.center)
@@ -1292,6 +1385,94 @@ pub fn renderNavigation() void {
                         });
                     }
                 });
+
+                const is_active = selected_nav == .settings;
+                const nav_item = NavItem.settings;
+                Vapor.Button(openSettings, .{})
+                    .pos(.relative)
+                    .layout(.left_center)
+                    .spacing(12)
+                    .width(.percent(100))
+                    .height(.px(40))
+                    .pointer()
+                    .duration(150)
+                    .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
+                    .hover(.{
+                        // .color_mix = if (is_active) .darken(.background_color, .palette(.tint), 0.5) else .darken(.background_color, .palette(.highlight_color), 0),
+                        .background = if (is_active) .darken(.palette(.tint), 0.5) else .palette(.highlight_color),
+                    })
+                    .onHover(onHoverNav, .{is_active})
+                    .children({
+                    if (is_active) {
+                        const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
+                        const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
+                        Row()
+                            .id("nav-button-top-left")
+                            .pos(border_tl_pos)
+                            .width(.px(6))
+                            .height(.px(6))
+                            .border(border_tl)
+                            .children({});
+
+                        const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
+                        const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
+
+                        Row()
+                            .id("nav-button-top-right")
+                            .pos(border_tr_pos)
+                            .width(.px(6))
+                            .height(.px(6))
+                            .border(border_tr)
+                            .children({});
+
+                        const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
+                        const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
+
+                        Row()
+                            .id("nav-button-bottom-left")
+                            .pos(border_bl_pos)
+                            .width(.px(6))
+                            .height(.px(6))
+                            .border(border_bl)
+                            .children({});
+
+                        const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
+                        const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
+
+                        Row()
+                            .id("nav-button-bottom-right")
+                            .pos(border_br_pos)
+                            .width(.px(6))
+                            .height(.px(6))
+                            .border(border_br)
+                            .children({});
+                    } else {
+                        Vapor.Null();
+                    }
+
+                    Row()
+                        .height(.px(40))
+                        .width(.px(40))
+                        .layout(.center)
+                        .children({
+                        Icon(nav_item.icon())
+                            .font(14, 100, if (nav_item == selected_nav) .white else Theme.text_secondary)
+                            .end();
+                    });
+
+                    Stack()
+                        .width(.percent(100))
+                        .layout(.left_center)
+                        .children({
+                        Text(nav_item.label())
+                            .layout(.left_center)
+                            .animationEnter("opaque-fade-in")
+                            .animationExit("opaque-fade-out")
+                            .fontFamily(font_family)
+                            .font(14, 100, if (is_active) .white else Theme.text_secondary)
+                            .end();
+                    });
+                });
             }
         });
     });
@@ -1300,7 +1481,7 @@ pub fn renderNavigation() void {
 fn renderNavButton(item: NavItem) void {
     const is_active = selected_nav == item;
 
-    ButtonCtx(selectNav, .{item})
+    Button(selectNav, .{item})
         .width(.percent(100))
         .padding(.xy(14, 4))
         .background(if (is_active) .transparentizeHex(.palette(.tint), 0.1) else .transparent)
@@ -1314,7 +1495,7 @@ fn renderNavButton(item: NavItem) void {
             .background = if (is_active) .transparentizeHex(.palette(.tint), 0.1) else .palette(.highlight_color),
         })
         .children({
-        Box()
+        Row()
             .width(.px(32))
             .height(.px(32))
             .layout(.center)
@@ -1331,40 +1512,13 @@ fn renderNavButton(item: NavItem) void {
 }
 
 pub fn renderHeader() void {
-    Box()
+    Row()
         .width(.percent(100))
         .background(.palette(.tint))
-        // .background(.hex("#0D187B"))
-        // .height(.px(72))
         .padding(.xy(28, 6))
-        // .background(Theme.bg_base)
         .layout(.x_between_center)
         .pos(.relative)
         .children({
-        // Box()
-        //     .class("hex-button")
-        //     .pos(.tl(.percent(80), .percent(50), .absolute))
-        //     .background(.palette(.text_color))
-        //     .width(.px(42))
-        //     .height(.px(42))
-        //     .layout(.center)
-        //     .children({
-        //     Box()
-        //         .class("hex-button-inner")
-        //         .background(.palette(.tint))
-        //         .width(.px(20))
-        //         .height(.px(20))
-        //         .layout(.center)
-        //         .children({
-        //         Box()
-        //             .class("hex-button-inner-inner")
-        //             .background(.palette(.text_color))
-        //             .width(.px(8))
-        //             .height(.px(8))
-        //             .children({});
-        //     });
-        // });
-
         Vapor.Spacer(16)
             .pos(.tl(.percent(80), .percent(0), .absolute))
             .layer(Vapor.Types.BackgroundLayer.line(2, 4, .diagonal_up, .palette(.text_color)))
@@ -1373,30 +1527,27 @@ pub fn renderHeader() void {
         Vapor.Spacer(48)
             .pos(.tl(.percent(0), .percent(1), .absolute))
             .border(.sharp(.tblr(0, 1, 1, 1), .palette(.background)))
-            // .layer(Vapor.Types.BackgroundLayer.line(1, 4, .diagonal_up, .palette(.text_color)))
             .width(.percent(40))
             .end();
         // Left: Title
         Stack()
             .spacing(4)
             .layout(.left_center)
-            // .background(.palette(.tint))
             .padding(.horizontal(12))
             .children({
             Text(selected_nav.label())
-                // .fontFamily("")
-                .font(18, 100, .white)
+                .font(18, 100, .palette(.background))
                 .end();
         });
 
         // Right: Controls
-        Box()
+        Row()
             .layout(.right_center)
             .spacing(12)
             .children({
 
             // Time range select
-            Box()
+            Row()
                 .width(.px(160))
                 .children({
                 time_range_select.renderPos(.bottom);
@@ -1408,7 +1559,7 @@ pub fn renderHeader() void {
                 .padding(.xy(14, 8))
                 .children({
                 if (is_live_mode) {
-                    Box()
+                    Row()
                         .width(.px(8))
                         .height(.px(8))
                         .background(.palette(.tint))
@@ -1435,7 +1586,7 @@ pub fn renderHeader() void {
                     .end();
             });
 
-            Box()
+            Row()
                 .width(.px(40))
                 .height(.px(40))
                 .pos(.relative)
@@ -1454,7 +1605,7 @@ pub fn renderHeader() void {
                 });
 
                 if (show_date_picker) {
-                    Box()
+                    Row()
                         .pos(.tr(.px(44), .px(0), .absolute))
                         .zIndex(1000)
                         .children({
@@ -1462,12 +1613,6 @@ pub fn renderHeader() void {
                     });
                 }
             });
-
-            // Button(Vapor.lib.checkWasmMemory, .{}).children({
-            //     Text("Check Memory")
-            //         .fontSize(16)
-            //         .end();
-            // });
 
             // Refresh button
             Button(toggleLiveMode, .{})
@@ -1482,6 +1627,34 @@ pub fn renderHeader() void {
                     .font(18, 700, .palette(.text_color))
                     .end();
             });
+
+            Button(toggleTheme, .{})
+                .background(.palette(.background))
+                .width(.px(40))
+                .height(.px(40))
+                .layout(.center)
+                .pointer()
+                .children({
+                Icon(.cloud_moon)
+                    .inheritHover(&.{.text_color})
+                    .font(18, 700, .palette(.text_color))
+                    .end();
+            });
+
+            if (selected_nav == .router) {
+                Button(Router.toggleView, .{})
+                    .background(.palette(.background))
+                    .width(.px(40))
+                    .height(.px(40))
+                    .layout(.center)
+                    .pointer()
+                    .children({
+                    Icon(if (Router.view == .global) .global else .router)
+                        .inheritHover(&.{.text_color})
+                        .font(18, 700, .palette(.text_color))
+                        .end();
+                });
+            }
         });
     });
 }
@@ -1491,15 +1664,15 @@ fn renderMetricCard(
     comptime value: []const u8,
     comptime change: []const u8,
     comptime is_positive: bool,
-    _: *const Vapor.IconTokens,
+    _: Vapor.IconType,
 ) void {
-    Box()
+    Row()
         .width(.percent(25))
         .padding(.all(24))
         .direction(.column)
         .spacing(16)
         .children({
-        Box()
+        Row()
             .layout(.x_between_center)
             .children({
             Text(title)
@@ -1516,11 +1689,11 @@ fn renderMetricCard(
                 .fontFamily("IBM Plex Mono,monospace")
                 .end();
 
-            Box()
+            Row()
                 .layout(.left_center)
                 .spacing(6)
                 .children({
-                Box()
+                Row()
                     .padding(.xy(6, 3))
                     .background(.transparentizeHex(if (is_positive) Theme.success else Theme.err, 0.5))
                     .border(.round(if (is_positive) Theme.success else Theme.err, .all(4)))
@@ -1545,7 +1718,7 @@ fn renderMetricCard(
 }
 
 const cut_out =
-    \\<svg viewBox="0 0 432 524" fill="none" xmlns="http://www.w3.org/2000/svg">
+    \\<svg viewRow="0 0 432 524" fill="none" xmlns="http://www.w3.org/2000/svg">
     \\<g filter="url(#filter0_d_4956_6208)">
     \\<path d="M426 502C426 508.627 420.627 514 414 514H18C11.3726 514 6 508.627 6 502V176C6 169.373 11.3726 164 18 164H156C162.627 164 168 158.627 168 152V14C168 7.37259 173.373 2 180 2H414C420.627 2 426 7.37258 426 14V502Z" />
     \\</g>
@@ -1572,7 +1745,7 @@ fn renderDashboardView() void {
         .spacing(28)
         .scroll(.scroll_y())
         .children({
-        Box()
+        Row()
             .width(.percent(100))
             .layout(.top_left)
             .direction(.column)
@@ -1580,7 +1753,7 @@ fn renderDashboardView() void {
             .spacing(20)
             .children({
             // Main chart
-            Box()
+            Row()
                 .width(.percent(100))
                 .height(.percent(100))
                 .padding(.all(16))
@@ -1615,7 +1788,7 @@ fn renderDashboardView() void {
                         .children({
                         error_chart.render();
                         const date = Vapor.DateTime.now().format(Vapor.arena(.frame)) catch "";
-                        Box()
+                        Row()
                             .width(.percent(100))
                             .layout(.x_even_center)
                             .children({
@@ -1627,7 +1800,7 @@ fn renderDashboardView() void {
                     });
                 });
 
-                Box()
+                Row()
                     .hw(.grow, .px(360))
                     .direction(.column)
                     .padding(.all(16))
@@ -1645,7 +1818,7 @@ fn renderDashboardView() void {
                         .margin(.b(32))
                         .end();
                     for (0..3) |_| {
-                        Box()
+                        Row()
                             .width(.percent(100))
                             .padding(.xy(12, 10))
                             .border(.round(.palette(.border_color_light), .all(8)))
@@ -1654,7 +1827,7 @@ fn renderDashboardView() void {
                             .newShadow(Vapor.Types.NewShadow.init()
                                 .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.05)))
                             .children({
-                            Box()
+                            Row()
                                 .direction(.column)
                                 .spacing(4)
                                 .children({
@@ -1663,7 +1836,7 @@ fn renderDashboardView() void {
 
                                 Vapor.Code("/api/v1/{users}").font(14, 300, Theme.text_muted).end();
                             });
-                            Box()
+                            Row()
                                 .spacing(8)
                                 .children({
                                 Vapor.Text("P99").font(14, 100, Theme.warning).end();
@@ -1672,11 +1845,11 @@ fn renderDashboardView() void {
                         });
                     }
                 });
-                Box()
+                Row()
                     .direction(.column)
                     .spacing(8)
                     .children({
-                    Box()
+                    Row()
                         .padding(.all(16))
                         .radius(.all(12))
                         .background(.hex("#FBFAF7"))
@@ -1686,7 +1859,7 @@ fn renderDashboardView() void {
                         revenue_chart.render();
                     });
 
-                    Box()
+                    Row()
                         .padding(.all(16))
                         .radius(.all(12))
                         .background(.hex("#FBFAF7"))
@@ -1699,7 +1872,7 @@ fn renderDashboardView() void {
             });
         });
 
-        Box()
+        Row()
             .width(.percent(100))
             .height(.percent(100))
             .padding(.all(16))
@@ -1716,7 +1889,7 @@ fn renderDashboardView() void {
                 .spacing(2)
                 .children({
                 const date = Vapor.DateTime.now().format(Vapor.arena(.frame)) catch "";
-                Box()
+                Row()
                     .spacing(32)
                     .layout(.right_center)
                     .children({
@@ -1731,7 +1904,7 @@ fn renderDashboardView() void {
                         TextFmt("Date: {s}", .{date}).font(12, 300, .palette(.text_color)).end();
                     });
                 });
-                Box()
+                Row()
                     .spacing(32)
                     .layout(.right_center)
                     .children({
@@ -1750,13 +1923,13 @@ fn renderDashboardView() void {
         });
 
         // Errors section
-        Box()
+        Row()
             .width(.percent(100))
             .padding(.all(24))
             .direction(.column)
             .spacing(20)
             .children({
-            Box()
+            Row()
                 .layout(.x_between_center)
                 .children({
                 Stack()
@@ -1772,13 +1945,13 @@ fn renderDashboardView() void {
                         .end();
                 });
 
-                Box()
+                Row()
                     .layout(.right_center)
                     .width(.percent(30))
                     .spacing(12)
                     .children({
                     Field.render(.{ .label = "Search Errors...", .value = .{ .string = &search_query }, .on_change = onSearch, .background = Theme.bg_base });
-                    // Box()
+                    // Row()
                     //     .width(.px(140))
                     //     .children({
                     //     status_filter.renderPos(.bottom);
@@ -1798,7 +1971,7 @@ fn renderDashboardView() void {
                 });
             });
 
-            Box()
+            Row()
                 .width(.percent(100))
                 // .height(.px(720))
                 .layout(.top_center)
@@ -1812,9 +1985,9 @@ fn renderDashboardView() void {
 
 fn renderChartTypeButton(chart_btn_type: ChartType, label: []const u8) void {
     const is_active = chart_type == chart_btn_type;
-    Box()
+    Row()
         .padding(.xy(12, 8))
-        .background(.{ .color = if (is_active) Theme.accent else .transparent })
+        .background(if (is_active) Theme.accent else .transparent)
         .border(.round(if (is_active) Theme.accent else Theme.border, .all(6)))
         .pointer()
         .children({
@@ -1826,7 +1999,7 @@ fn renderChartTypeButton(chart_btn_type: ChartType, label: []const u8) void {
 }
 
 fn renderProductRow(comptime name: []const u8, comptime revenue: []const u8, comptime percentage: u32) void {
-    Box()
+    Row()
         .width(.percent(100))
         .layout(.x_between_center)
         .children({
@@ -1842,20 +2015,20 @@ fn renderProductRow(comptime name: []const u8, comptime revenue: []const u8, com
                 .fontFamily("IBM Plex Mono,monospace")
                 .end();
         });
-        Box()
+        Row()
             .layout(.right_center)
             .spacing(8)
             .children({
-            Box()
+            Row()
                 .width(.px(80))
                 .height(.px(6))
                 .background(Theme.bg_elevated)
                 .border(.round(Theme.bg_elevated.color.?, .all(99)))
                 .children({
-                Box()
+                Row()
                     .width(.percent(percentage))
                     .height(.percent(100))
-                    .background(.{ .color = Theme.accent })
+                    .background(Theme.accent)
                     .border(.round(Theme.accent, .all(99)))
                     .children({});
             });
@@ -1869,18 +2042,18 @@ fn renderProductRow(comptime name: []const u8, comptime revenue: []const u8, com
 }
 
 fn renderFunnelStep(comptime name: []const u8, comptime value: []const u8, comptime percentage: u32) void {
-    Box()
+    Row()
         .width(.percent(100))
         .layout(.x_between_center)
         .children({
-        Box()
+        Row()
             .layout(.left_center)
             .spacing(12)
             .children({
-            Box()
+            Row()
                 .width(.px(percentage))
                 .height(.px(8))
-                .background(.{ .color = Theme.accent })
+                .background(Theme.accent)
                 .border(.round(Theme.accent, .all(4)))
                 .children({});
             Text(name)
@@ -1904,7 +2077,7 @@ fn renderErrorsView() void {
         .layout(.top_center)
         .children({
         // Table
-        Box()
+        Row()
             .width(.percent(100))
             .layer(.grid(14, 1, .transparentizeHex(.black, 0.05)))
             .children({
@@ -1924,7 +2097,7 @@ fn renderAnalyticsView() void {
             .font(18, 400, Theme.text_muted)
             .fontFamily("IBM Plex Mono,monospace")
             .end();
-        Box()
+        Row()
             .width(.percent(100))
             .layer(.grid(14, 1, .transparentizeHex(.black, 0.05)))
             .children({
@@ -1955,7 +2128,7 @@ fn renderRouterView() void {
         .spacing(24)
         .children({
         // Profile settings
-        Box()
+        Row()
             .width(.px(600))
             .padding(.all(24))
             .direction(.column)
@@ -1969,7 +2142,7 @@ fn renderRouterView() void {
             Field.render(.{ .label = "Display Name", .value = .{ .string = &search_query } });
             Field.render(.{ .label = "Email Address", .value = .{ .email = &email_query }, .type = .email });
 
-            Box()
+            Row()
                 .layout(.x_between_center)
                 .children({
                 Text("Enable Notifications")
@@ -1979,7 +2152,7 @@ fn renderRouterView() void {
                 Switch.render("notifications-switch", Vapor.alert, .{ "{s}", .{"Im a switch"} });
             });
 
-            Box()
+            Row()
                 .layout(.x_between_center)
                 .children({
                 Text("Dark Mode")
@@ -2001,7 +2174,7 @@ fn renderDetailSheetContent(_: *Sheet) void {
             .spacing(24)
             .children({
             // Header
-            Box()
+            Row()
                 .layout(.x_between_center)
                 .children({
                 Text("Exception Details")
@@ -2021,7 +2194,7 @@ fn renderDetailSheetContent(_: *Sheet) void {
             });
 
             // // Amount
-            // Box()
+            // Row()
             //     .width(.percent(100))
             //     .padding(.all(20))
             //     .direction(.column)
@@ -2036,7 +2209,7 @@ fn renderDetailSheetContent(_: *Sheet) void {
             //         .font(36, 700, Theme.text)
             //         .fontFamily("IBM Plex Mono,monospace")
             //         .end();
-            //     Box()
+            //     Row()
             //         .padding(.xy(10, 6))
             //         .children({
             //         Text(txn.status.label())
@@ -2059,24 +2232,24 @@ fn renderDetailSheetContent(_: *Sheet) void {
             });
 
             // Actions
-            Box()
+            Row()
                 .width(.percent(100))
                 .layout(.left_center)
                 .spacing(12)
                 .children({
                 Button(handleRefundException, .{@constCast(txn)})
                     .padding(.xy(12, 8))
-                    .background(.{ .color = Theme.warning })
+                    .background(Theme.warning)
                     .border(.round(Theme.warning, .all(12)))
                     .pointer()
                     .layout(.center)
                     .spacing(8)
                     .children({
                     Icon(.arrow_counterclockwise)
-                        .font(16, 400, Theme.bg_base.color)
+                        .font(16, 400, Theme.bg_base)
                         .end();
                     Text("Report")
-                        .font(14, 500, Theme.bg_base.color)
+                        .font(14, 500, Theme.bg_base)
                         .fontFamily(font_family)
                         .end();
                 });
@@ -2102,7 +2275,7 @@ fn renderDetailSheetContent(_: *Sheet) void {
 }
 
 fn renderDetailRow(label: []const u8, value: []const u8) void {
-    Box()
+    Row()
         .width(.percent(100))
         .layout(.x_between_center)
         .padding(.vertical(12))
@@ -2120,7 +2293,7 @@ fn renderDetailRow(label: []const u8, value: []const u8) void {
 }
 
 fn renderDetailRowFmt(comptime label: []const u8, comptime fmt: []const u8, args: anytype) void {
-    Box()
+    Row()
         .width(.percent(100))
         .layout(.x_between_center)
         .padding(.vertical(12))
@@ -2144,7 +2317,7 @@ fn renderDetailRowFmt(comptime label: []const u8, comptime fmt: []const u8, args
 pub fn render() void {
     const nav = Vapor.lib.getStore([]const u8, "selected_nav") orelse "dashboard";
     selected_nav = std.meta.stringToEnum(NavItem, nav) orelse .overview;
-    // Box()
+    // Row()
     //     .width(.percent(100))
     //     .height(.percent(100))
     //     .scroll(.none())
@@ -2164,7 +2337,7 @@ pub fn render() void {
     //         // renderHeader();
 
     // Content
-    Box()
+    Row()
         .width(.percent(100))
         .height(.percent(100))
         .scroll(.scroll_y())

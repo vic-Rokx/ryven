@@ -1,6 +1,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const ColumnType = Opaque.ColumnType;
 const DataColumn = Opaque.DataColumn;
 const Field = Opaque.Field;
@@ -111,10 +111,16 @@ fn formatValue(allocator: std.mem.Allocator, col: DataColumn, value: Field.Value
                 .{ dt.hour, dt.minute, dt.second },
             ) catch unreachable;
         },
+        // .interval => {
+        //     const iv = value.interval.*;
+        //     toMicroseconds
+        //     return std.fmt.allocPrint(allocator, "'{s}'", .{iv.toIso8601(allocator)}) catch unreachable;
+        // },
         .array => {
             // Array types not yet supported in the row editor UI
             return "DEFAULT";
         },
+        else => return "DEFAULT",
     }
 }
 
@@ -166,6 +172,11 @@ pub fn buildInsertSql(
             .json => |val| {
                 col_values.append(val.text) catch unreachable;
             },
+            .interval => |val| {
+                var buf: [128]u8 = undefined;
+                const interval_val = allocator.dupe(u8, val.toIso8601(buf[0..])) catch unreachable;
+                col_values.append(interval_val) catch unreachable;
+            },
             .empty => {},
         }
     }
@@ -174,26 +185,25 @@ pub fn buildInsertSql(
 
     // Build: INSERT INTO "table" ("col1", "col2") VALUES (val1, val2);
     // First join column names
-    var sql_buf = ArrayList(u8).init(allocator);
-    const writer = sql_buf.writer();
+    var writer = ArrayList(u8).init(allocator);
 
     writer.print("INSERT INTO \"{s}\" (", .{table_name}) catch unreachable;
 
     for (col_names.items, 0..) |name, i| {
-        if (i > 0) writer.writeAll(", ") catch unreachable;
-        writer.writeAll(name) catch unreachable;
+        if (i > 0) writer.appendSlice(", ") catch unreachable;
+        writer.appendSlice(name) catch unreachable;
     }
 
-    writer.writeAll(") VALUES (") catch unreachable;
+    writer.appendSlice(") VALUES (") catch unreachable;
 
     for (col_values.items, 0..) |val, i| {
-        if (i > 0) writer.writeAll(", ") catch unreachable;
-        writer.writeAll(val) catch unreachable;
+        if (i > 0) writer.appendSlice(", ") catch unreachable;
+        writer.appendSlice(val) catch unreachable;
     }
 
-    writer.writeAll(")") catch unreachable;
+    writer.appendSlice(")") catch unreachable;
 
-    return sql_buf.items;
+    return writer.items;
 }
 
 // ============================================================================
@@ -236,4 +246,223 @@ test "buildInsertSql basic" {
     try std.testing.expectEqualStrings(
         \\INSERT INTO "users" ("name", "age") VALUES ('Alice', 30)
     , sql.?);
+}
+
+// ============================================================================
+// SQL ALTER TABLE builder
+// ============================================================================
+//
+// Generates the SQL needed to apply edits to an existing column.
+//
+// Postgres quirks this handles:
+//   - RENAME COLUMN can't be combined with other ALTER COLUMN actions in the
+//     same statement, so a rename gets emitted as a separate statement.
+//   - Type changes need a USING clause to tell Postgres how to cast existing
+//     data. We use the simplest cast: "col"::newtype. This will fail at the
+//     DB layer if the cast isn't valid (e.g. "abc" → int), which is what
+//     you want — surface the error rather than silently dropping data.
+//   - Primary key changes are constraint-level, not column-level. We emit
+//     ADD/DROP CONSTRAINT statements separately.
+
+/// Maps our ColumnType enum to a Postgres type name for use in
+/// ALTER COLUMN ... TYPE.
+fn columnTypeToSqlType(ct: ColumnType) []const u8 {
+    return switch (ct) {
+        .string => "text",
+        .int => "bigint",
+        .float => "double precision",
+        .boolean => "boolean",
+        .uuid => "uuid",
+        .date => "date",
+        .time => "time",
+        .datetime => "timestamp",
+        .json => "json",
+        .jsonb => "jsonb",
+        .interval => "interval",
+        .array => "text[]", // generic fallback — arrays need an element type
+    };
+}
+
+/// Describes the original column state plus the edits the user made.
+/// Pass both so the builder can diff and only emit SQL for what changed.
+pub const ColumnEdit = struct {
+    table_name: []const u8,
+
+    // Original state (what the column looks like in the DB right now)
+    old_name: []const u8,
+    old_type: ColumnType,
+    old_primary: bool,
+
+    // New state (what the user wants it to look like)
+    new_name: []const u8,
+    new_type: ColumnType,
+    new_primary: bool,
+};
+
+/// Builds the SQL statement(s) needed to apply a column edit.
+///
+/// Returns null if nothing changed. Otherwise returns one or more
+/// semicolon-separated statements.
+///
+/// Examples:
+///   - rename only:        ALTER TABLE "t" RENAME COLUMN "old" TO "new";
+///   - type only:          ALTER TABLE "t" ALTER COLUMN "c" TYPE bigint USING "c"::bigint;
+///   - rename + type:      two statements joined with ;
+///   - add primary key:    ALTER TABLE "t" ADD CONSTRAINT "t_c_pkey" PRIMARY KEY ("c");
+pub fn buildAlterColumnSql(
+    allocator: std.mem.Allocator,
+    edit: ColumnEdit,
+) ?[]const u8 {
+    const renamed = !std.mem.eql(u8, edit.old_name, edit.new_name);
+    const retyped = edit.old_type != edit.new_type;
+    const pk_changed = edit.old_primary != edit.new_primary;
+
+    if (!renamed and !retyped and !pk_changed) return null;
+
+    var writer = ArrayList(u8).init(allocator);
+
+    // The column name we use for type/PK changes is the *new* name if a rename
+    // is happening — because the rename statement runs first, by the time we
+    // get to the type change the column already has its new name.
+    const ref_name = edit.new_name;
+
+    // 1. RENAME COLUMN (must be its own statement in Postgres)
+    if (renamed) {
+        writer.print(
+            "ALTER TABLE \"{s}\" RENAME COLUMN \"{s}\" TO \"{s}\"",
+            .{ edit.table_name, edit.old_name, edit.new_name },
+        ) catch unreachable;
+    }
+
+    // 2. ALTER COLUMN TYPE
+    if (retyped) {
+        if (writer.items.len > 0) writer.appendSlice("; ") catch unreachable;
+        const sql_type = columnTypeToSqlType(edit.new_type);
+        writer.print(
+            "ALTER TABLE \"{s}\" ALTER COLUMN \"{s}\" TYPE {s} USING \"{s}\"::{s}",
+            .{ edit.table_name, ref_name, sql_type, ref_name, sql_type },
+        ) catch unreachable;
+    }
+
+    // 3. PRIMARY KEY add/drop
+    //
+    // Postgres only allows one PK constraint per table, so if the user is
+    // *adding* PK to this column, we'd ideally want to drop any existing PK
+    // first. We don't know about other columns here, so we just attempt the
+    // ADD — the DB will surface a "multiple primary keys" error if there's
+    // already one. Caller is responsible for that case if it matters.
+    if (pk_changed) {
+        if (writer.items.len > 0) writer.appendSlice("; ") catch unreachable;
+
+        // Constraint name follows Postgres' default convention: "<table>_pkey"
+        const constraint_name = std.fmt.allocPrint(
+            allocator,
+            "{s}_pkey",
+            .{edit.table_name},
+        ) catch unreachable;
+        defer allocator.free(constraint_name);
+
+        if (edit.new_primary) {
+            writer.print(
+                "ALTER TABLE \"{s}\" ADD CONSTRAINT \"{s}\" PRIMARY KEY (\"{s}\")",
+                .{ edit.table_name, constraint_name, ref_name },
+            ) catch unreachable;
+        } else {
+            writer.print(
+                "ALTER TABLE \"{s}\" DROP CONSTRAINT \"{s}\"",
+                .{ edit.table_name, constraint_name },
+            ) catch unreachable;
+        }
+    }
+
+    return writer.items;
+}
+
+// ============================================================================
+// Tests for ALTER
+// ============================================================================
+
+test "buildAlterColumnSql no changes" {
+    const sql = buildAlterColumnSql(std.testing.allocator, .{
+        .table_name = "users",
+        .old_name = "name",
+        .old_type = .string,
+        .old_primary = false,
+        .new_name = "name",
+        .new_type = .string,
+        .new_primary = false,
+    });
+    try std.testing.expect(sql == null);
+}
+
+test "buildAlterColumnSql rename only" {
+    const allocator = std.testing.allocator;
+    const sql = buildAlterColumnSql(allocator, .{
+        .table_name = "users",
+        .old_name = "name",
+        .old_type = .string,
+        .old_primary = false,
+        .new_name = "full_name",
+        .new_type = .string,
+        .new_primary = false,
+    }).?;
+    defer allocator.free(sql);
+
+    try std.testing.expectEqualStrings(
+        \\ALTER TABLE "users" RENAME COLUMN "name" TO "full_name"
+    , sql);
+}
+
+test "buildAlterColumnSql type only" {
+    const allocator = std.testing.allocator;
+    const sql = buildAlterColumnSql(allocator, .{
+        .table_name = "users",
+        .old_name = "age",
+        .old_type = .string,
+        .old_primary = false,
+        .new_name = "age",
+        .new_type = .int,
+        .new_primary = false,
+    }).?;
+    defer allocator.free(sql);
+
+    try std.testing.expectEqualStrings(
+        \\ALTER TABLE "users" ALTER COLUMN "age" TYPE bigint USING "age"::bigint
+    , sql);
+}
+
+test "buildAlterColumnSql rename + retype" {
+    const allocator = std.testing.allocator;
+    const sql = buildAlterColumnSql(allocator, .{
+        .table_name = "users",
+        .old_name = "age_str",
+        .old_type = .string,
+        .old_primary = false,
+        .new_name = "age",
+        .new_type = .int,
+        .new_primary = false,
+    }).?;
+    defer allocator.free(sql);
+
+    try std.testing.expectEqualStrings(
+        \\ALTER TABLE "users" RENAME COLUMN "age_str" TO "age"; ALTER TABLE "users" ALTER COLUMN "age" TYPE bigint USING "age"::bigint
+    , sql);
+}
+
+test "buildAlterColumnSql add primary key" {
+    const allocator = std.testing.allocator;
+    const sql = buildAlterColumnSql(allocator, .{
+        .table_name = "users",
+        .old_name = "id",
+        .old_type = .uuid,
+        .old_primary = false,
+        .new_name = "id",
+        .new_type = .uuid,
+        .new_primary = true,
+    }).?;
+    defer allocator.free(sql);
+
+    try std.testing.expectEqualStrings(
+        \\ALTER TABLE "users" ADD CONSTRAINT "users_pkey" PRIMARY KEY ("id")
+    , sql);
 }

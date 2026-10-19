@@ -20,8 +20,12 @@ pub const SuggestionKind = enum {
     data_type,
     operator,
     snippet,
+    database,
+    schema,
+    table,
+    column,
 
-    pub fn icon(self: SuggestionKind) *const IconTokens {
+    pub fn icon(self: SuggestionKind) Vapor.IconType {
         return switch (self) {
             .keyword => .body_text,
             .clause => .list_columns,
@@ -29,6 +33,10 @@ pub const SuggestionKind = enum {
             .data_type => .box,
             .operator => .plus_slash_minus,
             .snippet => .code_square,
+            .database => .box,
+            .schema => .list_columns,
+            .table => .list_columns,
+            .column => .body_text,
         };
     }
 
@@ -40,6 +48,10 @@ pub const SuggestionKind = enum {
             .data_type => .hex("#FFCB6B"),
             .operator => .hex("#89DDFF"),
             .snippet => .hex("#C3E88D"),
+            .database => .hex("#4EC9B0"),
+            .schema => .hex("#DCDCAA"),
+            .table => .hex("#569CD6"),
+            .column => .hex("#9CDCFE"),
         };
     }
 };
@@ -50,6 +62,11 @@ pub const Suggestion = struct {
     detail: ?[]const u8 = null,
     insert_text: ?[]const u8 = null, // For snippets with placeholders
     score: u32 = 0, // For ranking
+    binded: Vapor.Binded = .{},
+
+    pub fn scrollIntoView(self: *Suggestion) void {
+        self.binded.scrollIntoView(.{ .behavior = .instant, .block = .nearest });
+    }
 };
 
 // ============================================================================
@@ -99,9 +116,10 @@ pub const SQLAutoComplete = struct {
     cursor_x: f32 = 0,
     cursor_y: f32 = 0,
     context: SQLContext = .initial,
-    max_suggestions: usize = 10,
+    max_suggestions: usize = 32,
 
-    // Static suggestion lists
+    custom: std.array_list.Managed(Suggestion) = undefined,
+
     const Self = @This();
 
     pub fn init(allocator: Allocator) Self {
@@ -109,12 +127,65 @@ pub const SQLAutoComplete = struct {
             .allocator = allocator,
             .suggestions = std.array_list.Managed(Suggestion).init(allocator),
             .filtered = std.array_list.Managed(Suggestion).init(allocator),
+            .custom = std.array_list.Managed(Suggestion).init(allocator),
         };
     }
 
     pub fn deinit(self: *Self) void {
         self.suggestions.deinit();
         self.filtered.deinit();
+        self.custom.deinit();
+    }
+
+    // ========================================================================
+    // Custom Suggestions API
+    // ========================================================================
+
+    /// Add a single custom suggestion (e.g. a database, schema, table, or column).
+    pub fn addCustomEntry(self: *Self, text: []const u8, kind: SuggestionKind, detail: ?[]const u8) void {
+        self.custom.append(.{ .text = text, .kind = kind, .detail = detail, .score = 0 }) catch {};
+    }
+
+    /// Add many custom suggestions at once.
+    pub fn addCustomEntries(self: *Self, entries: []const Suggestion) void {
+        for (entries) |entry| {
+            self.custom.append(entry) catch {};
+        }
+    }
+
+    /// Remove all custom suggestions.
+    pub fn clearCustomEntries(self: *Self) void {
+        self.custom.clearRetainingCapacity();
+    }
+
+    /// Remove only custom suggestions of a specific kind.
+    pub fn clearCustomEntriesByKind(self: *Self, kind: SuggestionKind) void {
+        var i: usize = 0;
+        while (i < self.custom.items.len) {
+            if (self.custom.items[i].kind == kind) {
+                _ = self.custom.orderedRemove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn addCustomByKind(self: *Self, kinds: []const SuggestionKind) void {
+        for (self.custom.items) |entry| {
+            for (kinds) |kind| {
+                if (entry.kind == kind) {
+                    self.suggestions.append(entry) catch {};
+                    break;
+                }
+            }
+        }
+    }
+
+    fn hasCustomKind(self: *Self, kind: SuggestionKind) bool {
+        for (self.custom.items) |entry| {
+            if (entry.kind == kind) return true;
+        }
+        return false;
     }
 
     // ========================================================================
@@ -280,19 +351,15 @@ pub const SQLAutoComplete = struct {
         // Extract partial word being typed
         self.extractPartialWord(text, cursor_pos);
 
-        // Always add common keywords first - these should always be available
-        self.addAllKeywords();
-        self.addAllFunctions();
-
         // Add context-specific suggestions (these will be prioritized by the filter)
         switch (self.context) {
             .initial => {
-                // Already added all keywords above
+                // self.addCustomByKind(&.{ .database, .schema });
             },
             .after_select => {
                 self.addSuggestion("*", .operator, "Select all columns");
                 self.addSuggestion("DISTINCT", .keyword, "Remove duplicates");
-                self.addColumnPlaceholders();
+                self.addColumns();
             },
             .after_select_column => {
                 self.addSuggestion(",", .operator, "Add another column");
@@ -300,7 +367,8 @@ pub const SQLAutoComplete = struct {
                 self.addSuggestion("AS", .keyword, "Column alias");
             },
             .after_from, .after_join => {
-                self.addTablePlaceholders();
+                // self.addTables();
+                // self.addCustomByKind(&.{ .database, .schema });
                 self.addSuggestion("(", .operator, "Subquery");
             },
             .after_table => {
@@ -308,18 +376,18 @@ pub const SQLAutoComplete = struct {
                 self.addSuggestion("AS", .keyword, "Table alias");
             },
             .after_on, .after_where, .after_and_or => {
-                self.addColumnPlaceholders();
+                self.addColumns();
                 self.addLogicalKeywords();
                 self.addComparisonOperators();
             },
             .after_operator => {
-                self.addColumnPlaceholders();
+                self.addColumns();
                 self.addSuggestion("NULL", .keyword, null);
                 self.addSuggestion("TRUE", .keyword, null);
                 self.addSuggestion("FALSE", .keyword, null);
             },
             .after_group_by, .after_order_by => {
-                self.addColumnPlaceholders();
+                self.addColumns();
                 if (self.context == .after_order_by) {
                     self.addSuggestion("ASC", .keyword, "Ascending");
                     self.addSuggestion("DESC", .keyword, "Descending");
@@ -335,16 +403,16 @@ pub const SQLAutoComplete = struct {
                 self.addSuggestion("INTO", .keyword, null);
             },
             .after_insert_into => {
-                self.addTablePlaceholders();
+                // self.addTables();
             },
             .after_values => {
                 self.addSuggestion("(", .operator, "Start values");
             },
             .after_update => {
-                self.addTablePlaceholders();
+                // self.addTables();
             },
             .after_set => {
-                self.addColumnPlaceholders();
+                self.addColumns();
             },
             .after_create => {
                 self.addSuggestion("TABLE", .keyword, null);
@@ -364,23 +432,31 @@ pub const SQLAutoComplete = struct {
                 self.addSuggestion("VIEW", .keyword, null);
                 self.addSuggestion("DATABASE", .keyword, null);
                 self.addSuggestion("COLUMN", .keyword, null);
+                // self.addTables();
+                // self.addCustomByKind(&.{.database});
             },
             .in_function => {
-                self.addColumnPlaceholders();
+                self.addColumns();
                 self.addSuggestion("DISTINCT", .keyword, null);
                 self.addSuggestion("*", .operator, "All columns");
             },
             .after_dot => {
-                self.addColumnPlaceholders();
+                self.addColumns();
+                // self.addTables();
             },
             .in_parentheses => {
-                self.addColumnPlaceholders();
+                self.addColumns();
                 self.addSuggestion("SELECT", .clause, "Subquery");
             },
             .unknown => {
-                // Already added all keywords above
+                self.addCustomByKind(&.{ .table, .column });
             },
         }
+
+        // Always add common keywords first - these should always be available
+        self.addCustomByKind(&.{ .database, .schema });
+        self.addAllKeywords();
+        self.addAllFunctions();
 
         // Filter and sort suggestions based on partial word
         self.filterSuggestions();
@@ -474,25 +550,30 @@ pub const SQLAutoComplete = struct {
         }
     }
 
-    fn addColumnPlaceholders(self: *Self) void {
-        // In a real implementation, these would come from schema metadata
-        // For now, add common placeholder suggestions
-        self.addSuggestion("id", .snippet, "Column");
-        self.addSuggestion("name", .snippet, "Column");
-        self.addSuggestion("created_at", .snippet, "Column");
-        self.addSuggestion("updated_at", .snippet, "Column");
-        self.addSuggestion("status", .snippet, "Column");
-        self.addSuggestion("type", .snippet, "Column");
-        self.addSuggestion("user_id", .snippet, "Column");
+    fn addColumns(self: *Self) void {
+        if (self.hasCustomKind(.column)) {
+            self.addCustomByKind(&.{.column});
+        } else {
+            self.addSuggestion("id", .column, "Column");
+            self.addSuggestion("name", .column, "Column");
+            self.addSuggestion("created_at", .column, "Column");
+            self.addSuggestion("updated_at", .column, "Column");
+            self.addSuggestion("status", .column, "Column");
+            self.addSuggestion("type", .column, "Column");
+            self.addSuggestion("user_id", .column, "Column");
+        }
     }
 
-    fn addTablePlaceholders(self: *Self) void {
-        // In a real implementation, these would come from schema metadata
-        self.addSuggestion("users", .snippet, "Table");
-        self.addSuggestion("orders", .snippet, "Table");
-        self.addSuggestion("products", .snippet, "Table");
-        self.addSuggestion("customers", .snippet, "Table");
-        self.addSuggestion("transactions", .snippet, "Table");
+    fn addTables(self: *Self) void {
+        if (self.hasCustomKind(.table)) {
+            self.addCustomByKind(&.{.table});
+        } else {
+            self.addSuggestion("users", .table, "Table");
+            self.addSuggestion("orders", .table, "Table");
+            self.addSuggestion("products", .table, "Table");
+            self.addSuggestion("customers", .table, "Table");
+            self.addSuggestion("transactions", .table, "Table");
+        }
     }
 
     fn extractPartialWord(self: *Self, text: []const u8, cursor_pos: usize) void {
@@ -551,7 +632,7 @@ pub const SQLAutoComplete = struct {
 
             var suggestion_copy = s;
 
-            if (std.mem.startsWith(u8, text_upper, partial_upper)) {
+            if (std.ascii.startsWithIgnoreCase(text_upper, partial_upper)) {
                 // Exact prefix match - high score
                 suggestion_copy.score = 100 + @as(u32, @intCast(100 - @min(s.text.len, 100)));
                 self.filtered.append(suggestion_copy) catch {};
@@ -605,12 +686,14 @@ pub const SQLAutoComplete = struct {
         } else if (self.filtered.items.len > 0) {
             self.selected_index = self.filtered.items.len - 1;
         }
+        self.filtered.items[self.selected_index].scrollIntoView();
     }
 
     pub fn moveDown(self: *Self) void {
         if (self.filtered.items.len > 0) {
             self.selected_index = (self.selected_index + 1) % self.filtered.items.len;
         }
+        self.filtered.items[self.selected_index].scrollIntoView();
     }
 
     pub fn getSelected(self: *Self) ?Suggestion {
@@ -639,7 +722,8 @@ pub const SQLAutoComplete = struct {
         const padding: f32 = 4;
 
         // Dropdown container - positioned absolutely near cursor
-        Stack()
+        Vapor.List()
+            .direction(.column)
             .pos(.tl(.px(self.cursor_y + 24), .px(self.cursor_x), .absolute))
             .height(.px(max_height + padding * 2))
             .width(.px(dropdown_width))
@@ -650,10 +734,11 @@ pub const SQLAutoComplete = struct {
             .scroll(.scroll_y())
             .children({
             // Suggestion list
-            for (self.filtered.items, 0..) |suggestion, idx| {
+            for (self.filtered.items, 0..) |*suggestion, idx| {
                 const is_selected = idx == self.selected_index;
 
-                Box()
+                Vapor.ListItem()
+                    .ref(&suggestion.binded)
                     .height(.px(item_height))
                     .width(.percent(100))
                     .layout(.left_center)
@@ -668,7 +753,6 @@ pub const SQLAutoComplete = struct {
                     Box()
                         .size(.square_px(20))
                         .layout(.center)
-                        // .background(.{ .color = suggestion.kind.color().transparentize(0.8) })
                         .radius(.all(3))
                         .margin(.r(8))
                         .children({

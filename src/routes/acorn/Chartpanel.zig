@@ -1,13 +1,13 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const DynamicRow = Opaque.DynamicRow;
 const Chart = Opaque.Chart;
 const Select = Opaque.Select;
 const Text = Vapor.Text;
 const Stack = Vapor.Stack;
-const Box = Vapor.Box;
+const Row = Vapor.Row;
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -134,16 +134,16 @@ fn onSelectX(_: *Select([]const u8), item: *Select([]const u8).Item) void {
 // ── Render ───────────────────────────────────────────────────────────
 
 pub fn render() void {
-    Box()
+    Row()
         .width(.percent(100))
         .height(.grow)
         .children({
-        Box()
+        Row()
             .width(.percent(80))
             .height(.grow)
             .border(.simple(.palette(.border_color_light)))
             .children({
-            Box()
+            Row()
                 .width(.px(@floatFromInt(chart.config.width)))
                 .height(.grow)
                 .children({

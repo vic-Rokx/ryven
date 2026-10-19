@@ -1,11 +1,8 @@
 const std = @import("std");
 const Vapor = @import("vapor");
-const Page = Vapor.Page;
-const Box = Vapor.Box;
+const Row = Vapor.Row;
 const Text = Vapor.Text;
-const Hooks = Vapor.Static.Hooks;
 const TextArea = Vapor.TextArea;
-const Vaporize = @import("vaporize");
 const JSONHighlighter = @import("json_syntax_highlighter.zig").JSONHighlighter;
 const CoalescedSpan = @import("json_syntax_highlighter.zig").CoalescedSpan;
 const TokenType = @import("json_syntax_highlighter.zig").TokenType;
@@ -67,7 +64,7 @@ pub fn init() JsonEditor {
 }
 
 pub fn throttle(delay: i64) bool {
-    const current_time = std.time.milliTimestamp();
+    const current_time = Vapor.Kit.milliTimestamp();
     if (current_time - last_time < delay) return true;
     last_time = current_time;
     return false;
@@ -77,6 +74,7 @@ fn onChange(self: *JsonEditor, evt: *Vapor.Event) void {
     if (throttle(60)) return;
     self.text = evt.text();
     self.recompile();
+    Vapor.onLayout(updateHeight, .{self});
     if (self.on_change) |callback| callback(evt);
 }
 
@@ -189,10 +187,32 @@ fn appendIndent(result: *std.array_list.Managed(u8), level: usize, indent_str: [
     }
 }
 
+fn onPaste(self: *JsonEditor) void {
+    self.setTextAutoFmt(self.text);
+    const sh = self.text_area.scrollHeight();
+    self.text_area.mutateAttribute(.{ .height = .{ .value = sh, .unit = .px } });
+    self.editor_container.scrollTo(.{ .top = self.text_area.scrollHeight() });
+}
+
+fn updateHeight(self: *JsonEditor) void {
+    const sh = self.text_area.scrollHeight();
+    self.text_area.mutateAttribute(.{ .height = .{ .value = sh, .unit = .px } });
+}
+
 fn onKeyDown(self: *JsonEditor, evt: *Vapor.Event) void {
     const key = evt.key();
+    const format_hotkey = (self.holding_meta or self.holding_ctrl) and evt.shiftKey() and (std.mem.eql(u8, key, "f") or std.mem.eql(u8, key, "F"));
 
-    if (std.mem.eql(u8, key, "Enter")) {
+    const paste_hotkey = (self.holding_meta or self.holding_ctrl) and std.ascii.eqlIgnoreCase(key, "v");
+
+    if (paste_hotkey) {
+        Vapor.onLayout(onPaste, .{self});
+        return;
+    } else if (format_hotkey) {
+        evt.preventDefault();
+        self.setTextAutoFmt(self.text);
+        if (self.on_change) |callback| callback(evt);
+    } else if (std.mem.eql(u8, key, "Enter")) {
         evt.preventDefault();
         self.handleEnter();
     } else if (std.mem.eql(u8, key, "Tab")) {
@@ -226,14 +246,14 @@ fn onKeyDown(self: *JsonEditor, evt: *Vapor.Event) void {
     } else if (key.len == 1 and isClosingChar(key[0]) and key[0] != '"') {
         if (self.trySkipClosingChar(key[0])) {
             evt.preventDefault();
-            return;
         }
     } else if (std.mem.eql(u8, key, "Backspace")) {
         if (self.tryDeletePair()) {
             evt.preventDefault();
-            return;
         }
     }
+
+    Vapor.onLayout(updateHeight, .{self});
 }
 
 fn onKeyUp(self: *JsonEditor, evt: *Vapor.Event) void {
@@ -275,7 +295,7 @@ fn onPointerMove(self: *JsonEditor, evt: *Vapor.Event) void {
     const container_rect = editor_container.getBoundingClientRect() orelse return;
     const mouse_x = evt.pageX() - container_rect.left;
     const mouse_y = evt.pageY() - container_rect.top;
-    const scroll_top: f32 = @floatFromInt(self.text_area.scrollTop());
+    const scroll_top: f32 = self.editor_container.scrollTop();
     const code_area_left = editor_padding_left + line_number_width;
 
     if (mouse_x < code_area_left) {
@@ -391,7 +411,7 @@ fn toggleLineComment(self: *JsonEditor, evt: *Vapor.Event) void {
     var all_commented = true;
     var check_iter = std.mem.splitSequence(u8, selected_block, "\n");
     while (check_iter.next()) |line| {
-        const trimmed = std.mem.trimLeft(u8, line, " \t");
+        const trimmed = std.mem.trimStart(u8, line, " \t");
         if (trimmed.len > 0 and !std.mem.startsWith(u8, trimmed, "//")) {
             all_commented = false;
             break;
@@ -440,7 +460,7 @@ fn toggleLineComment(self: *JsonEditor, evt: *Vapor.Event) void {
     self.replaceText(line_start, line_end, result.items);
     self.new_cursor_pos = line_start + result.items.len;
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn toggleSingleLineComment(self: *JsonEditor, _: *Vapor.Event) void {
@@ -470,7 +490,7 @@ fn toggleSingleLineComment(self: *JsonEditor, _: *Vapor.Event) void {
 
     self.replaceText(line_bounds.start, line_bounds.end, result);
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn insertAutoClosePair(self: *JsonEditor, open: u8, close: u8) void {
@@ -486,7 +506,7 @@ fn insertAutoClosePair(self: *JsonEditor, open: u8, close: u8) void {
     } else {
         if (open == close and cursor_pos < self.text.len and self.text[cursor_pos] == close) {
             self.new_cursor_pos = cursor_pos + 1;
-            Vapor.onEndCtx(updateCursorPosition, .{self});
+            Vapor.onLayout(updateCursorPosition, .{self});
             return;
         }
         const pair = std.fmt.allocPrint(Vapor.arena(.frame), "{c}{c}", .{ open, close }) catch unreachable;
@@ -495,14 +515,14 @@ fn insertAutoClosePair(self: *JsonEditor, open: u8, close: u8) void {
         self.new_cursor_pos = cursor_pos + 1;
     }
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn trySkipClosingChar(self: *JsonEditor, close: u8) bool {
     const cursor_pos = self.text_area.cursorPosition();
     if (cursor_pos < self.text.len and self.text[cursor_pos] == close) {
         self.new_cursor_pos = cursor_pos + 1;
-        Vapor.onEndCtx(updateCursorPosition, .{self});
+        Vapor.onLayout(updateCursorPosition, .{self});
         return true;
     }
     return false;
@@ -520,7 +540,7 @@ fn tryDeletePair(self: *JsonEditor) bool {
             self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
             self.new_cursor_pos = cursor_pos - 1;
             self.recompile();
-            Vapor.onEndCtx(updateCursorPosition, .{self});
+            Vapor.onLayout(updateCursorPosition, .{self});
             return true;
         }
     }
@@ -571,7 +591,7 @@ fn handleEnter(self: *JsonEditor) void {
     }
 
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn handleTab(self: *JsonEditor, shift: bool) void {
@@ -589,7 +609,7 @@ fn handleTab(self: *JsonEditor, shift: bool) void {
             self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
             self.new_cursor_pos = cursor_pos + indent.len;
             self.recompile();
-            Vapor.onEndCtx(updateCursorPosition, .{self});
+            Vapor.onLayout(updateCursorPosition, .{self});
         }
     }
 }
@@ -611,7 +631,7 @@ fn handleIndent(self: *JsonEditor, start: usize, end: usize) void {
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = start + 2;
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn handleOutdent(self: *JsonEditor, start: usize, end: usize) void {
@@ -635,7 +655,7 @@ fn handleOutdent(self: *JsonEditor, start: usize, end: usize) void {
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = if (start >= 2) start - 2 else start;
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn outdentCurrentLine(self: *JsonEditor) void {
@@ -652,7 +672,7 @@ fn outdentCurrentLine(self: *JsonEditor) void {
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = if (cursor_pos >= skip) cursor_pos - skip else cursor_pos;
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 const LineBounds = struct { start: usize, end: usize };
@@ -676,7 +696,7 @@ fn moveLineUp(self: *JsonEditor) void {
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = prev_line_start + (cursor_pos - line_bounds.start);
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn moveLineDown(self: *JsonEditor) void {
@@ -692,7 +712,7 @@ fn moveLineDown(self: *JsonEditor) void {
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = next_line_start + next_line.len + 1 + (cursor_pos - line_bounds.start);
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn duplicateLine(self: *JsonEditor) void {
@@ -704,7 +724,7 @@ fn duplicateLine(self: *JsonEditor) void {
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = line_bounds.end + 1 + (cursor_pos - line_bounds.start);
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn deleteLine(self: *JsonEditor) void {
@@ -715,29 +735,27 @@ fn deleteLine(self: *JsonEditor) void {
     self.text = std.fmt.bufPrint(&self.buffer, "{s}", .{total}) catch unreachable;
     self.new_cursor_pos = line_bounds.start;
     self.recompile();
-    Vapor.onEndCtx(updateCursorPosition, .{self});
+    Vapor.onLayout(updateCursorPosition, .{self});
 }
 
 fn updateCursorPosition(self: *JsonEditor) void {
     self.text_area.setCursorPosition(self.new_cursor_pos);
-
     const cursor_pos = self.new_cursor_pos;
-    std.log.info("cursor_pos {d} {d}", .{ self.text.len, cursor_pos });
     const text_before_cursor = self.text[0..cursor_pos];
     var line_count: usize = 1;
     for (text_before_cursor) |c| {
         if (c == '\n') line_count += 1;
     }
     const cursor_top = @as(f32, @floatFromInt(line_count - 1)) * self.line_height;
-    const current_scroll: f32 = @floatFromInt(self.text_area.scrollTop());
+    const current_scroll: f32 = self.editor_container.scrollTop();
     const viewport_height: f32 = self.container_height - 48;
     const padding = self.line_height * 2;
     if (cursor_top > current_scroll + viewport_height - padding) {
         const new_scroll = cursor_top + padding - viewport_height;
-        self.text_area.scrollToTop(@intFromFloat(new_scroll));
+        self.text_area.scrollToTop(new_scroll);
     } else if (cursor_top < current_scroll + padding) {
         const new_scroll = @max(0, cursor_top - padding);
-        self.text_area.scrollToTop(@intFromFloat(new_scroll));
+        self.text_area.scrollToTop(new_scroll);
     }
 }
 
@@ -746,20 +764,13 @@ fn replaceText(self: *JsonEditor, start: usize, end: usize, replacement: []const
     self.recompile();
 }
 
-fn onScroll(self: *JsonEditor, _: *Vapor.Event) void {
-    if (throttle(8)) return;
-    const scroll_top = self.text_area.scrollTop();
-    binded_highlighter.scrollToTop(scroll_top);
-    self.hideHoverTooltip();
-}
-
 var binded_highlighter: Vapor.Binded = .{};
 
 var copied: bool = false;
 fn copy(self: *JsonEditor) void {
     Vapor.Clipboard.copy(self.text);
     copied = true;
-    Vapor.registerCtxTimeout("json_editor_copy", 1000, toggleCopyIcon, .{{}});
+    Vapor.timeout("json_editor_copy", 1000, toggleCopyIcon, .{{}});
 }
 
 fn toggleCopyIcon(_: void) void {
@@ -778,6 +789,11 @@ fn onDrag(draggable: *Vapor.Draggable, _: *Vapor.Event) void {
 
 var container: Vapor.Binded = .{};
 
+fn onMount(self: *JsonEditor) void {
+    const sh = self.text_area.scrollHeight();
+    self.text_area.mutateAttribute(.{ .height = .{ .value = sh, .unit = .px } });
+}
+
 pub fn render(self: *JsonEditor) void {
     Vapor.Stack()
         .height(.expand)
@@ -786,128 +802,106 @@ pub fn render(self: *JsonEditor) void {
         .ref(&container)
         .children({
         // Header bar
-        Box()
+        Row()
             .width(.percent(100))
             .padding(.horizontal(12))
             .height(.px(48))
             .background(.hex("#1e1e1e"))
             .layout(.x_between_center)
             .children({
-            Box().layout(.left_center).spacing(12).children({
+            Row().layout(.left_center).spacing(12).children({
                 Text("JSON")
                     .font(16, 600, .white)
                     .end();
             });
-            Vapor.ButtonCtx(copy, .{self})
-                .cursor(.pointer)
+            Vapor.Button(copy, .{self})
+                .ariaLabel("copy-json-button")
+                .fontColor(.palette(.disabled))
+                .size(.px(22))
                 .background(.transparent)
-                .size(.square_px(24))
+                .duration(100)
+                .pointer()
+                .hoverText(.white)
+                .center()
                 .children({
                 if (copied) {
                     Icon(.check)
-                        .font(16, 400, .palette(.background))
+                        .fontSize(16)
                         .end();
                 } else {
                     Icon(.clipboard)
-                        .font(16, 400, .palette(.background))
+                        .fontSize(16)
                         .end();
                 }
             });
         });
 
-        // Editor area
-        Box()
-            .ref(&self.editor_container)
-            .height(.grow)
+        Row()
             .width(.percent(100))
-            .pos(.relative)
-            .layout(.center)
-            .spacing(16)
+            .height(.grow)
             .background(.hex("#282828"))
             .children({
-            // Layer 1: Syntax highlighted background
-            Box()
-                .ref(&binded_highlighter)
-                .height(.percent(100))
-                .width(.percent(100))
-                .padding(.horizontal(12))
-                .scroll(.scroll_y())
-                .pos(.tl(.percent(0), .percent(0), .absolute)).children({
-                self.highlighter.render() catch unreachable;
-            });
-
-            // Layer 2: Transparent textarea overlay
-            Box()
-                .background(.transparent)
+            Row()
+                .ref(&self.editor_container)
                 .width(.percent(100))
                 .height(.percent(100))
-                .padding(.horizontal(12))
-                .pos(.tl(.percent(0), .percent(0), .absolute)).children({
-                TextArea()
-                    .ref(&self.text_area)
+                .pos(.relative)
+                .layout(.center)
+                .spacing(16)
+                .background(.hex("#282828"))
+                .scroll(.scroll_y()) // ← THE ONLY scroller
+                .children({
+                // Layer 1: Syntax highlighted background
+                Row()
+                    .ref(&binded_highlighter)
+                    .width(.percent(100)) // no height: 100%, no scroll
+                    .padding(.horizontal(12))
+                    .pos(.tl(.percent(0), .percent(0), .absolute)).children({
+                    self.highlighter.render() catch unreachable;
+                });
+                // Layer 2: Transparent textarea overlay
+                Row()
                     .background(.transparent)
-                    .val(&self.text)
-                    .placeholder(self.text)
-                    .width(.percent(100))
-                    .outline(.none)
-                    .border(.none)
-                    .resize(.none)
-                    .border(.simple(.transparent))
-                    .height(.percent(100))
-                    .whitespace(.pre)
-                    .padding(.tblr(11, 0, 47, 0))
-                    .fontFamily("DM Mono, monospace")
-                    .caret(.{ .type = .block, .color = .white })
-                    .textDecoration(.none)
-                    .font(15, 400, .transparent)
-                    .onEventCtx(.scroll, onScroll, .{self})
-                    .onEventCtx(.input, onChange, .{self})
-                    .onEventCtx(.keydown, onKeyDown, .{self})
-                    .onEventCtx(.keyup, onKeyUp, .{self})
-                    .onEventCtx(.pointermove, onPointerMove, .{self})
-                    .onEventCtx(.pointerleave, onPointerLeave, .{self})
-                    .end();
+                    .width(.percent(100)) // no height: 100%
+                    .padding(.horizontal(12))
+                    .pos(.tl(.percent(0), .percent(0), .absolute)).children({
+                    TextArea()
+                        .onMount(onMount, .{self})
+                        .ref(&self.text_area)
+                        .background(.transparent)
+                        .val(&self.text)
+                        .width(.percent(100))
+                        .scroll(.none())
+                        .outline(.none, null)
+                        .border(.none)
+                        .resize(.none)
+                        .border(.simple(.transparent))
+                        // no height: 100% — set height dynamically (see below)
+                        .textDecoration(.none)
+                        .whitespace(.pre)
+                        .padding(.tblr(11, 0, 47, 0))
+                        .fontFamily("DM Mono, monospace")
+                        .caret(.{ .type = .line, .color = .hex("#00AAFF") })
+                        .textDecoration(.none)
+                        .fontSize(15)
+                        .fontWeight(400)
+                        .fontColor(.transparent)
+                        .onEvent(.input, onChange, .{self})
+                        .onEvent(.keydown, onKeyDown, .{self})
+                        .onEvent(.keyup, onKeyUp, .{self})
+                        .onEvent(.pointermove, onPointerMove, .{self})
+                        .onEvent(.pointerleave, onPointerLeave, .{self})
+                        .end();
+                });
+                // Layer 3: Hover tooltip
+                renderHoverTooltip(self);
             });
-
-            // Layer 3: Hover tooltip
-            renderHoverTooltip(self);
         });
-
-        // // Resize handle
-        // Vapor.Box()
-        //     .width(.percent(100))
-        //     .layout(.center)
-        //     .pos(.bl(.px(-18), .px(0), .absolute))
-        //     .createDraggable(&self.drag)
-        //     .children({
-        //     Vapor.Stack()
-        //         .height(.px(36))
-        //         .width(.percent(100))
-        //         .layout(.center)
-        //         .cursor(.grab)
-        //         .children({
-        //         Vapor.Icon(.chevron_up)
-        //             .textColor(.palette(.background))
-        //             .fontSize(10)
-        //             .end();
-        //         Vapor.Spacer(1)
-        //             .background(.palette(.background))
-        //             .width(.percent(100))
-        //             .end();
-        //         Vapor.Spacer(1)
-        //             .background(.palette(.text_color))
-        //             .width(.percent(100))
-        //             .end();
-        //         Vapor.Icon(.chevron_down)
-        //             .fontSize(10)
-        //             .end();
-        //     });
-        // });
     });
 }
 
 fn renderHoverTooltip(self: *JsonEditor) void {
-    Box()
+    Row()
         .ref(&self.hover_tooltip.binded)
         .pos(.tl(.px(0), .px(0), .absolute))
         .inlineStyle("pointer-events: none; display: none;", .{})
@@ -920,7 +914,7 @@ fn renderHoverTooltip(self: *JsonEditor) void {
         .zIndex(900)
         .children({
         if (self.hover_tooltip.error_message) |err_msg| {
-            Box()
+            Row()
                 .padding(.all(8))
                 .background(.hex("#1e1e1e"))
                 .border(.{ .thickness = .all(1), .color = .hex("#f44747"), .style = .solid })
@@ -928,11 +922,11 @@ fn renderHoverTooltip(self: *JsonEditor) void {
                 .spacing(8)
                 .layout(.left_center)
                 .children({
-                Box()
+                Row()
                     .layout(.left_center)
                     .spacing(6)
                     .children({
-                    Box()
+                    Row()
                         .size(.square_px(6))
                         .radius(.all(3))
                         .background(.hex("#f44747"))
@@ -942,7 +936,7 @@ fn renderHoverTooltip(self: *JsonEditor) void {
                         .end();
                 });
                 if (self.hover_tooltip.visible) {
-                    Box().children({
+                    Row().children({
                         Text(self.hover_tooltip.token_text)
                             .fontFamily("DM Mono, monospace")
                             .font(11, 400, .hex("#808080"))
@@ -951,7 +945,7 @@ fn renderHoverTooltip(self: *JsonEditor) void {
                 }
             });
         } else if (self.hover_tooltip.visible and self.hover_tooltip.detail != null) {
-            Box()
+            Row()
                 .padding(.xy(10, 6))
                 .background(.hex("#1e1e1e"))
                 .border(.{ .thickness = .all(1), .color = .hex("#3d3d3d"), .style = .solid })
@@ -959,7 +953,7 @@ fn renderHoverTooltip(self: *JsonEditor) void {
                 .spacing(8)
                 .layout(.left_center)
                 .children({
-                Box().layout(.left_center).children({
+                Row().layout(.left_center).children({
                     Text(self.hover_tooltip.token_text)
                         .fontFamily("DM Mono, monospace")
                         .font(13, 500, tokenTypeColor(self.hover_tooltip.token_type))

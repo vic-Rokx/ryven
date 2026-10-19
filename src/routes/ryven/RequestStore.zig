@@ -1,3 +1,4 @@
+// RequestStore.zig
 const std = @import("std");
 const Vapor = @import("vapor");
 const JsonEditor = @import("JsonEditor.zig");
@@ -38,7 +39,7 @@ pub const Header = struct {
 /// (persist-allocated). Fields can safely point into `.items[i]` as long
 /// as `create()` refreshes pointers each frame (which it now does).
 pub const HeaderList = struct {
-    list: std.ArrayListUnmanaged(Header) = .{},
+    list: std.ArrayListUnmanaged(Header) = .empty,
     alloc: std.mem.Allocator,
 
     pub fn init(a: std.mem.Allocator) HeaderList {
@@ -281,7 +282,7 @@ pub fn selectAndLoad(index: usize) void {
 pub fn addRequest() []const u8 {
     const title = Vapor.fmtArena("Request #{d}", .{requests.items.len + 1}, .persist);
     requests.append(.{
-        .id = Vapor.fmtArena("{d}", .{std.time.milliTimestamp()}, .persist),
+        .id = Vapor.fmtArena("{d}", .{Vapor.Kit.milliTimestamp()}, .persist),
         .title = title,
         .method = .GET,
         .url = dupeStr(""),
@@ -292,6 +293,7 @@ pub fn addRequest() []const u8 {
 
     const editor = Vapor.arena(.persist).create(JsonEditor) catch unreachable;
     editor.* = JsonEditor.init();
+    editor.text = "";
     body_editors.append(editor) catch unreachable;
 
     selectAndLoad(requests.items.len - 1);
@@ -310,7 +312,7 @@ pub fn duplicateRequest(index: usize) void {
         });
     }
     requests.append(.{
-        .id = Vapor.fmtArena("{d}", .{std.time.milliTimestamp()}, .persist),
+        .id = Vapor.fmtArena("{d}", .{Vapor.Kit.milliTimestamp()}, .persist),
         .title = Vapor.fmtArena("{s} (copy)", .{src.title}, .persist),
         .method = src.method,
         .url = dupeStr(src.url),
@@ -478,6 +480,23 @@ pub fn selectByOpenedIndex(opened_index: usize) void {
     }
 }
 
+pub fn indexByTitle(name: []const u8) ?usize {
+    for (requests.items, 0..) |item, i| {
+        if (std.mem.eql(u8, item.title, name)) return i;
+    }
+    return null;
+}
+
+pub fn closeOthersByTitle(name: []const u8) void {
+    if (indexByTitle(name)) |selected_idx| {
+        for (requests.items, 0..) |*item, i| {
+            item.opened = (i == selected_idx);
+        }
+        selectAndLoad(selected_idx);
+        persistAll();
+    }
+}
+
 // ── Derived Lists ────────────────────────────────────────────────────
 
 pub fn openedTitles() [][]const u8 {
@@ -534,4 +553,3 @@ fn persistAll() void {
     persist();
     Vapor.lib.store(INDEX_KEY, current_index);
 }
-

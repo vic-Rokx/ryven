@@ -37,7 +37,7 @@ const ButtonCtx = Vapor.CtxButton;
 const toggleTheme = @import("theme").toggleTheme;
 
 // ── Shared / Opaque components ─────────────────────────────────────────
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Field = Opaque.Field;
 const Sheet = Opaque.Sheet;
 const Select = Opaque.Select;
@@ -722,7 +722,13 @@ fn renderValue(value: Value) void {
     switch (value) {
         .float => |v| renderOptional(v, .number),
         .int => |v| renderOptional(v, .number),
-        .string => |v| renderOptional(v, .text),
+        .string => |v| {
+            if (v) |s| {
+                Text(s).ellipsis(.dot).fontSize(14).end();
+            } else {
+               renderEmpty();
+            }
+        },
         .datetime => |v| {
             if (v) |dt| {
                 Text(dt.format(Vapor.arena(.frame)) catch "Error Formatting")
@@ -754,7 +760,8 @@ fn renderOptional(v_op: anytype, kind: DisplayKind) void {
     if (v_op) |v| {
         switch (kind) {
             .number => Number(v).ellipsis(.dot).fontSize(14).end(),
-            .text => Text(v).ellipsis(.dot).fontSize(14).end(),
+            .text => {},
+            // .text => Text(v).ellipsis(.dot).fontSize(14).end(),
         }
     } else {
         renderEmpty();
@@ -789,6 +796,7 @@ fn mount() void {
 
 pub fn render() void {
     Stack()
+        .onMount(mount, .{})
         .width(.percent(100))
         .padding(.all(28))
         .scroll(.none())
@@ -834,7 +842,5 @@ pub fn render() void {
     });
 
     // Lifecycle hooks & overlays
-    Vapor.Static.HooksCtx(.mounted, mount, .{})({});
     sheet.render();
 }
-

@@ -1,14 +1,14 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const DynamicRow = Opaque.DynamicRow;
 const Chart = Opaque.Chart;
 const Select = Opaque.Select;
 const Text = Vapor.Text;
 const Stack = Vapor.Stack;
 const Box = Vapor.Box;
-const SQLEditor = @import("SQLCodeEditor.zig");
+const SQLEditor = @import("Sqleditorpage.zig");
 const Button = Opaque.Button;
 const HistoryPanel = @import("HistoryPanel.zig");
 
@@ -78,7 +78,7 @@ const ExplainResponse = struct {
 const Json = Vapor.Kit.Json;
 pub fn submitSql() void {
     err_response = null;
-    const req = Vapor.fmtln("EXPLAIN ANALYZE {s}", .{SQLEditor.text});
+    const req = Vapor.fmtln("EXPLAIN ANALYZE {s}", .{SQLEditor.editor.text});
     requesting = true;
     fetch("http://localhost:8080/sql_explain", .{
         .method = .POST,
@@ -132,7 +132,7 @@ pub fn render() void {
                     .font(16, 300, .palette(.text_color))
                     .end();
 
-                Vapor.ButtonCtx(submitSql, .{})
+                Vapor.Button(submitSql, .{})
                     .height(.px(36))
                     .padding(.xy(12, 6))
                     .border(.simple(.palette(.text_color)))

@@ -72,7 +72,7 @@ export function updateComponentStyle(
   if (specified_className.length === 0) {
     element.setAttribute("class", "");
     return;
-  };
+  }
 
   // Fast path: if we've seen this exact styleId combo before, just set class and return
   if (processedStyleIds.has(specified_className)) {
@@ -135,6 +135,14 @@ export function updateComponentStyle(
         const css = readWasmString(ptr, len);
         const newIndex = styleSheet.cssRules.length;
         styleSheet.insertRule(`.${className} { ${css} }`, newIndex);
+        styleRuleCache.set(`.${className}`, newIndex);
+      } else if (className.startsWith("resp_")) {
+        const ptr = wasmInstance.getResponsiveStyle(nodePtr);
+        const len = wasmInstance.getStyleLen();
+        const css = readWasmString(ptr, len);
+        const newIndex = styleSheet.cssRules.length;
+        // styleSheet.insertRule(`.${className} { ${css} }`, newIndex);
+        styleSheet.insertRule(css, newIndex);
         styleRuleCache.set(`.${className}`, newIndex);
       } else if (className.startsWith("tran_")) {
         const ptr = wasmInstance.getTransformsStyle(nodePtr, 0);

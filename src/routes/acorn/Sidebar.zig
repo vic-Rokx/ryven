@@ -1,7 +1,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 
-const Opaque = @import("../../components/Opaque.zig");
+const Opaque = @import("opaque-ui");
 const Tabs = Opaque.Tabs;
 const Field = Opaque.Field;
 const Icon = Vapor.Icon;
@@ -146,7 +146,7 @@ fn Dialog(_: *Alert) void {
             .spacing(16)
             .layout(.right_center)
             .children({
-            Vapor.ButtonCtx(cancelAndClose, .{})
+            Vapor.Button(cancelAndClose, .{})
                 .padding(.xy(8, 4))
                 .textColor(.palette(.text_color))
                 .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
@@ -156,7 +156,7 @@ fn Dialog(_: *Alert) void {
                     .fontSize(14)
                     .end();
             });
-            Vapor.ButtonCtx(saveAndClose, .{&editDialog})
+            Vapor.Button(saveAndClose, .{&editDialog})
                 .padding(.xy(8, 4))
                 .textColor(.palette(.text_color))
                 .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
@@ -175,7 +175,7 @@ fn QueryList() void {
         .width(.expand)
         .spacing(8)
         .scroll(.scroll_y())
-        .padding(.b(16))
+        .padding(.bottom(16))
         .children({
         for (filtered_tabs.items) |item| {
             Vapor.Box()
@@ -283,7 +283,7 @@ pub fn TriggerComponent(_: *Tabs, name: []const u8, is_active: bool) void {
             .fontFamily("IBM Plex Sans,monospace")
             .font(16, 300, if (is_active) Theme.text else Theme.text_secondary)
             .end();
-        Vapor.ButtonCtx(closeTab, .{name})
+        Vapor.Button(closeTab, .{name})
             .size(.px(24))
             .pointer()
             .textColor(.palette(.border_color_light))

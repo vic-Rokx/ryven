@@ -1,8 +1,45 @@
+///! ErrorStore.zig — Full frontend data store for error tracking
+///!
+///! Fetches grouped errors, stack frames (→ StackTrace tree), trace events
+///! (breadcrumbs), time-series data (chart), and handles status mutations + deletes.
 const std = @import("std");
 const Vapor = @import("vapor");
 const RequestStore = @import("../ryven/RequestStore.zig");
+const ErrorDetailPanel = @import("ErrorDetailPanel.zig");
 
-// ── Types ────────────────────────────────────────────────────────────
+const Opaque = @import("opaque-ui");
+const StackTrace = Opaque.StackTrace;
+const StackNode = Opaque.StackNode;
+const Chart = Opaque.Chart;
+
+// ============================================================================
+// Types
+// ============================================================================
+
+pub const Status = enum {
+    unresolved,
+    resolved,
+    ignored,
+    regressed,
+
+    pub fn label(self: Status) []const u8 {
+        return switch (self) {
+            .unresolved => "UNRESOLVED",
+            .resolved => "RESOLVED",
+            .ignored => "IGNORED",
+            .regressed => "REGRESSED",
+        };
+    }
+
+    pub fn color(self: Status) Vapor.Types.Color {
+        return switch (self) {
+            .unresolved => .hex("#ef4444"),
+            .resolved => .hex("#10b981"),
+            .ignored => .hex("#6b7280"),
+            .regressed => .hex("#f59e0b"),
+        };
+    }
+};
 
 pub const Severity = enum {
     fatal,
@@ -29,7 +66,8 @@ pub const Severity = enum {
     }
 };
 
-pub const Method = @import("../ryven/RequestStore.zig").Method;
+pub const Method = RequestStore.Method;
+pub const Header = RequestStore.Header;
 
 pub const StackFrame = struct {
     file: []const u8 = "",
@@ -38,6 +76,9 @@ pub const StackFrame = struct {
     column: u32 = 0,
     context_lines: []const []const u8 = &.{},
     is_app_code: bool = true,
+    frame_type: []const u8 = "unknown",
+    wasm_function_index: ?i32 = null,
+    wasm_offset: []const u8 = "",
 };
 
 pub const RequestSnapshot = struct {
@@ -45,8 +86,8 @@ pub const RequestSnapshot = struct {
     url: []const u8 = "",
     headers: []const Header = &.{},
     body: []const u8 = "",
-    auth_token: []const u8 = "",
-    environment: []const u8 = "production",
+    status_code: ?u32 = null,
+    elapsed_ms: ?i64 = null,
 };
 
 pub const ResponseSnapshot = struct {
@@ -56,410 +97,673 @@ pub const ResponseSnapshot = struct {
     elapsed_ms: i64 = 0,
 };
 
-pub const Header = RequestStore.Header;
+pub const TraceEvent = struct {
+    event_type: []const u8 = "",
+    element_id: []const u8 = "",
+    serialized_args: []const []const u8 = &.{"{}"},
+    timestamp: i64 = 0,
+    delta_ms: i32 = 0,
+};
 
 pub const ErrorEvent = struct {
     id: []const u8 = "",
+    fingerprint: []const u8 = "",
     title: []const u8 = "",
     message: []const u8 = "",
     severity: Severity = .error_,
+    status: Status = .unresolved,
     timestamp: i64 = 0,
     occurrence_count: u32 = 1,
     first_seen: i64 = 0,
     last_seen: i64 = 0,
 
-    // Stack trace
-    stack_frames: []const StackFrame = &.{},
+    crash_function: []const u8 = "",
+    crash_file: []const u8 = "",
+    crash_line: u32 = 0,
+    is_wasm_trap: bool = false,
 
-    // Associated HTTP request (the moat — links error to reproducible request)
+    // Loaded on-demand
+    stack_frames: []const StackFrame = &.{},
+    trace_events: []const TraceEvent = &.{},
+    frames_loaded: bool = false,
+    events_loaded: bool = false,
+
+    // Request context (the fetch call that triggered the error)
     request: ?RequestSnapshot = null,
     response: ?ResponseSnapshot = null,
 
-    // Metadata
+    // Context from the error report
     route: []const u8 = "",
-    handler: []const u8 = "",
-    middleware: []const u8 = "",
-    environment: []const u8 = "production",
-    release: []const u8 = "",
-    user_id: []const u8 = "",
-    tags: []const []const u8 = &.{},
-
-    // Status
-    resolved: bool = false,
-    ignored: bool = false,
-    assigned_to: []const u8 = "",
-};
-
-// ── Serialization Types ──────────────────────────────────────────────
-
-const SerializedHeader = struct {
-    key: []const u8 = "",
-    value: []const u8 = "",
-};
-
-const SerializedFrame = struct {
-    file: []const u8 = "",
-    function: []const u8 = "",
-    line: u32 = 0,
-    column: u32 = 0,
-    is_app_code: bool = true,
-};
-
-const SerializedRequest = struct {
-    method: []const u8 = "GET",
     url: []const u8 = "",
-    headers: []const SerializedHeader = &.{},
-    body: []const u8 = "",
-    auth_token: []const u8 = "",
-    environment: []const u8 = "production",
-};
-
-const SerializedResponse = struct {
-    status_code: u32 = 0,
-    body: []const u8 = "",
-    headers: []const SerializedHeader = &.{},
-    elapsed_ms: i64 = 0,
-};
-
-const SerializedError = struct {
-    id: []const u8 = "",
-    title: []const u8 = "",
-    message: []const u8 = "",
-    severity: []const u8 = "ERROR",
-    timestamp: i64 = 0,
-    occurrence_count: u32 = 1,
-    first_seen: i64 = 0,
-    last_seen: i64 = 0,
-    stack_frames: []const SerializedFrame = &.{},
-    request: ?SerializedRequest = null,
-    response: ?SerializedResponse = null,
-    route: []const u8 = "",
-    handler: []const u8 = "",
-    middleware: []const u8 = "",
-    environment: []const u8 = "production",
+    environment: []const u8 = "",
     release: []const u8 = "",
     user_id: []const u8 = "",
+    user_agent: []const u8 = "",
+    session_id: []const u8 = "",
+
+    // Legacy compat
+    handler: []const u8 = "",
+    middleware: []const u8 = "",
     tags: []const []const u8 = &.{},
     resolved: bool = false,
     ignored: bool = false,
     assigned_to: []const u8 = "",
 };
 
-const JsonErrors = struct {
-    errors: []const SerializedError = &.{},
+// ============================================================================
+// JSON deserialization shapes
+// ============================================================================
+
+const JsonErrorGroup = struct {
+    id: []const u8 = "",
+    fingerprint: []const u8 = "",
+    error_type: []const u8 = "",
+    message: []const u8 = "",
+    crash_function: ?[]const u8 = null,
+    crash_file: ?[]const u8 = null,
+    crash_line: ?i32 = null,
+    is_wasm_trap: bool = false,
+    occurrence_count: i64 = 1,
+    first_seen: []const u8 = "0",
+    last_seen: []const u8 = "0",
+    status: []const u8 = "unresolved",
+    // New context fields (denormalized on error_groups)
+    environment: ?[]const u8 = null,
+    release: ?[]const u8 = null,
+    route: ?[]const u8 = null,
 };
 
-// ── State ────────────────────────────────────────────────────────────
+const JsonStackFrame = struct {
+    position: i32 = 0,
+    function_name: ?[]const u8 = null,
+    file: ?[]const u8 = null,
+    line: ?i32 = null,
+    col: ?i32 = null,
+    wasm_function_index: ?i32 = null,
+    wasm_offset: ?[]const u8 = null,
+    frame_type: []const u8 = "unknown",
+};
 
-var errors: std.array_list.Managed(ErrorEvent) = undefined;
-var allocator: std.mem.Allocator = undefined;
-var buffer: [65536]u8 = undefined;
+const JsonTraceEvent = struct {
+    event_type: []const u8 = "",
+    element_id: ?[]const u8 = null,
+    serialized_args: ?[]const []const u8 = null,
+    timestamp: ?[]const u8 = null,
+    delta_ms: ?i32 = null,
+};
 
-// Filters
+const JsonTimeSeriesPoint = struct {
+    hour_epoch: i64 = 0,
+    count: i64 = 0,
+    fatal_count: i64 = 0,
+};
+
+// ============================================================================
+// State
+// ============================================================================
+
+var error_groups: std.array_list.Managed(ErrorEvent) = undefined;
+var alloc: std.mem.Allocator = undefined;
+
+pub var loading: bool = false;
+pub var fetch_error: ?[]const u8 = null;
+
 pub var filter_severity: ?Severity = null;
 pub var filter_resolved: ?bool = null;
 pub var filter_search: []const u8 = "";
 pub var sort_by: SortField = .last_seen;
 pub var sort_desc: bool = true;
 
-pub const SortField = enum {
-    last_seen,
-    first_seen,
-    occurrences,
-    severity,
-};
+pub const SortField = enum { last_seen, first_seen, occurrences, severity };
 
-// Selected error for detail view
 pub var selected_error: ?*ErrorEvent = null;
 pub var selected_index: ?usize = null;
 
-// ── Lifecycle ────────────────────────────────────────────────────────
-
-const STORAGE_KEY = "ryven.errors";
-
-const Opaque = @import("../../components/Opaque.zig");
-const StackTrace = Opaque.StackTrace;
-const StackNode = Opaque.StackNode;
+// StackTrace tree component
 pub var st: StackTrace = undefined;
+var node_storage: std.array_list.Managed(StackNode) = undefined;
+var root_node: StackNode = empty_root;
 
-// ============ Sample Data ============
-const parse_headers = StackNode{ .name = "parseHeaders", .file = "src/http/parser.zig", .line = 45, .samples = 30, .self_samples = 30 };
-const parse_body = StackNode{ .name = "parseBody", .file = "src/http/parser.zig", .line = 112, .samples = 25, .self_samples = 25 };
-const auth_verify = StackNode{ .name = "Auth.verify", .file = "src/auth.zig", .line = 55, .samples = 20, .self_samples = 20 };
-const serialize = StackNode{ .name = "serialize", .file = "src/json.zig", .line = 78, .samples = 15, .self_samples = 15 };
-const gc_collect = StackNode{ .name = "GC.collect", .file = "src/gc.zig", .line = 90, .samples = 40, .self_samples = 40 };
-const logger_flush = StackNode{ .name = "Logger.flush", .file = "src/log.zig", .line = 67, .samples = 25, .self_samples = 25 };
-
-const router_dispatch = StackNode{
-    .name = "Router.dispatch",
-    .file = "src/http/router.zig",
-    .line = 89,
-    .samples = 55,
+const empty_root = StackNode{
+    .name = "(no error selected)",
+    .file = "",
+    .line = 0,
+    .samples = 0,
     .self_samples = 0,
-    .children = &[_]StackNode{ parse_headers, parse_body },
 };
 
-const middleware_run = StackNode{
-    .name = "Middleware.run",
-    .file = "src/http/middleware.zig",
-    .line = 31,
-    .samples = 20,
-    .self_samples = 0,
-    .children = &[_]StackNode{auth_verify},
-};
+// Time-series for dashboard chart
+pub var timeseries_counts: [24]Chart.Point = undefined;
+pub var timeseries_fatal: [24]Chart.Point = undefined;
+pub var timeseries_len: usize = 0;
+pub var timeseries_loaded: bool = false;
 
-const response_send = StackNode{
-    .name = "Response.send",
-    .file = "src/http/response.zig",
-    .line = 44,
-    .samples = 15,
-    .self_samples = 0,
-    .children = &[_]StackNode{serialize},
-};
+// ============================================================================
+// Lifecycle
+// ============================================================================
 
-const handle_request = StackNode{
-    .name = "handleRequest",
-    .file = "src/http/handler.zig",
-    .line = 23,
-    .samples = 90,
-    .self_samples = 0,
-    .children = &[_]StackNode{ router_dispatch, middleware_run, response_send },
-};
+pub fn init(allocator: std.mem.Allocator) void {
+    alloc = allocator;
+    error_groups = std.array_list.Managed(ErrorEvent).init(allocator);
+    node_storage = std.array_list.Managed(StackNode).init(allocator);
 
-const timer_expired = StackNode{
-    .name = "Timer.processExpired",
-    .file = "src/io/timer.zig",
-    .line = 45,
-    .samples = 40,
-    .self_samples = 0,
-    .children = &[_]StackNode{gc_collect},
-};
-
-const signal_handle = StackNode{
-    .name = "Signal.handle",
-    .file = "src/io/signal.zig",
-    .line = 12,
-    .samples = 25,
-    .self_samples = 0,
-    .children = &[_]StackNode{logger_flush},
-};
-
-const io_run = StackNode{
-    .name = "io.run",
-    .file = "src/io/loop.zig",
-    .line = 118,
-    .samples = 155,
-    .self_samples = 0,
-    .children = &[_]StackNode{ handle_request, timer_expired, signal_handle },
-};
-
-const root = StackNode{
-    .name = "main",
-    .file = "src/main.zig",
-    .line = 42,
-    .samples = 160,
-    .self_samples = 5,
-    .children = &[_]StackNode{io_run},
-};
-
-// ============ Usage ============
-
-pub fn init(alloc: std.mem.Allocator) void {
-    allocator = alloc;
-    errors = std.array_list.Managed(ErrorEvent).init(alloc);
     const width: f32 = Vapor.lib.browser_width;
-    loadFromStorage();
-    // Build tree programmatically or parse indented text
-    // ============ Usage ============
+
     st = StackTrace.init(allocator, .{
-        .mode = .tree, // or .flame
+        .mode = .tree,
         .width = @intFromFloat(width),
         .height = 600,
     });
-    st.setRoot(&root);
+    st.setRoot(&empty_root);
     st.build() catch unreachable;
+
+    for (0..24) |i| {
+        timeseries_counts[i] = .{ .x = @floatFromInt(i + 1), .y = 0 };
+        timeseries_fatal[i] = .{ .x = @floatFromInt(i + 1), .y = 0 };
+    }
+
+    fetchErrorGroups();
+    fetchTimeSeries();
 }
 
-fn loadFromStorage() void {
-    const json = Vapor.lib.getStore([]const u8, STORAGE_KEY) orelse "";
-    const parsed: ?std.json.Parsed(JsonErrors) = std.json.parseFromSlice(
-        JsonErrors,
-        allocator,
-        json,
-        .{},
-    ) catch |err| blk: {
-        std.log.err("Failed to parse errors: {any}", .{err});
-        break :blk null;
+// ============================================================================
+// Fetch: Error Groups
+// ============================================================================
+
+const fetch = Vapor.Kit.Fetch.fetch;
+
+pub fn fetchErrorGroups() void {
+    loading = true;
+    fetch_error = null;
+    fetch("http://localhost:8080/errors/groups", .{
+        .method = .GET,
+        .use_credentials = true,
+    }).handle(handleGroupsResponse);
+}
+
+fn handleGroupsResponse(response: Vapor.Kit.Response) void {
+    loading = false;
+    switch (response) {
+        .Ok => |resp| parseGroupsResponse(resp.body),
+        .Err => |resp| {
+            fetch_error = "Failed to fetch error groups";
+            std.log.err("ErrorStore fetch failed: {s}", .{resp.body});
+        },
+    }
+}
+
+fn parseGroupsResponse(body: []const u8) void {
+    error_groups.clearRetainingCapacity();
+    selected_error = null;
+    selected_index = null;
+
+    std.log.info("{s}", .{body});
+
+    const parsed = std.json.parseFromSlice(
+        []const JsonErrorGroup,
+        alloc,
+        body,
+        .{ .ignore_unknown_fields = true },
+    ) catch |err| {
+        fetch_error = "Failed to parse error groups JSON";
+        std.log.err("ErrorStore JSON parse error: {any}", .{err});
+        return;
     };
+    defer parsed.deinit();
 
-    if (parsed) |p| {
-        defer p.deinit();
-        for (p.value.errors) |se| {
-            errors.append(deserializeError(se)) catch unreachable;
-        }
+    for (parsed.value) |group| {
+        const event = groupToEvent(group);
+        error_groups.append(event) catch unreachable;
     }
 
-    // If empty, load demo data for development
-    if (errors.items.len == 0) {
-        loadDemoData();
-    }
+    std.log.info("ErrorStore: loaded {d} error groups", .{error_groups.items.len});
 
-    if (Vapor.lib.getStore([]const u8, "selected_error")) |err_id| {
-        selectErrorById(err_id);
+    if (error_groups.items.len > 0) {
+        selected_index = 0;
+        selected_error = &error_groups.items[0];
+        fetchGroupDetail(&error_groups.items[0]);
     }
 }
 
-fn deserializeError(se: SerializedError) ErrorEvent {
-    var frame_list = Vapor.Array(StackFrame).init(allocator);
-    for (se.stack_frames) |sf| {
-        frame_list.append(.{
-            .file = allocator.dupe(u8, sf.file) catch unreachable,
-            .function = allocator.dupe(u8, sf.function) catch unreachable,
-            .line = sf.line,
-            .column = sf.column,
-            .is_app_code = sf.is_app_code,
+fn groupToEvent(g: JsonErrorGroup) ErrorEvent {
+    const first_seen_secs = std.fmt.parseInt(i64, g.first_seen, 10) catch 0;
+    const last_seen_secs = std.fmt.parseInt(i64, g.last_seen, 10) catch 0;
+    const first_seen_ms = first_seen_secs * 1000;
+    const last_seen_ms = last_seen_secs * 1000;
+
+    const severity: Severity = if (g.is_wasm_trap) .fatal else .error_;
+    const status = parseStatus(g.status);
+
+    const title = if (g.crash_function) |func|
+        Vapor.fmtArena("{s} in {s}", .{ g.error_type, func }, .persist)
+    else
+        alloc.dupe(u8, g.error_type) catch unreachable;
+
+    // Build route display: prefer the denormalized route, fall back to crash_file:crash_line
+    const route = if (g.route) |r|
+        alloc.dupe(u8, r) catch unreachable
+    else if (g.crash_file) |file| blk: {
+        if (g.crash_line) |line| {
+            break :blk Vapor.fmtArena("{s}:{d}", .{ file, line }, .persist);
+        }
+        break :blk alloc.dupe(u8, file) catch unreachable;
+    } else "";
+
+    const occ_count: u32 = if (g.occurrence_count >= 0)
+        @intCast(@min(g.occurrence_count, std.math.maxInt(u32)))
+    else
+        0;
+
+    return .{
+        .id = alloc.dupe(u8, g.id) catch unreachable,
+        .fingerprint = alloc.dupe(u8, g.fingerprint) catch unreachable,
+        .title = title,
+        .message = alloc.dupe(u8, g.message) catch unreachable,
+        .severity = severity,
+        .status = status,
+        .timestamp = last_seen_ms,
+        .occurrence_count = occ_count,
+        .first_seen = first_seen_ms,
+        .last_seen = last_seen_ms,
+        .crash_function = if (g.crash_function) |f| alloc.dupe(u8, f) catch unreachable else "",
+        .crash_file = if (g.crash_file) |f| alloc.dupe(u8, f) catch unreachable else "",
+        .crash_line = if (g.crash_line) |l| @intCast(@max(l, 0)) else 0,
+        .is_wasm_trap = g.is_wasm_trap,
+        .route = route,
+        .environment = if (g.environment) |e| alloc.dupe(u8, e) catch unreachable else "",
+        .release = if (g.release) |r| alloc.dupe(u8, r) catch unreachable else "",
+        .resolved = status == .resolved,
+        .ignored = status == .ignored,
+    };
+}
+
+fn parseStatus(s: []const u8) Status {
+    if (std.mem.eql(u8, s, "resolved")) return .resolved;
+    if (std.mem.eql(u8, s, "ignored")) return .ignored;
+    if (std.mem.eql(u8, s, "regressed")) return .regressed;
+    return .unresolved;
+}
+
+// ============================================================================
+// Fetch: Stack Frames + Trace Events (on-demand per group)
+// ============================================================================
+
+pub fn fetchGroupDetail(err: *ErrorEvent) void {
+    if (!err.frames_loaded) {
+        const frames_url = Vapor.fmtArena(
+            "http://localhost:8080/errors/groups/{s}/frames",
+            .{err.id},
+            .frame,
+        );
+        fetch(frames_url, .{ .method = .GET, .use_credentials = true })
+            .handle(handleFramesResponse);
+    } else {
+        buildStackTree(err);
+    }
+
+    if (!err.events_loaded) {
+        const events_url = Vapor.fmtArena(
+            "http://localhost:8080/errors/groups/{s}/events",
+            .{err.id},
+            .frame,
+        );
+        fetch(events_url, .{ .method = .GET, .use_credentials = true })
+            .handle(handleEventsResponse);
+    }
+}
+
+fn handleFramesResponse(response: Vapor.Kit.Response) void {
+    const err = selected_error orelse return;
+    switch (response) {
+        .Ok => |resp| {
+            const parsed = std.json.parseFromSlice(
+                []const JsonStackFrame,
+                alloc,
+                resp.body,
+                .{ .ignore_unknown_fields = true },
+            ) catch {
+                std.log.err("Failed to parse stack frames", .{});
+                return;
+            };
+            defer parsed.deinit();
+
+            var frames = Vapor.Array(StackFrame).init(alloc);
+            for (parsed.value) |jf| {
+                frames.append(.{
+                    .function = alloc.dupe(u8, jf.function_name orelse "") catch unreachable,
+                    .file = alloc.dupe(u8, jf.file orelse "") catch unreachable,
+                    .line = if (jf.line) |l| @intCast(@max(l, 0)) else 0,
+                    .column = if (jf.col) |c| @intCast(@max(c, 0)) else 0,
+                    .frame_type = alloc.dupe(u8, jf.frame_type) catch unreachable,
+                    .wasm_function_index = jf.wasm_function_index,
+                    .wasm_offset = alloc.dupe(u8, jf.wasm_offset orelse "") catch unreachable,
+                    .is_app_code = !std.mem.startsWith(u8, jf.file orelse "", "lib/"),
+                }) catch unreachable;
+            }
+
+            err.stack_frames = frames.items;
+            err.frames_loaded = true;
+            buildStackTree(err);
+        },
+        .Err => |resp| {
+            std.log.err("Failed to fetch frames: {s}", .{resp.body});
+        },
+    }
+}
+
+fn handleEventsResponse(response: Vapor.Kit.Response) void {
+    const err = selected_error orelse return;
+    switch (response) {
+        .Ok => |resp| {
+            std.log.info("handleEventsResponse {s}", .{resp.body});
+            const parsed = std.json.parseFromSlice(
+                []const JsonTraceEvent,
+                alloc,
+                resp.body,
+                .{ .ignore_unknown_fields = true },
+            ) catch {
+                std.log.err("Failed to parse trace events", .{});
+                return;
+            };
+            defer parsed.deinit();
+
+            var events = Vapor.Array(TraceEvent).init(alloc);
+            for (parsed.value) |je| {
+                var args = Vapor.Array([]const u8).init(alloc);
+                if (je.serialized_args) |je_args| {
+                    for (je_args) |arg| {
+                        args.append(alloc.dupe(u8, arg) catch "{}") catch unreachable;
+                    }
+                }
+                events.append(.{
+                    .event_type = alloc.dupe(u8, je.event_type) catch unreachable,
+                    .element_id = alloc.dupe(u8, je.element_id orelse "") catch unreachable,
+                    .serialized_args = args.items,
+                    .timestamp = std.fmt.parseInt(i64, je.timestamp orelse "0", 10) catch 0,
+                    .delta_ms = je.delta_ms orelse 0,
+                }) catch unreachable;
+            }
+
+            err.trace_events = events.items;
+            err.events_loaded = true;
+        },
+        .Err => |resp| {
+            std.log.err("Failed to fetch events: {s}", .{resp.body});
+        },
+    }
+}
+
+fn fetchCallbackArgs(err: *ErrorEvent) void {
+    const id = err.id;
+    const query = Vapor.fmtln(
+        "select callback_args from error_reports where group_id = '{s}'",
+        .{id},
+    );
+    Vapor.Kit.Fetch.fetch("http://localhost:8080/sql_get_callback_args", .{
+        .method = .POST,
+        .credentials = "include",
+        .body = query,
+    }).handle(handleCallbackArgs);
+}
+
+fn handleCallbackArgs(response: Vapor.Kit.Response) void {
+    Vapor.arena(.persist).free(ErrorDetailPanel.current_args);
+    switch (response) {
+        .Ok => |resp| ErrorDetailPanel.current_args = Vapor.dupe(resp.body, .persist),
+        .Err => |resp| std.log.err("Failed to fetch args: {s}", .{resp.body}),
+    }
+}
+
+// ============================================================================
+// StackNode tree builder
+// ============================================================================
+
+fn buildStackTree(err: *ErrorEvent) void {
+    const frames = err.stack_frames;
+    if (frames.len == 0) {
+        root_node = empty_root;
+        st.setRoot(&root_node);
+        st.build() catch unreachable;
+        return;
+    }
+
+    node_storage.clearRetainingCapacity();
+    const total = frames.len;
+
+    for (frames) |frame| {
+        node_storage.append(.{
+            .name = if (frame.function.len > 0) frame.function else "(anonymous)",
+            .file = if (frame.file.len > 0) frame.file else null,
+            .line = if (frame.line > 0) frame.line else null,
+            .samples = @intCast(total),
+            .self_samples = 0,
         }) catch unreachable;
     }
 
-    var req_snap: ?RequestSnapshot = null;
-    if (se.request) |sr| {
-        var hdrs = Vapor.Array(Header).init(allocator);
-        for (sr.headers) |h| {
-            hdrs.append(.{
-                .key = allocator.dupe(u8, h.key) catch unreachable,
-                .value = allocator.dupe(u8, h.value) catch unreachable,
-            }) catch unreachable;
+    // Crash site gets self_samples
+    if (node_storage.items.len > 0) {
+        node_storage.items[0].self_samples = @intCast(total);
+    }
+
+    // Wire: frame[i]'s child is frame[i-1] (closer to crash)
+    var i: usize = total;
+    while (i > 1) {
+        i -= 1;
+        node_storage.items[i].children = node_storage.items[i - 1 .. i];
+    }
+
+    for (node_storage.items) |*node| {
+        node.samples = @intCast(total);
+    }
+
+    root_node = node_storage.items[total - 1];
+    st.setRoot(&root_node);
+    st.build() catch unreachable;
+}
+
+// ============================================================================
+// Fetch: Time Series
+// ============================================================================
+
+pub fn fetchTimeSeries() void {
+    fetch("http://localhost:8080/errors/timeseries", .{
+        .method = .GET,
+        .use_credentials = true,
+    }).handle(handleTimeSeriesResponse);
+}
+
+fn handleTimeSeriesResponse(response: Vapor.Kit.Response) void {
+    switch (response) {
+        .Ok => |resp| {
+            const parsed = std.json.parseFromSlice(
+                []const JsonTimeSeriesPoint,
+                alloc,
+                resp.body,
+                .{ .ignore_unknown_fields = true },
+            ) catch {
+                std.log.err("Failed to parse timeseries", .{});
+                return;
+            };
+            defer parsed.deinit();
+
+            for (0..24) |i| {
+                timeseries_counts[i] = .{ .x = @floatFromInt(i + 1), .y = 0 };
+                timeseries_fatal[i] = .{ .x = @floatFromInt(i + 1), .y = 0 };
+            }
+
+            timeseries_len = @min(parsed.value.len, 24);
+            for (parsed.value, 0..) |pt, i| {
+                if (i >= 24) break;
+                timeseries_counts[i] = .{ .x = @floatFromInt(i + 1), .y = @floatFromInt(pt.count) };
+                timeseries_fatal[i] = .{ .x = @floatFromInt(i + 1), .y = @floatFromInt(pt.fatal_count) };
+            }
+
+            timeseries_loaded = true;
+        },
+        .Err => |resp| {
+            std.log.err("Timeseries fetch failed: {s}", .{resp.body});
+        },
+    }
+}
+
+pub fn getTimeSeriesPoints() []const Chart.Point {
+    if (timeseries_len == 0) return &timeseries_counts;
+    return timeseries_counts[0..@max(timeseries_len, 1)];
+}
+
+pub fn getTimeSeriesFatalPoints() []const Chart.Point {
+    if (timeseries_len == 0) return &timeseries_fatal;
+    return timeseries_fatal[0..@max(timeseries_len, 1)];
+}
+
+// ============================================================================
+// Status mutations
+// ============================================================================
+
+pub fn resolveError(err: *ErrorEvent) void {
+    updateStatusCall(err, "resolved");
+}
+
+pub fn unresolveError(err: *ErrorEvent) void {
+    updateStatusCall(err, "unresolved");
+}
+
+pub fn ignoreError(err: *ErrorEvent) void {
+    const new_status: []const u8 = if (err.status == .ignored) "unresolved" else "ignored";
+    updateStatusCall(err, new_status);
+}
+
+fn updateStatusCall(err: *ErrorEvent, new_status: []const u8) void {
+    const url_str = Vapor.fmtArena(
+        "http://localhost:8080/errors/groups/{s}/status?status={s}",
+        .{ err.id, new_status },
+        .frame,
+    );
+    err.status = parseStatus(new_status);
+    err.resolved = err.status == .resolved;
+    err.ignored = err.status == .ignored;
+    fetch(url_str, .{ .method = .POST, .use_credentials = true })
+        .handle(handleStatusResponse);
+}
+
+fn handleStatusResponse(response: Vapor.Kit.Response) void {
+    switch (response) {
+        .Ok => {},
+        .Err => |resp| {
+            std.log.err("Failed to update status: {s}", .{resp.body});
+            fetchErrorGroups();
+        },
+    }
+}
+
+// ============================================================================
+// Delete
+// ============================================================================
+
+pub fn deleteError(err: *ErrorEvent) void {
+    const url_str = Vapor.fmtArena(
+        "http://localhost:8080/errors/groups/{s}",
+        .{err.id},
+        .frame,
+    );
+
+    for (error_groups.items, 0..) |*e, i| {
+        if (std.mem.eql(u8, e.id, err.id)) {
+            _ = error_groups.orderedRemove(i);
+            if (selected_index != null and selected_index.? == i) {
+                selected_error = null;
+                selected_index = null;
+                if (error_groups.items.len > 0) {
+                    const new_idx = @min(i, error_groups.items.len - 1);
+                    selected_index = new_idx;
+                    selected_error = &error_groups.items[new_idx];
+                    fetchGroupDetail(&error_groups.items[new_idx]);
+                } else {
+                    root_node = empty_root;
+                    st.setRoot(&root_node);
+                    st.build() catch unreachable;
+                }
+            }
+            break;
         }
-        req_snap = .{
-            .method = parseMethod(sr.method),
-            .url = allocator.dupe(u8, sr.url) catch unreachable,
-            .headers = hdrs.items,
-            .body = allocator.dupe(u8, sr.body) catch unreachable,
-            .auth_token = allocator.dupe(u8, sr.auth_token) catch unreachable,
-            .environment = allocator.dupe(u8, sr.environment) catch unreachable,
-        };
     }
 
-    var resp_snap: ?ResponseSnapshot = null;
-    if (se.response) |sr| {
-        var hdrs = Vapor.Array(Header).init(allocator);
-        for (sr.headers) |h| {
-            hdrs.append(.{
-                .key = allocator.dupe(u8, h.key) catch unreachable,
-                .value = allocator.dupe(u8, h.value) catch unreachable,
-            }) catch unreachable;
-        }
-        resp_snap = .{
-            .status_code = sr.status_code,
-            .body = allocator.dupe(u8, sr.body) catch unreachable,
-            .headers = hdrs.items,
-            .elapsed_ms = sr.elapsed_ms,
-        };
-    }
-
-    var tag_list = Vapor.Array([]const u8).init(allocator);
-    for (se.tags) |t| {
-        tag_list.append(allocator.dupe(u8, t) catch unreachable) catch unreachable;
-    }
-
-    return .{
-        .id = allocator.dupe(u8, se.id) catch unreachable,
-        .title = allocator.dupe(u8, se.title) catch unreachable,
-        .message = allocator.dupe(u8, se.message) catch unreachable,
-        .severity = parseSeverity(se.severity),
-        .timestamp = se.timestamp,
-        .occurrence_count = se.occurrence_count,
-        .first_seen = se.first_seen,
-        .last_seen = se.last_seen,
-        .stack_frames = frame_list.items,
-        .request = req_snap,
-        .response = resp_snap,
-        .route = allocator.dupe(u8, se.route) catch unreachable,
-        .handler = allocator.dupe(u8, se.handler) catch unreachable,
-        .middleware = allocator.dupe(u8, se.middleware) catch unreachable,
-        .environment = allocator.dupe(u8, se.environment) catch unreachable,
-        .release = allocator.dupe(u8, se.release) catch unreachable,
-        .user_id = allocator.dupe(u8, se.user_id) catch unreachable,
-        .tags = tag_list.items,
-        .resolved = se.resolved,
-        .ignored = se.ignored,
-        .assigned_to = allocator.dupe(u8, se.assigned_to) catch unreachable,
-    };
+    fetch(url_str, .{ .method = .DELETE, .use_credentials = true })
+        .handle(handleDeleteResponse);
 }
 
-fn parseMethod(s: []const u8) Method {
-    if (std.mem.eql(u8, s, "POST")) return .POST;
-    if (std.mem.eql(u8, s, "PUT")) return .PUT;
-    if (std.mem.eql(u8, s, "DELETE")) return .DELETE;
-    if (std.mem.eql(u8, s, "PATCH")) return .PATCH;
-    return .GET;
-}
-
-fn parseSeverity(s: []const u8) Severity {
-    if (std.mem.eql(u8, s, "FATAL")) return .fatal;
-    if (std.mem.eql(u8, s, "WARN")) return .warning;
-    if (std.mem.eql(u8, s, "INFO")) return .info;
-    return .error_;
-}
-
-// ── Public API ───────────────────────────────────────────────────────
-
-/// Called by the framework's error middleware to report a caught error.
-pub fn reportError(event: ErrorEvent) void {
-    // Check if this is a duplicate (same title + route) and merge
-    for (errors.items) |*existing| {
-        if (std.mem.eql(u8, existing.title, event.title) and
-            std.mem.eql(u8, existing.route, event.route))
-        {
-            existing.occurrence_count += 1;
-            existing.last_seen = event.timestamp;
-            // Update stack trace and request to the latest
-            existing.stack_frames = event.stack_frames;
-            existing.request = event.request;
-            existing.response = event.response;
-            persist();
-            return;
+pub fn clearAllResolved() void {
+    var i: usize = 0;
+    while (i < error_groups.items.len) {
+        if (error_groups.items[i].resolved) {
+            _ = error_groups.orderedRemove(i);
+        } else {
+            i += 1;
         }
     }
+    selected_error = null;
+    selected_index = null;
 
-    // New unique error — prepend
-    errors.insert(0, event) catch unreachable;
-    persist();
+    fetch("http://localhost:8080/errors/groups/resolved", .{
+        .method = .DELETE,
+        .use_credentials = true,
+    }).handle(handleDeleteResponse);
 }
+
+fn handleDeleteResponse(response: Vapor.Kit.Response) void {
+    switch (response) {
+        .Ok => {},
+        .Err => |resp| {
+            std.log.err("Delete failed: {s}", .{resp.body});
+            fetchErrorGroups();
+        },
+    }
+}
+
+// ============================================================================
+// Public API
+// ============================================================================
 
 pub fn items() []ErrorEvent {
-    return errors.items;
+    return error_groups.items;
 }
 
 pub fn count() usize {
-    return errors.items.len;
+    return error_groups.items.len;
 }
 
-/// Returns filtered + sorted errors for the list view.
+pub fn reportError(event: ErrorEvent) void {
+    for (error_groups.items) |*existing| {
+        if (std.mem.eql(u8, existing.title, event.title)) {
+            existing.occurrence_count += 1;
+            existing.last_seen = event.timestamp;
+            return;
+        }
+    }
+    error_groups.insert(0, event) catch unreachable;
+}
+
 pub fn filteredItems() []ErrorEvent {
     const frame = Vapor.arena(.frame);
     var result = Vapor.Array(ErrorEvent).init(frame);
 
-    for (errors.items) |e| {
-        // Apply severity filter
+    for (error_groups.items) |e| {
         if (filter_severity) |sev| {
             if (e.severity != sev) continue;
         }
-        // Apply resolved filter
         if (filter_resolved) |res| {
             if (e.resolved != res) continue;
         }
-        // Apply search filter
         if (filter_search.len > 0) {
             const has_title = std.ascii.indexOfIgnoreCase(e.title, filter_search) != null;
             const has_msg = std.ascii.indexOfIgnoreCase(e.message, filter_search) != null;
             const has_route = std.ascii.indexOfIgnoreCase(e.route, filter_search) != null;
-            if (!has_title and !has_msg and !has_route) continue;
+            const has_env = std.ascii.indexOfIgnoreCase(e.environment, filter_search) != null;
+            if (!has_title and !has_msg and !has_route and !has_env) continue;
         }
         result.append(e) catch unreachable;
     }
 
-    // Sort (in-place on frame-allocated slice is fine)
     const items_slice = result.items;
     std.sort.heap(ErrorEvent, items_slice, {}, struct {
         fn lessThan(_: void, a: ErrorEvent, b: ErrorEvent) bool {
@@ -476,72 +780,30 @@ pub fn filteredItems() []ErrorEvent {
 }
 
 pub fn selectErrorById(err_id: []const u8) void {
-    // Find the index in the main array
-    for (errors.items, 0..) |*e, i| {
+    for (error_groups.items, 0..) |*e, i| {
         if (std.mem.eql(u8, e.id, err_id)) {
             selected_index = i;
             selected_error = e;
+            fetchGroupDetail(e);
+            fetchCallbackArgs(e);
             break;
         }
     }
 }
 
 pub fn selectError(err: *ErrorEvent) void {
-    // Find the index in the main array
-    for (errors.items, 0..) |*e, i| {
+    for (error_groups.items, 0..) |*e, i| {
         if (std.mem.eql(u8, e.id, err.id)) {
             selected_index = i;
             selected_error = e;
+            fetchGroupDetail(e);
+            fetchCallbackArgs(e);
             break;
         }
     }
     Vapor.lib.store("selected_error", err.id);
 }
 
-pub fn resolveError(err: *ErrorEvent) void {
-    err.resolved = true;
-    persist();
-}
-
-pub fn unresolveError(err: *ErrorEvent) void {
-    err.resolved = false;
-    persist();
-}
-
-pub fn ignoreError(err: *ErrorEvent) void {
-    err.ignored = !err.ignored;
-    persist();
-}
-
-pub fn deleteError(err: *ErrorEvent) void {
-    for (errors.items, 0..) |*e, i| {
-        if (std.mem.eql(u8, e.id, err.id)) {
-            _ = errors.orderedRemove(i);
-            if (selected_error != null and selected_index != null and selected_index.? == i) {
-                selected_error = null;
-                selected_index = null;
-            }
-            break;
-        }
-    }
-    persist();
-}
-
-pub fn clearAllResolved() void {
-    var i: usize = 0;
-    while (i < errors.items.len) {
-        if (errors.items[i].resolved) {
-            _ = errors.orderedRemove(i);
-        } else {
-            i += 1;
-        }
-    }
-    selected_error = null;
-    selected_index = null;
-    persist();
-}
-
-/// Returns whether this error has an associated HTTP request that can be replayed.
 pub fn hasReplayableRequest(err: *const ErrorEvent) bool {
     if (err.request) |req| {
         return req.url.len > 0;
@@ -549,11 +811,13 @@ pub fn hasReplayableRequest(err: *const ErrorEvent) bool {
     return false;
 }
 
-// ── Stats (for dashboard summary cards) ──────────────────────────────
+// ============================================================================
+// Stats
+// ============================================================================
 
 pub fn unresolvedCount() u32 {
     var n: u32 = 0;
-    for (errors.items) |e| {
+    for (error_groups.items) |e| {
         if (!e.resolved and !e.ignored) n += 1;
     }
     return n;
@@ -561,7 +825,7 @@ pub fn unresolvedCount() u32 {
 
 pub fn fatalCount() u32 {
     var n: u32 = 0;
-    for (errors.items) |e| {
+    for (error_groups.items) |e| {
         if (e.severity == .fatal and !e.resolved) n += 1;
     }
     return n;
@@ -569,304 +833,26 @@ pub fn fatalCount() u32 {
 
 pub fn totalOccurrences() u32 {
     var n: u32 = 0;
-    for (errors.items) |e| {
+    for (error_groups.items) |e| {
         n += e.occurrence_count;
     }
     return n;
 }
 
 pub fn errorsInLast24h() u32 {
-    const now = std.time.milliTimestamp();
+    const now = Vapor.Kit.milliTimestamp();
     const cutoff = now - (24 * 60 * 60 * 1000);
     var n: u32 = 0;
-    for (errors.items) |e| {
+    for (error_groups.items) |e| {
         if (e.last_seen >= cutoff) n += 1;
     }
     return n;
 }
 
-// ── Persistence ──────────────────────────────────────────────────────
-
-fn persist() void {
-    const frame = Vapor.arena(.frame);
-    var serialized = Vapor.Array(SerializedError).init(frame);
-
-    for (errors.items) |e| {
-        var ser_frames = Vapor.Array(SerializedFrame).init(frame);
-        for (e.stack_frames) |f| {
-            ser_frames.append(.{
-                .file = f.file,
-                .function = f.function,
-                .line = f.line,
-                .column = f.column,
-                .is_app_code = f.is_app_code,
-            }) catch unreachable;
-        }
-
-        var ser_req: ?SerializedRequest = null;
-        if (e.request) |req| {
-            var ser_hdrs = Vapor.Array(SerializedHeader).init(frame);
-            for (req.headers) |h| {
-                ser_hdrs.append(.{ .key = h.key, .value = h.value }) catch unreachable;
-            }
-            ser_req = .{
-                .method = req.method.label(),
-                .url = req.url,
-                .headers = ser_hdrs.items,
-                .body = req.body,
-                .auth_token = req.auth_token,
-                .environment = req.environment,
-            };
-        }
-
-        var ser_resp: ?SerializedResponse = null;
-        if (e.response) |resp| {
-            var ser_hdrs = Vapor.Array(SerializedHeader).init(frame);
-            for (resp.headers) |h| {
-                ser_hdrs.append(.{ .key = h.key, .value = h.value }) catch unreachable;
-            }
-            ser_resp = .{
-                .status_code = resp.status_code,
-                .body = resp.body,
-                .headers = ser_hdrs.items,
-                .elapsed_ms = resp.elapsed_ms,
-            };
-        }
-
-        serialized.append(.{
-            .id = e.id,
-            .title = e.title,
-            .message = e.message,
-            .severity = e.severity.label(),
-            .timestamp = e.timestamp,
-            .occurrence_count = e.occurrence_count,
-            .first_seen = e.first_seen,
-            .last_seen = e.last_seen,
-            .stack_frames = ser_frames.items,
-            .request = ser_req,
-            .response = ser_resp,
-            .route = e.route,
-            .handler = e.handler,
-            .middleware = e.middleware,
-            .environment = e.environment,
-            .release = e.release,
-            .user_id = e.user_id,
-            .tags = e.tags,
-            .resolved = e.resolved,
-            .ignored = e.ignored,
-            .assigned_to = e.assigned_to,
-        }) catch unreachable;
+pub fn regressedCount() u32 {
+    var n: u32 = 0;
+    for (error_groups.items) |e| {
+        if (e.status == .regressed) n += 1;
     }
-
-    var writer = std.Io.Writer.fixed(&buffer);
-    defer writer.flush() catch unreachable;
-    std.json.Stringify.value(JsonErrors{ .errors = serialized.items }, .{}, &writer) catch unreachable;
-    Vapor.lib.store(STORAGE_KEY, writer.buffer[0..writer.end]);
-}
-
-// ── Demo Data ────────────────────────────────────────────────────────
-
-fn loadDemoData() void {
-    const now = std.time.milliTimestamp();
-
-    errors.append(.{
-        .id = "err-001",
-        .title = "NullPointerException in UserController",
-        .message = "Attempted to access .email on null User object returned from database query",
-        .severity = .fatal,
-        .timestamp = now - 120_000,
-        .occurrence_count = 47,
-        .first_seen = now - 86_400_000,
-        .last_seen = now - 120_000,
-        .stack_frames = &.{
-            .{ .file = "src/controllers/UserController.zig", .function = "getProfile", .line = 142, .column = 28, .is_app_code = true },
-            .{ .file = "src/middleware/auth.zig", .function = "authenticate", .line = 67, .column = 12, .is_app_code = true },
-            .{ .file = "src/router.zig", .function = "dispatch", .line = 234, .column = 8, .is_app_code = true },
-            .{ .file = "lib/vapor/server.zig", .function = "handleRequest", .line = 891, .column = 16, .is_app_code = false },
-        },
-        .request = .{
-            .method = .GET,
-            .url = "/api/v1/users/profile",
-            .headers = &.{
-                .{ .key = "Authorization", .value = "Bearer eyJhbGciOiJIUzI1NiIs..." },
-                .{ .key = "Content-Type", .value = "application/json" },
-                .{ .key = "X-Request-ID", .value = "req-abc-123" },
-            },
-            .body = "",
-            .auth_token = "Bearer eyJhbGciOiJIUzI1NiIs...",
-            .environment = "production",
-        },
-        .response = .{
-            .status_code = 500,
-            .body = "{\"error\":\"Internal Server Error\",\"message\":\"null pointer dereference\"}",
-            .headers = &.{
-                .{ .key = "Content-Type", .value = "application/json" },
-                .{ .key = "X-Request-ID", .value = "req-abc-123" },
-            },
-            .elapsed_ms = 234,
-        },
-        .route = "GET /api/v1/users/profile",
-        .handler = "UserController.getProfile",
-        .middleware = "auth → rateLimit → getProfile",
-        .environment = "production",
-        .release = "v2.4.1",
-        .user_id = "usr_8f2k3j",
-        .tags = &.{ "users", "auth", "critical" },
-    }) catch unreachable;
-
-    errors.append(.{
-        .id = "err-002",
-        .title = "ValidationError: Invalid JSON body",
-        .message = "Expected field 'amount' to be a number, got string \"fifty\"",
-        .severity = .error_,
-        .timestamp = now - 300_000,
-        .occurrence_count = 156,
-        .first_seen = now - 604_800_000,
-        .last_seen = now - 300_000,
-        .stack_frames = &.{
-            .{ .file = "src/controllers/PaymentController.zig", .function = "createPayment", .line = 89, .column = 16, .is_app_code = true },
-            .{ .file = "src/validators/payment.zig", .function = "validateBody", .line = 34, .column = 24, .is_app_code = true },
-            .{ .file = "src/middleware/validate.zig", .function = "run", .line = 12, .column = 8, .is_app_code = true },
-        },
-        .request = .{
-            .method = .POST,
-            .url = "/api/v1/payments",
-            .headers = &.{
-                .{ .key = "Authorization", .value = "Bearer eyJhbGciOiJIUzI1NiIs..." },
-                .{ .key = "Content-Type", .value = "application/json" },
-            },
-            .body = "{\"amount\":\"fifty\",\"currency\":\"USD\",\"recipient\":\"usr_9x8k2m\"}",
-            .auth_token = "Bearer eyJhbGciOiJIUzI1NiIs...",
-            .environment = "production",
-        },
-        .response = .{
-            .status_code = 422,
-            .body = "{\"error\":\"Validation Error\",\"fields\":{\"amount\":\"must be a number\"}}",
-            .headers = &.{.{ .key = "Content-Type", .value = "application/json" }},
-            .elapsed_ms = 12,
-        },
-        .route = "POST /api/v1/payments",
-        .handler = "PaymentController.createPayment",
-        .middleware = "auth → validate → createPayment",
-        .environment = "production",
-        .release = "v2.4.1",
-        .tags = &.{ "payments", "validation" },
-    }) catch unreachable;
-
-    errors.append(.{
-        .id = "err-003",
-        .title = "ConnectionTimeout: Database pool exhausted",
-        .message = "All 25 connections in use, waited 30s for available connection",
-        .severity = .fatal,
-        .timestamp = now - 600_000,
-        .occurrence_count = 12,
-        .first_seen = now - 3_600_000,
-        .last_seen = now - 600_000,
-        .stack_frames = &.{
-            .{ .file = "src/db/pool.zig", .function = "acquire", .line = 178, .column = 20, .is_app_code = true },
-            .{ .file = "src/models/Order.zig", .function = "findById", .line = 45, .column = 12, .is_app_code = true },
-            .{ .file = "src/controllers/OrderController.zig", .function = "getOrder", .line = 67, .column = 8, .is_app_code = true },
-        },
-        .request = .{
-            .method = .GET,
-            .url = "/api/v1/orders/ord-445",
-            .headers = &.{
-                .{ .key = "Authorization", .value = "Bearer eyJhbGciOiJIUzI1NiIs..." },
-            },
-            .body = "",
-            .auth_token = "Bearer eyJhbGciOiJIUzI1NiIs...",
-            .environment = "production",
-        },
-        .response = .{
-            .status_code = 503,
-            .body = "{\"error\":\"Service Unavailable\",\"message\":\"Database connection timeout\"}",
-            .headers = &.{},
-            .elapsed_ms = 30042,
-        },
-        .route = "GET /api/v1/orders/:id",
-        .handler = "OrderController.getOrder",
-        .middleware = "auth → getOrder",
-        .environment = "production",
-        .release = "v2.4.1",
-        .tags = &.{ "database", "critical", "infrastructure" },
-    }) catch unreachable;
-
-    errors.append(.{
-        .id = "err-004",
-        .title = "RateLimitExceeded",
-        .message = "Client exceeded 100 requests/minute limit",
-        .severity = .warning,
-        .timestamp = now - 900_000,
-        .occurrence_count = 2341,
-        .first_seen = now - 2_592_000_000,
-        .last_seen = now - 900_000,
-        .stack_frames = &.{
-            .{ .file = "src/middleware/rateLimit.zig", .function = "check", .line = 56, .column = 12, .is_app_code = true },
-        },
-        .request = .{
-            .method = .GET,
-            .url = "/api/v1/search?q=widgets&page=1",
-            .headers = &.{
-                .{ .key = "Authorization", .value = "Bearer eyJhbGciOiJIUzI1NiIs..." },
-                .{ .key = "X-Client-ID", .value = "client_bot_scraper" },
-            },
-            .body = "",
-            .auth_token = "Bearer eyJhbGciOiJIUzI1NiIs...",
-            .environment = "production",
-        },
-        .response = .{
-            .status_code = 429,
-            .body = "{\"error\":\"Too Many Requests\",\"retry_after\":60}",
-            .headers = &.{
-                .{ .key = "Retry-After", .value = "60" },
-            },
-            .elapsed_ms = 2,
-        },
-        .route = "GET /api/v1/search",
-        .handler = "SearchController.search",
-        .middleware = "auth → rateLimit",
-        .environment = "production",
-        .release = "v2.4.1",
-        .tags = &.{ "rate-limit", "abuse" },
-    }) catch unreachable;
-
-    errors.append(.{
-        .id = "err-005",
-        .title = "DeprecationWarning: v1 endpoint",
-        .message = "Client still using deprecated /api/v1/legacy/users endpoint, scheduled for removal in v3.0",
-        .severity = .info,
-        .timestamp = now - 1_800_000,
-        .occurrence_count = 89,
-        .first_seen = now - 7_776_000_000,
-        .last_seen = now - 1_800_000,
-        .stack_frames = &.{
-            .{ .file = "src/middleware/deprecation.zig", .function = "warn", .line = 23, .column = 8, .is_app_code = true },
-        },
-        .request = .{
-            .method = .GET,
-            .url = "/api/v1/legacy/users",
-            .headers = &.{
-                .{ .key = "Authorization", .value = "Bearer eyJhbGciOiJIUzI1NiIs..." },
-            },
-            .body = "",
-            .auth_token = "Bearer eyJhbGciOiJIUzI1NiIs...",
-            .environment = "production",
-        },
-        .response = .{
-            .status_code = 200,
-            .body = "{\"data\":[],\"deprecated\":true,\"sunset\":\"2025-06-01\"}",
-            .headers = &.{
-                .{ .key = "Sunset", .value = "2025-06-01" },
-                .{ .key = "Deprecation", .value = "true" },
-            },
-            .elapsed_ms = 145,
-        },
-        .route = "GET /api/v1/legacy/users",
-        .handler = "LegacyController.getUsers",
-        .middleware = "auth → deprecation → getUsers",
-        .environment = "production",
-        .release = "v2.4.1",
-        .tags = &.{ "deprecation", "legacy" },
-        .resolved = true,
-    }) catch unreachable;
+    return n;
 }

@@ -12,6 +12,9 @@
         .vaporize = .{
             .path = "../vaporize",
         },
+        .opaque_ui = .{
+            .path = "../opaque-ui",
+        },
     },
     .paths = .{
         "build.zig",
