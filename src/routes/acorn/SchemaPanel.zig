@@ -61,20 +61,20 @@ pub fn init(allocator: std.mem.Allocator) void {
 }
 
 pub fn fetchSchemas() void {
-    Vapor.Kit.Fetch.fetch("http://localhost:8080/sql_schemas", .{
+    Vapor.fetch("http://localhost:8080/sql_schemas", .{
         .method = .GET,
         .use_credentials = true,
-    }).handle(handleResponse);
+    }).handle(handleResponse, .{});
 }
 
-fn handleResponse(response: Vapor.Kit.Response) void {
+fn handleResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleSuccess(resp),
-        .Err => |resp| std.log.err("Failed to fetch schemas: {s} {s} {s}", .{ resp.error_name, resp.message, resp.body }),
+        .ok => |resp| handleSuccess(resp),
+        .err => |resp| std.log.err("Failed to fetch schemas: {s} {s} {s}", .{ @tagName(resp.kind), resp.message, resp.body }),
     }
 }
 
-fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleSuccess(resp: Vapor.Fetch.Response) void {
     var sc = schemas orelse return;
     const allocator = Vapor.arena(.persist);
 
@@ -125,20 +125,20 @@ fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
 }
 
 pub fn fetchScehmasDetails() void {
-    Vapor.Kit.Fetch.fetch("http://localhost:8080/dashboard/overview", .{
+    Vapor.fetch("http://localhost:8080/dashboard/overview", .{
         .method = .GET,
         .use_credentials = true,
-    }).handle(handleDetailsResponse);
+    }).handle(handleDetailsResponse, .{});
 }
 
-fn handleDetailsResponse(response: Vapor.Kit.Response) void {
+fn handleDetailsResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleDetailsSuccess(resp),
-        .Err => |resp| std.log.err("Failjd to Detailed Schemas schemas: {s} {s}", .{ resp.error_name, resp.message }),
+        .ok => |resp| handleDetailsSuccess(resp),
+        .err => |resp| std.log.err("Failjd to Detailed Schemas schemas: {s} {s}", .{ @tagName(resp.kind), resp.message }),
     }
 }
 
-fn handleDetailsSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleDetailsSuccess(resp: Vapor.Fetch.Response) void {
     var sc_details = schema_details orelse return;
     const allocator = Vapor.arena(.persist);
 
@@ -337,7 +337,7 @@ pub fn render() void {
     Stack()
         .width(.percent(100))
         .height(.expand)
-        .scroll(.scroll_y())
+        .scroll(.scrollY())
         .pb(32)
         .children({
         while (itr.next()) |entry| {
@@ -358,7 +358,7 @@ pub fn render() void {
                         .font(16, 300, .palette(.text_color))
                         .end();
                     Vapor.Button(toggleSchema, .{table_schema})
-                        .size(.square_px(24))
+                        .size(.squarePx(24))
                         .pointer()
                         .mt(6)
                         .layout(.center)
@@ -402,7 +402,7 @@ pub fn render() void {
                     .zIndex(1000)
                     .minWidth(.px(220))
                     .padding(.all(4))
-                    .border(.simple(.palette(.text_color)))
+                    .border(.thin(.palette(.text_color)))
                     .background(.palette(.background))
                     .spacing(8)
                     .children({

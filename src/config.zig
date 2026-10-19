@@ -74,7 +74,7 @@ pub const Experimental = struct {
 //     pub const trash = &IconTokens{ .web = "bi bi-trash", .svg = "\u{f0e8}" };
 //     pub const pencil = &IconTokens{ .web = "bi bi-pencil", .svg = "\u{f0e8}" };
 //     pub const lucide_search = &IconTokens{ .web = "lucide-search", .svg =
-//         \\<svg xmlns="http://www.w3.org/2000/svg" viewRow="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search-icon lucide-search"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg> 
+//         \\<svg xmlns="http://www.w3.org/2000/svg" viewRow="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search-icon lucide-search"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
 //     };
 //     pub const microscope = &IconTokens{ .web = "fa-solid fa-microscope", .svg =
 //         \\<svg xmlns="http://www.w3.org/2000/svg" viewRow="0 0 640 640"><!--!Font Awesome Free v7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.--><path d="M240 64C213.5 64 192 85.5 192 112L192 320C192 346.5 213.5 368 240 368L304 368C330.5 368 352 346.5 352 320L352 256L384 256C454.7 256 512 313.3 512 384C512 454.7 454.7 512 384 512L96 512C78.3 512 64 526.3 64 544C64 561.7 78.3 576 96 576L544 576C561.7 576 576 561.7 576 544C576 526.3 561.7 512 544 512L527.1 512C557.5 478 576 433.2 576 384C576 278 490 192 384 192L352 192L352 112C352 85.5 330.5 64 304 64L240 64zM184 416C170.7 416 160 426.7 160 440C160 453.3 170.7 464 184 464L360 464C373.3 464 384 453.3 384 440C384 426.7 373.3 416 360 416L184 416z"/></svg>
@@ -340,6 +340,7 @@ pub const IconTokens = struct {
 
     // For Dashboard
     pub const graph_up = IconTokens{ .web = "bi bi-graph-up", .svg = "\u{f0e8}" };
+    pub const graph_up_arrow = IconTokens{ .web = "bi bi-graph-up-arrow", .svg = "\u{f0e8}" };
     pub const x_circle = IconTokens{ .web = "bi bi-x-circle", .svg = "\u{f0e8}" };
     pub const pause_fill = IconTokens{ .web = "bi bi-pause-fill", .svg = "\u{f0e8}" };
     pub const grid = IconTokens{ .web = "bi bi-grid", .svg = "\u{f0e8}" };
@@ -465,5 +466,4 @@ pub const IconTokens = struct {
     pub const hand_index = IconTokens{ .web = "bi bi-hand-index", .svg = "\u{f0e8}" };
     pub const arrows_move = IconTokens{ .web = "bi bi-arrows-move", .svg = "\u{f0e8}" };
     pub const record_circle = IconTokens{ .web = "bi bi-record-circle", .svg = "\u{f0e8}" };
-
 };

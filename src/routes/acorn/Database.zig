@@ -71,7 +71,7 @@ const InsertType = enum { row, column };
 const Insert = struct {
     title: []const u8,
     description: []const u8,
-    icon: Vapor.IconType,
+    icon: Vapor.IconTokens,
     type: InsertType,
 };
 
@@ -128,8 +128,8 @@ pub fn init() void {
 
     search_select_columns = .init("Select Column", &.{});
 
-    search_select_columns.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
-    search_select_columns.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    search_select_columns.border = .sharp(.all(1), .palette(.border_color_light));
+    search_select_columns.selected_border = .sharp(.all(1), .palette(.tint));
     search_select_columns.shadow = null;
     search_select_columns.height = .px(32);
 
@@ -143,8 +143,8 @@ pub fn init() void {
 
     insert_columns.height = .px(32);
 
-    insert_columns.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
-    insert_columns.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    insert_columns.border = .sharp(.all(1), .palette(.border_color_light));
+    insert_columns.selected_border = .sharp(.all(1), .palette(.tint));
     insert_columns.shadow = null;
 
     const allocator = Vapor.arena(.persist);
@@ -162,8 +162,8 @@ pub fn init() void {
     select_columns = Vapor.Array([]const u8).init(allocator);
 
     select_table = Opaque.StringSelect.init("Select Table", &.{});
-    select_table.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
-    select_table.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    select_table.border = .sharp(.all(1), .palette(.border_color_light));
+    select_table.selected_border = .sharp(.all(1), .palette(.tint));
     select_table.shadow = null;
     select_table.height = .px(32);
     select_table.on_select = onSelectTable;
@@ -189,8 +189,8 @@ pub fn init() void {
     };
     column_type_select = .fromItems(type_items);
     column_type_select.height = .px(32);
-    column_type_select.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
-    column_type_select.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    column_type_select.border = .sharp(.all(1), .palette(.border_color_light));
+    column_type_select.selected_border = .sharp(.all(1), .palette(.tint));
     column_type_select.shadow = null;
     column_type_select.on_select = onSelectColumnType;
 
@@ -376,7 +376,7 @@ fn submitColumnEdit() void {
         //     .method = .POST,
         //     .use_credentials = true,
         //     .body = s,
-        // }).handle(handleAlterResponse);
+        // }).handle(handleAlterResponse, .{});
     } else {
         // Only search/filter flags changed — update locally, no SQL needed.
         const persist = Vapor.arena(.persist);
@@ -421,7 +421,7 @@ fn ColumnEditor(_: *Sheet) void {
             .width(.percent(100))
             .height(.expand)
             .layout(.top_left)
-            .scroll(.scroll_y())
+            .scroll(.scrollY())
             .spacing(32)
             .children({
             // Header
@@ -511,7 +511,7 @@ fn AddRowEditor(_: *Sheet) void {
             .width(.percent(100))
             .height(.expand)
             .layout(.top_left)
-            .scroll(.scroll_y())
+            .scroll(.scrollY())
             .spacing(24)
             .children({
             for (new_columns.items, 0..) |col, i| {
@@ -681,7 +681,7 @@ fn refresh() void {
     fetchTable(current_table_name);
 }
 
-var table_fetch: ?*Vapor.Fetch.Fetch = null;
+var table_fetch: ?*Vapor.Fetch.Request = null;
 fn fetchTable(table_name: []const u8) void {
     table_fetch = fetch("http://localhost:8080/sql_raw", .{
         .method = .POST,
@@ -695,7 +695,7 @@ fn fetchTable(table_name: []const u8) void {
 // DATA FETCHING
 // ============================================================================
 
-const fetch = Vapor.Fetch.Fetch.fetch;
+const fetch = Vapor.Fetch.Request.fetch;
 
 /// Structured error returned by the SQL backend.
 pub const ErrResponse = struct {
@@ -995,7 +995,7 @@ fn FilterBtn() void {
             .hover(.{
                 .background = .palette(.tint),
                 .text_color = .palette(.background),
-                .border_color = .palette(.tint),
+                .border = .{ .color = .palette(.tint) },
             })
             // .edges("button")
             .children({
@@ -1065,7 +1065,7 @@ fn FilterSelectComponent() void {
 fn FilterComponent() void {
     Row()
         .background(.palette(.background))
-        .margin(.l(-32))
+        .margin(.{ .left = -32 })
         .width(.px(400))
         .children({
         Row()
@@ -1212,7 +1212,7 @@ pub fn render() void {
                 .height(.expand)
                 .children({
                 Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
-                    .size(.px(42))
+                    .size(.squarePx(42))
                     .end();
             });
         } else if (err_response) |err| {
@@ -1225,7 +1225,7 @@ pub fn render() void {
                     .spacing(8)
                     .width(.percent(40))
                     .height(.px(200))
-                    .border(.simple(.palette(.text_color)))
+                    .border(.thin(.palette(.text_color)))
                     .padding(.all(8))
                     .children({
                     Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })

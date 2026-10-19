@@ -21,8 +21,8 @@ const Theme = @import("../acorn/Dashboard.zig").Theme;
 var filtered_tabs: Vapor.Array([]const u8) = undefined;
 var search_query: []const u8 = "";
 var sidebar_index: usize = 0;
-var editDialog: Alert = .{ .border = .simple(.palette(.text_color)), .content = Dialog, .on_enter = saveAndClose };
-var areYouSureDialog: Alert = .{ .border = .simple(.palette(.text_color)), .content = AreYouSureDialog, .on_close = toggleMenu, .on_enter = deleteTabAndClose };
+var editDialog: Alert = .{ .border = .thin(.palette(.text_color)), .content = Dialog, .on_enter = saveAndClose };
+var areYouSureDialog: Alert = .{ .border = .thin(.palette(.text_color)), .content = AreYouSureDialog, .on_close = toggleMenu, .on_enter = deleteTabAndClose };
 
 // ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -245,7 +245,7 @@ fn methodColor(method: RequestStore.Method) Vapor.Types.Color {
 
 const ContextMenu = struct {
     visible: bool = false,
-    binded: Vapor.Binded = .{},
+    binded: Vapor.Element = .{},
     x: f32 = 0,
     y: f32 = 0,
     selected: []const u8 = "",
@@ -358,8 +358,8 @@ fn RequestList() void {
     Stack()
         .width(.expand)
         .spacing(8)
-        .scroll(.scroll_y())
-        .padding(.bottom(16))
+        .scroll(.scrollY())
+        .padding(.{ .bottom = 16 })
         .children({
         for (filtered_tabs.items) |item| {
             // Find the request to get its method
@@ -378,7 +378,7 @@ fn RequestList() void {
                 .role(.tab)
                 .tabIndex(0)
                 .width(.expand)
-                .border(.simple(.palette(.text_color)))
+                .border(.thin(.palette(.text_color)))
                 .padding(.xy(12, 8))
                 .textColor(.palette(.text_color))
                 .layout(.left_center)
@@ -434,7 +434,7 @@ fn RequestList() void {
                     .zIndex(1000)
                     .minWidth(.px(180))
                     .padding(.all(4))
-                    .border(.simple(.palette(.text_color)))
+                    .border(.thin(.palette(.text_color)))
                     .background(.palette(.background))
                     .spacing(8)
                     .children({
@@ -494,7 +494,7 @@ pub fn TriggerComponent(_: *Tabs, name: []const u8, is_active: bool) void {
             .font(16, 300, if (is_active) Theme.text else Theme.text_secondary)
             .end();
         Button(closeTab, .{name})
-            .size(.px(24))
+            .size(.squarePx(24))
             .pointer()
             .textColor(.palette(.border_color_light))
             .hover(.{ .text_color = .palette(.text_color) })

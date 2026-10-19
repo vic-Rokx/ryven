@@ -41,14 +41,14 @@ editor_padding_top: f32 = 12,
 editor_padding_left: f32 = 12,
 drag: Vapor.Draggable = .{ .on_drag = onDrag },
 
-editor_container: Vapor.Binded = .{},
-text_area: Vapor.Binded = .{},
+editor_container: Vapor.Element = .{},
+text_area: Vapor.Element = .{},
 new_cursor_pos: usize = 0,
-binded_highlighter: Vapor.Binded = .{},
+binded_highlighter: Vapor.Element = .{},
 copied: bool = false,
 last_time: i64 = 0,
 size: f32 = 128 + 256,
-container: Vapor.Binded = .{},
+container: Vapor.Element = .{},
 
 const AutoClosePair = struct { open: u8, close: u8 };
 
@@ -746,7 +746,7 @@ fn replaceText(self: *SQLEditor, start: usize, end: usize, replacement: []const 
 fn copy(self: *SQLEditor) void {
     Vapor.Clipboard.copy(self.text);
     self.copied = true;
-    Vapor.timeout("sql_editor_copy", 1000, toggleCopyIcon, .{self});
+    Vapor.timeout(Vapor.fmtln("sql_editor_copy_{x}", .{@intFromPtr(self)}), 1000, toggleCopyIcon, .{self});
 }
 
 fn toggleCopyIcon(self: *SQLEditor) void {
@@ -771,7 +771,7 @@ fn renderErrorGutter(self: *SQLEditor) void {
         const y = @as(f32, @floatFromInt(err.line - 1)) * self.line_height + self.editor_padding_top + 7;
         Row()
             .pos(.tl(.px(y), .px(4), .absolute))
-            .size(.square_px(8))
+            .size(.squarePx(8))
             .radius(.all(4))
             .background(.hex("#f44747"))
             .children({});
@@ -809,8 +809,8 @@ pub fn render(self: *SQLEditor) void {
             });
             Vapor.Button(copy, .{self})
                 .ariaLabel("copy-sql-button")
-                .fontColor(.palette(.disabled))
-                .size(.px(22))
+                .textColor(.palette(.disabled))
+                .size(.squarePx(22))
                 .background(.transparent)
                 .duration(100)
                 .pointer()
@@ -842,7 +842,7 @@ pub fn render(self: *SQLEditor) void {
                 .layout(.center)
                 .spacing(16)
                 .background(.hex("#282828"))
-                .scroll(.scroll_y())
+                .scroll(.scrollY())
                 .children({
                 // Layer 1: Syntax highlighted background (includes line numbers)
                 Row()
@@ -873,16 +873,16 @@ pub fn render(self: *SQLEditor) void {
                         .width(.percent(100))
                         .scroll(.none())
                         .outline(.none, null)
-                        .border(.simple(.transparent))
+                        .border(.thin(.transparent))
                         .resize(.none)
                         .textDecoration(.none)
-                        .whitespace(.pre)
-                        .padding(.tblr(11, 0, 47, 0))
+                        .whiteSpace(.pre)
+                        .padding(.{ .top = 11, .left = 47 })
                         .fontFamily("DM Mono, monospace")
                         .caret(.{ .type = .line, .color = .hex("#00AAFF") })
                         .fontSize(15)
                         .fontWeight(400)
-                        .fontColor(.transparent)
+                        .textColor(.transparent)
                         .onEvent(.input, onChange, .{self})
                         .onEvent(.keydown, onKeyDown, .{self})
                         .onEvent(.keyup, onKeyUp, .{self})

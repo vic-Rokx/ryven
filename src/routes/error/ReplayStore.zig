@@ -44,7 +44,7 @@ pub const DiffResult = struct {
 pub var status: ReplayStatus = .idle;
 pub var replay_response: ?ErrorStore.ResponseSnapshot = null;
 pub var diff_result: ?DiffResult = null;
-pub var error_message: ?Vapor.Kit.ErrResponse = null;
+pub var error_message: ?Vapor.Fetch.ErrorResponse = null;
 
 var start_time: i64 = 0;
 pub var current_error: ?*ErrorStore.ErrorEvent = null;
@@ -58,7 +58,7 @@ pub fn init(alloc: std.mem.Allocator) void {
 
 // ── Replay ──────────────────────────────────────────────────────────
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.fetch;
 
 /// Replay the exact request that caused the error.
 pub fn replayRequest(err: *ErrorStore.ErrorEvent) void {
@@ -78,7 +78,7 @@ pub fn replayRequest(err: *ErrorStore.ErrorEvent) void {
     else
         Vapor.fmtln("http://localhost:8080{s}", .{req.url});
 
-    const method: Vapor.Kit.Methods = switch (req.method) {
+    const method: Vapor.Fetch.Method = switch (req.method) {
         .GET => .GET,
         .POST => .POST,
         .PUT => .PUT,
@@ -90,27 +90,29 @@ pub fn replayRequest(err: *ErrorStore.ErrorEvent) void {
     fetch(url, .{
         .method = method,
         .body = if (req.body.len > 0) req.body else null,
-    }).handle(handleReplayResponse);
+    }).handle(handleReplayResponse, .{});
 }
 
-fn handleReplayResponse(resp: Vapor.Kit.Response) void {
+fn handleReplayResponse(resp: Vapor.Fetch.Result) void {
     const elapsed = Vapor.Kit.milliTimestamp() - start_time;
 
     switch (resp) {
-        .Ok => |ok_resp| {
+        .ok => |ok_resp| {
             var header_list = Vapor.Array(ErrorStore.Header).init(allocator);
-            var iter = ok_resp.headers.map.iterator();
-            while (iter.next()) |entry| {
-                header_list.append(.{
-                    .key = Vapor.dupe(entry.key_ptr.*, .persist),
-                    .value = Vapor.dupe(entry.value_ptr.*, .persist),
-                }) catch unreachable;
+            if (ok_resp.headers) |headers| {
+                var iter = headers.iterator();
+                while (iter.next()) |field| {
+                    header_list.append(.{
+                        .key = Vapor.dupe(field.name, .persist),
+                        .value = Vapor.dupe(field.value, .persist),
+                    }) catch unreachable;
+                }
             }
 
             const body = Vapor.dupe(ok_resp.body, .persist);
 
             replay_response = .{
-                .status_code = ok_resp.code,
+                .status_code = ok_resp.status,
                 .body = body,
                 .headers = header_list.items,
                 .elapsed_ms = elapsed,
@@ -119,8 +121,15 @@ fn handleReplayResponse(resp: Vapor.Kit.Response) void {
             status = .completed;
             computeDiff();
         },
-        .Err => |err_resp| {
-            error_message = err_resp.clone(.persist);
+        .err => |err_resp| {
+            error_message = .{
+                .code = err_resp.code,
+                .message = Vapor.dupe(err_resp.message, .persist),
+                .body = Vapor.dupe(err_resp.body, .persist),
+                .url = Vapor.dupe(err_resp.url, .persist),
+                .elapsed_ms = err_resp.elapsed_ms,
+                .kind = err_resp.kind,
+            };
             status = .failed;
             Toast.err(.{ .title = "Error", .description = Vapor.fmtln("{d} {s}", .{ err_resp.code, err_resp.message }) });
         },
@@ -277,7 +286,7 @@ pub fn openInRouter(err: *ErrorStore.ErrorEvent) void {
 
     // Navigate to the Router
     Router.openErrorRequest(serialized_error);
-    Vapor.Kit.navigate("/router");
+    Vapor.navigate("/router");
 }
 
 var serialize_buf: [16384]u8 = undefined;

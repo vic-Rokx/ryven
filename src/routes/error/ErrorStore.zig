@@ -270,7 +270,7 @@ pub fn init(allocator: std.mem.Allocator) void {
 // Fetch: Error Groups
 // ============================================================================
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.fetch;
 
 pub fn fetchErrorGroups() void {
     loading = true;
@@ -278,14 +278,14 @@ pub fn fetchErrorGroups() void {
     fetch("http://localhost:8080/errors/groups", .{
         .method = .GET,
         .use_credentials = true,
-    }).handle(handleGroupsResponse);
+    }).handle(handleGroupsResponse, .{});
 }
 
-fn handleGroupsResponse(response: Vapor.Kit.Response) void {
+fn handleGroupsResponse(response: Vapor.Fetch.Result) void {
     loading = false;
     switch (response) {
-        .Ok => |resp| parseGroupsResponse(resp.body),
-        .Err => |resp| {
+        .ok => |resp| parseGroupsResponse(resp.body),
+        .err => |resp| {
             fetch_error = "Failed to fetch error groups";
             std.log.err("ErrorStore fetch failed: {s}", .{resp.body});
         },
@@ -396,7 +396,7 @@ pub fn fetchGroupDetail(err: *ErrorEvent) void {
             .frame,
         );
         fetch(frames_url, .{ .method = .GET, .use_credentials = true })
-            .handle(handleFramesResponse);
+            .handle(handleFramesResponse, .{});
     } else {
         buildStackTree(err);
     }
@@ -408,14 +408,14 @@ pub fn fetchGroupDetail(err: *ErrorEvent) void {
             .frame,
         );
         fetch(events_url, .{ .method = .GET, .use_credentials = true })
-            .handle(handleEventsResponse);
+            .handle(handleEventsResponse, .{});
     }
 }
 
-fn handleFramesResponse(response: Vapor.Kit.Response) void {
+fn handleFramesResponse(response: Vapor.Fetch.Result) void {
     const err = selected_error orelse return;
     switch (response) {
-        .Ok => |resp| {
+        .ok => |resp| {
             const parsed = std.json.parseFromSlice(
                 []const JsonStackFrame,
                 alloc,
@@ -445,16 +445,16 @@ fn handleFramesResponse(response: Vapor.Kit.Response) void {
             err.frames_loaded = true;
             buildStackTree(err);
         },
-        .Err => |resp| {
+        .err => |resp| {
             std.log.err("Failed to fetch frames: {s}", .{resp.body});
         },
     }
 }
 
-fn handleEventsResponse(response: Vapor.Kit.Response) void {
+fn handleEventsResponse(response: Vapor.Fetch.Result) void {
     const err = selected_error orelse return;
     switch (response) {
-        .Ok => |resp| {
+        .ok => |resp| {
             std.log.info("handleEventsResponse {s}", .{resp.body});
             const parsed = std.json.parseFromSlice(
                 []const JsonTraceEvent,
@@ -487,7 +487,7 @@ fn handleEventsResponse(response: Vapor.Kit.Response) void {
             err.trace_events = events.items;
             err.events_loaded = true;
         },
-        .Err => |resp| {
+        .err => |resp| {
             std.log.err("Failed to fetch events: {s}", .{resp.body});
         },
     }
@@ -499,18 +499,18 @@ fn fetchCallbackArgs(err: *ErrorEvent) void {
         "select callback_args from error_reports where group_id = '{s}'",
         .{id},
     );
-    Vapor.Kit.Fetch.fetch("http://localhost:8080/sql_get_callback_args", .{
+    Vapor.fetch("http://localhost:8080/sql_get_callback_args", .{
         .method = .POST,
         .credentials = "include",
         .body = query,
-    }).handle(handleCallbackArgs);
+    }).handle(handleCallbackArgs, .{});
 }
 
-fn handleCallbackArgs(response: Vapor.Kit.Response) void {
+fn handleCallbackArgs(response: Vapor.Fetch.Result) void {
     Vapor.arena(.persist).free(ErrorDetailPanel.current_args);
     switch (response) {
-        .Ok => |resp| ErrorDetailPanel.current_args = Vapor.dupe(resp.body, .persist),
-        .Err => |resp| std.log.err("Failed to fetch args: {s}", .{resp.body}),
+        .ok => |resp| ErrorDetailPanel.current_args = Vapor.dupe(resp.body, .persist),
+        .err => |resp| std.log.err("Failed to fetch args: {s}", .{resp.body}),
     }
 }
 
@@ -569,12 +569,12 @@ pub fn fetchTimeSeries() void {
     fetch("http://localhost:8080/errors/timeseries", .{
         .method = .GET,
         .use_credentials = true,
-    }).handle(handleTimeSeriesResponse);
+    }).handle(handleTimeSeriesResponse, .{});
 }
 
-fn handleTimeSeriesResponse(response: Vapor.Kit.Response) void {
+fn handleTimeSeriesResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| {
+        .ok => |resp| {
             const parsed = std.json.parseFromSlice(
                 []const JsonTimeSeriesPoint,
                 alloc,
@@ -600,7 +600,7 @@ fn handleTimeSeriesResponse(response: Vapor.Kit.Response) void {
 
             timeseries_loaded = true;
         },
-        .Err => |resp| {
+        .err => |resp| {
             std.log.err("Timeseries fetch failed: {s}", .{resp.body});
         },
     }
@@ -643,13 +643,13 @@ fn updateStatusCall(err: *ErrorEvent, new_status: []const u8) void {
     err.resolved = err.status == .resolved;
     err.ignored = err.status == .ignored;
     fetch(url_str, .{ .method = .POST, .use_credentials = true })
-        .handle(handleStatusResponse);
+        .handle(handleStatusResponse, .{});
 }
 
-fn handleStatusResponse(response: Vapor.Kit.Response) void {
+fn handleStatusResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => {},
-        .Err => |resp| {
+        .ok => {},
+        .err => |resp| {
             std.log.err("Failed to update status: {s}", .{resp.body});
             fetchErrorGroups();
         },
@@ -689,7 +689,7 @@ pub fn deleteError(err: *ErrorEvent) void {
     }
 
     fetch(url_str, .{ .method = .DELETE, .use_credentials = true })
-        .handle(handleDeleteResponse);
+        .handle(handleDeleteResponse, .{});
 }
 
 pub fn clearAllResolved() void {
@@ -707,13 +707,13 @@ pub fn clearAllResolved() void {
     fetch("http://localhost:8080/errors/groups/resolved", .{
         .method = .DELETE,
         .use_credentials = true,
-    }).handle(handleDeleteResponse);
+    }).handle(handleDeleteResponse, .{});
 }
 
-fn handleDeleteResponse(response: Vapor.Kit.Response) void {
+fn handleDeleteResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => {},
-        .Err => |resp| {
+        .ok => {},
+        .err => |resp| {
             std.log.err("Delete failed: {s}", .{resp.body});
             fetchErrorGroups();
         },

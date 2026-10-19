@@ -226,14 +226,14 @@ pub fn render() void {
         .height(.expand)
         .padding(.vertical(12))
         .spacing(4)
-        .scroll(.scroll_y())
+        .scroll(.scrollY())
         .children({
         for (entries.items) |*entry| {
             const is_error = entry.status == .error_;
 
             Box()
                 .width(.expand)
-                .border(.simple(if (is_error) .hex("#ef4444") else .palette(.border_color_light)))
+                .border(.thin(if (is_error) .hex("#ef4444") else .palette(.border_color_light)))
                 .padding(.xy(10, 8))
                 .spacing(6)
                 .wrap(.wrap)

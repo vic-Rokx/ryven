@@ -25,7 +25,7 @@ pub const SuggestionKind = enum {
     table,
     column,
 
-    pub fn icon(self: SuggestionKind) Vapor.IconType {
+    pub fn icon(self: SuggestionKind) Vapor.IconTokens {
         return switch (self) {
             .keyword => .body_text,
             .clause => .list_columns,
@@ -62,7 +62,7 @@ pub const Suggestion = struct {
     detail: ?[]const u8 = null,
     insert_text: ?[]const u8 = null, // For snippets with placeholders
     score: u32 = 0, // For ranking
-    binded: Vapor.Binded = .{},
+    binded: Vapor.Element = .{},
 
     pub fn scrollIntoView(self: *Suggestion) void {
         self.binded.scrollIntoView(.{ .behavior = .instant, .block = .nearest });
@@ -731,7 +731,7 @@ pub const SQLAutoComplete = struct {
             .border(.{ .thickness = .all(1), .color = .hex("#3d3d3d"), .style = .solid })
             .radius(.all(6))
             .padding(.all(padding))
-            .scroll(.scroll_y())
+            .scroll(.scrollY())
             .children({
             // Suggestion list
             for (self.filtered.items, 0..) |*suggestion, idx| {
@@ -751,10 +751,10 @@ pub const SQLAutoComplete = struct {
                     }).children({
                     // Kind icon/badge
                     Box()
-                        .size(.square_px(20))
+                        .size(.squarePx(20))
                         .layout(.center)
                         .radius(.all(3))
-                        .margin(.r(8))
+                        .margin(.{ .right = 8 })
                         .children({
                         Icon(suggestion.kind.icon())
                             .font(14, 600, suggestion.kind.color())
@@ -776,7 +776,7 @@ pub const SQLAutoComplete = struct {
                     if (suggestion.detail) |detail| {
                         Text(detail)
                             .font(11, 400, .hex("#888888"))
-                            .margin(.l(8))
+                            .margin(.{ .left = 8 })
                             .end();
                     }
                 });

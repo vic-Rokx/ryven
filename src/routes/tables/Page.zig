@@ -31,7 +31,7 @@ const Stack = Vapor.Stack;
 const Icon = Vapor.Icon;
 const TextFmt = Vapor.TextFmt;
 const Number = Vapor.Number;
-const ButtonCtx = Vapor.CtxButton;
+const ButtonCtx = Vapor.Button;
 
 // ── Theme ──────────────────────────────────────────────────────────────
 const toggleTheme = @import("theme").toggleTheme;
@@ -167,23 +167,23 @@ pub fn init() void {
 // DATA FETCHING
 // ============================================================================
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.fetch;
 
 pub fn fetchSchemas() void {
-    Vapor.Kit.Fetch.fetch("http://localhost:8080/sql_schemas", .{
+    Vapor.fetch("http://localhost:8080/sql_schemas", .{
         .method = .GET,
         .use_credentials = true,
-    }).handle(handleResponse);
+    }).handle(handleResponse, .{});
 }
 
-fn handleResponse(response: Vapor.Kit.Response) void {
+fn handleResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleSuccess(resp),
-        .Err => |resp| std.log.err("Failed to fetch schemas: {s} {s} {s}", .{ resp.error_name, resp.message, resp.body }),
+        .ok => |resp| handleSuccess(resp),
+        .err => |resp| std.log.err("Failed to fetch schemas: {s} {s} {s}", .{ @tagName(resp.kind), resp.message, resp.body }),
     }
 }
 
-fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleSuccess(resp: Vapor.Fetch.Response) void {
     var sc = schemas orelse return;
     const allocator = Vapor.arena(.persist);
 
@@ -257,20 +257,20 @@ fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
 }
 
 pub fn fetchScehmasDetails() void {
-    Vapor.Kit.Fetch.fetch("http://localhost:8080/dashboard/overview", .{
+    Vapor.fetch("http://localhost:8080/dashboard/overview", .{
         .method = .GET,
         .use_credentials = true,
-    }).handle(handleDetailsResponse);
+    }).handle(handleDetailsResponse, .{});
 }
 
-fn handleDetailsResponse(response: Vapor.Kit.Response) void {
+fn handleDetailsResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleDetailsSuccess(resp),
-        .Err => |resp| std.log.err("Failjd to Detailed Schemas schemas: {s} {s}", .{ resp.error_name, resp.message }),
+        .ok => |resp| handleDetailsSuccess(resp),
+        .err => |resp| std.log.err("Failjd to Detailed Schemas schemas: {s} {s}", .{ @tagName(resp.kind), resp.message }),
     }
 }
 
-fn handleDetailsSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleDetailsSuccess(resp: Vapor.Fetch.Response) void {
     var sc_details = schema_details orelse return;
     const allocator = Vapor.arena(.persist);
 
@@ -413,7 +413,7 @@ fn onConfirmDelete() void {
         .method = .POST,
         .use_credentials = true,
         .body = sql,
-    }).handle(handleActionResponse);
+    }).handle(handleActionResponse, .{});
 
     pending_action = .none;
 }
@@ -454,7 +454,7 @@ fn onConfirmBan() void {
         .method = .POST,
         .use_credentials = true,
         .body = sql,
-    }).handle(handleActionResponse);
+    }).handle(handleActionResponse, .{});
 
     pending_action = .none;
 }
@@ -469,14 +469,14 @@ fn onCancelAction() void {
 /// Handles the response for both delete and ban actions.
 /// On success: closes the sheet and re-fetches the user list.
 /// On failure: displays an error message inside the sheet.
-fn handleActionResponse(response: Vapor.Kit.Response) void {
+fn handleActionResponse(response: Vapor.Fetch.Result) void {
     requesting = false;
     switch (response) {
-        .Ok => {
+        .ok => {
             action_feedback = .{ .message = "Action completed successfully", .is_error = false };
             sheet.close();
         },
-        .Err => |resp| {
+        .err => |resp| {
             const parsed = Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch {
                 action_feedback = .{ .message = "Request failed", .is_error = true };
                 return;
@@ -766,7 +766,7 @@ fn renderEmailHeader() void {
         switch (value) {
             .string => |v| {
                 Box().width(.percent(100)).spacing(8)
-                    .border(.simple(.palette(.border_color_light)))
+                    .border(.thin(.palette(.border_color_light)))
                     .radius(.all(4))
                     .mb(8)
                     .padding(.xy(12, 8))
@@ -915,7 +915,7 @@ pub fn render() void {
             Stack()
                 .spacing(8)
                 .width(.percent(30))
-                .border(.simple(.palette(.text_color)))
+                .border(.thin(.palette(.text_color)))
                 .padding(.all(8))
                 .children({
                 TextFmt("{s} {s}", .{ err.code, err.severity })

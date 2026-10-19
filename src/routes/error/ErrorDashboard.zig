@@ -113,7 +113,7 @@ fn SummaryCard(kind: CardKind) void {
     Box()
         .background(.palette(.background))
         .width(.expand)
-        .border(.simple(.palette(.border_color_light)))
+        .border(.thin(.palette(.border_color_light)))
         .padding(.all(8))
         .spacing(8)
         .children({
@@ -190,7 +190,7 @@ fn render() void {
             Stack()
                 .width(.percent(100))
                 .height(.percent(100))
-                .scroll(.scroll_y())
+                .scroll(.scrollY())
                 .children({
 
                 // Top bar
@@ -215,7 +215,7 @@ fn render() void {
                         Vapor.Button(refreshData, .{})
                             .height(.px(36))
                             .padding(.xy(16, 0))
-                            .border(.simple(.palette(.border_color_light)))
+                            .border(.thin(.palette(.border_color_light)))
                             .pointer()
                             .layout(.center)
                             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
@@ -286,7 +286,7 @@ fn render() void {
                         Vapor.Button(refreshData, .{})
                             .height(.px(36))
                             .padding(.xy(16, 0))
-                            .border(.simple(.palette(.border_color_light)))
+                            .border(.thin(.palette(.border_color_light)))
                             .pointer()
                             .layout(.center)
                             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })

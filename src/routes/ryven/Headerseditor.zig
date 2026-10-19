@@ -51,7 +51,7 @@ pub fn render() void {
         .height(.expand)
         .padding(.all(12))
         .spacing(8)
-        .scroll(.scroll_y())
+        .scroll(.scrollY())
         .children({
 
         // Header row labels
@@ -107,7 +107,7 @@ pub fn render() void {
 
                 // Toggle enabled
                 Vapor.Button(toggleHeader, .{HeaderCtx{ .header_idx = hi }})
-                    .size(.square_px(28))
+                    .size(.squarePx(28))
                     .pointer()
                     .layout(.center)
                     .textColor(if (header.enabled) .hex("#10b981") else .palette(.border_color_light))
@@ -120,7 +120,7 @@ pub fn render() void {
 
                 // Remove button
                 Vapor.Button(removeHeader, .{HeaderCtx{ .header_idx = hi }})
-                    .size(.square_px(28))
+                    .size(.squarePx(28))
                     .pointer()
                     .layout(.center)
                     .textColor(.palette(.text_color))
@@ -136,7 +136,7 @@ pub fn render() void {
         // Add header button
         Vapor.Button(addHeader, .{})
             .padding(.xy(8, 4))
-            .border(.simple(.palette(.border_color_light)))
+            .border(.thin(.palette(.border_color_light)))
             .pointer()
             .textColor(.palette(.text_color))
             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
@@ -156,4 +156,3 @@ pub fn render() void {
         });
     });
 }
-

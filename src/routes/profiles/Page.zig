@@ -31,7 +31,7 @@ const Stack = Vapor.Stack;
 const Icon = Vapor.Icon;
 const TextFmt = Vapor.TextFmt;
 const Number = Vapor.Number;
-const ButtonCtx = Vapor.CtxButton;
+const ButtonCtx = Vapor.Button;
 
 // ── Theme ──────────────────────────────────────────────────────────────
 const toggleTheme = @import("theme").toggleTheme;
@@ -194,7 +194,7 @@ fn copyToClipboard(email: []const u8) void {
 // DATA FETCHING
 // ============================================================================
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.fetch;
 
 /// Kicks off a POST to the SQL endpoint. The response is handled async.
 pub fn fetchUsers() void {
@@ -203,20 +203,20 @@ pub fn fetchUsers() void {
         .method = .POST,
         .use_credentials = true,
         .body = "select * from users",
-    }).handle(handleResponse);
+    }).handle(handleResponse, .{});
 }
 
 /// Top-level response router.
-fn handleResponse(response: Vapor.Kit.Response) void {
+fn handleResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleSuccess(resp),
-        .Err => |resp| handleError(resp),
+        .ok => |resp| handleSuccess(resp),
+        .err => |resp| handleError(resp),
     }
     requesting = false;
 }
 
 /// Parses a backend error body into `ErrResponse`.
-fn handleError(resp: Vapor.Kit.ErrResponse) void {
+fn handleError(resp: Vapor.Fetch.ErrorResponse) void {
     err_response = Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch |err| {
         std.log.err("Failed to parse error response: {any}", .{err});
         return;
@@ -325,7 +325,7 @@ fn onConfirmDelete() void {
         .method = .POST,
         .use_credentials = true,
         .body = sql,
-    }).handle(handleActionResponse);
+    }).handle(handleActionResponse, .{});
 
     pending_action = .none;
 }
@@ -366,7 +366,7 @@ fn onConfirmBan() void {
         .method = .POST,
         .use_credentials = true,
         .body = sql,
-    }).handle(handleActionResponse);
+    }).handle(handleActionResponse, .{});
 
     pending_action = .none;
 }
@@ -381,15 +381,15 @@ fn onCancelAction() void {
 /// Handles the response for both delete and ban actions.
 /// On success: closes the sheet and re-fetches the user list.
 /// On failure: displays an error message inside the sheet.
-fn handleActionResponse(response: Vapor.Kit.Response) void {
+fn handleActionResponse(response: Vapor.Fetch.Result) void {
     requesting = false;
     switch (response) {
-        .Ok => {
+        .ok => {
             action_feedback = .{ .message = "Action completed successfully", .is_error = false };
             sheet.close();
             fetchUsers();
         },
-        .Err => |resp| {
+        .err => |resp| {
             const parsed = Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch {
                 action_feedback = .{ .message = "Request failed", .is_error = true };
                 return;
@@ -675,7 +675,7 @@ fn renderEmailHeader() void {
         switch (value) {
             .string => |v| {
                 Box().width(.percent(100)).spacing(8)
-                    .border(.simple(.palette(.border_color_light)))
+                    .border(.thin(.palette(.border_color_light)))
                     .radius(.all(4))
                     .mb(8)
                     .padding(.xy(12, 8))
@@ -726,7 +726,7 @@ fn renderValue(value: Value) void {
             if (v) |s| {
                 Text(s).ellipsis(.dot).fontSize(14).end();
             } else {
-               renderEmpty();
+                renderEmpty();
             }
         },
         .datetime => |v| {
@@ -826,7 +826,7 @@ pub fn render() void {
             Stack()
                 .spacing(8)
                 .width(.percent(30))
-                .border(.simple(.palette(.text_color)))
+                .border(.thin(.palette(.text_color)))
                 .padding(.all(8))
                 .children({
                 TextFmt("{s} {s}", .{ err.code, err.severity })

@@ -143,7 +143,7 @@ pub fn color(self: EventType) Vapor.Types.Color {
     };
 }
 
-pub fn icon(self: EventType) Vapor.IconType {
+pub fn icon(self: EventType) Vapor.IconTokens {
     return switch (self) {
         .pageview => .eye,
         .click => .cursor,
@@ -221,7 +221,7 @@ const NavItem = enum {
         };
     }
 
-    pub fn icon(self: NavItem) Vapor.IconType {
+    pub fn icon(self: NavItem) Vapor.IconTokens {
         return switch (self) {
             .overview => .camera2,
             // .dashboard => .grid_3x3,
@@ -552,8 +552,8 @@ const shimmer = Animation.init("dashboard-shimmer")
 // ============================================================================
 
 fn initSampleData() void {
-    errors_data.appendSlice(data) catch |err| Vapor.printErr("Failed to append errors: {any}", .{err});
-    traces_array.appendSlice(traces_data) catch |err| Vapor.printErr("Failed to append traces: {any}", .{err});
+    errors_data.appendSlice(data) catch |err| Vapor.print(.err, "Failed to append errors: {any}", .{err});
+    traces_array.appendSlice(traces_data) catch |err| Vapor.print(.err, "Failed to append traces: {any}", .{err});
 }
 
 // Chart data
@@ -783,7 +783,7 @@ pub const Theme = struct {
 // ============================================================================
 
 fn selectNav(item: NavItem) void {
-    Vapor.Kit.navigate(item.route());
+    Vapor.navigate(item.route());
     Vapor.lib.store("selected_nav", @tagName(item));
     selected_nav = item;
     is_hovered = true;
@@ -883,7 +883,7 @@ pub fn init() void {
     errors_table.init(errors_data.items);
     errors_table.on_select = handleTableSelect;
     errors_table.row_background = Theme.row_background;
-    errors_table.row_border = .simple(.palette(.border_color_light));
+    errors_table.row_border = .thin(.palette(.border_color_light));
     errors_table.row_spacing = 4;
 
     traces_table.init(traces_array.items);
@@ -1066,7 +1066,7 @@ fn SmallMenu() void {
                 .height(.px(40))
                 .pointer()
                 .duration(150)
-                .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
+                .background(if (is_active) .transparentize(.palette(.tint), 1) else .transparent)
                 .pos(.relative)
                 .children({
                 Row()
@@ -1079,7 +1079,7 @@ fn SmallMenu() void {
                         .end();
                 });
                 if (is_active) {
-                    const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
+                    const border_tl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
                     const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
                     Row()
                         .pos(border_tl_pos)
@@ -1088,7 +1088,7 @@ fn SmallMenu() void {
                         .border(border_tl)
                         .children({});
 
-                    const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
+                    const border_tr: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
                     const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
 
                     Row()
@@ -1098,7 +1098,7 @@ fn SmallMenu() void {
                         .border(border_tr)
                         .children({});
 
-                    const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
+                    const border_bl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
                     const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
 
                     Row()
@@ -1108,7 +1108,7 @@ fn SmallMenu() void {
                         .border(border_bl)
                         .children({});
 
-                    const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
+                    const border_br: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
                     const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
 
                     Row()
@@ -1131,7 +1131,7 @@ fn SmallMenu() void {
         .height(.px(40))
         .pointer()
         .duration(150)
-        .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
+        .background(if (is_active) .transparentize(.palette(.tint), 1) else .transparent)
         .pos(.relative)
         .children({
         Row()
@@ -1144,7 +1144,7 @@ fn SmallMenu() void {
                 .end();
         });
         if (is_active) {
-            const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
+            const border_tl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
             const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
             Row()
                 .pos(border_tl_pos)
@@ -1153,7 +1153,7 @@ fn SmallMenu() void {
                 .border(border_tl)
                 .children({});
 
-            const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
+            const border_tr: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
             const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
 
             Row()
@@ -1163,7 +1163,7 @@ fn SmallMenu() void {
                 .border(border_tr)
                 .children({});
 
-            const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
+            const border_bl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
             const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
 
             Row()
@@ -1173,7 +1173,7 @@ fn SmallMenu() void {
                 .border(border_bl)
                 .children({});
 
-            const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
+            const border_br: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
             const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
 
             Row()
@@ -1208,14 +1208,14 @@ fn onHoverNav(is_active: bool, _: *Vapor.Event) void {
 }
 
 fn openSettings() void {
-    Vapor.Kit.navigate(NavItem.settings.route());
+    Vapor.navigate(NavItem.settings.route());
     Vapor.lib.store("selected_nav", @tagName(NavItem.settings));
     selected_nav = NavItem.settings;
     is_hovered = true;
 }
 
 pub fn renderNavigation() void {
-    const path = Vapor.Kit.Window.path();
+    const path = Vapor.currentPath();
     selected_nav = blk: {
         if (std.mem.eql(u8, path, "/")) {
             break :blk .overview;
@@ -1274,7 +1274,7 @@ pub fn renderNavigation() void {
                         Vapor.Graphic(.{ .src = "/assets/ryven_logo.svg" })
                             .fill(.palette(.text_color))
                             .layout(.center)
-                            .size(.px(40))
+                            .size(.squarePx(40))
                             .end();
                     });
 
@@ -1306,7 +1306,7 @@ pub fn renderNavigation() void {
                             .height(.px(40))
                             .pointer()
                             .duration(150)
-                            .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
+                            .background(if (is_active) .transparentize(.palette(.tint), 1) else .transparent)
                             .hover(.{
                                 // .color_mix = if (is_active) .darken(.background_color, .palette(.tint), 0.5) else .darken(.background_color, .palette(.highlight_color), 0),
                                 .background = if (is_active) .darken(.palette(.tint), 0.5) else .palette(.highlight_color),
@@ -1314,7 +1314,7 @@ pub fn renderNavigation() void {
                             .onHover(onHoverNav, .{is_active})
                             .children({
                             if (is_active) {
-                                const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
+                                const border_tl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
                                 const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
                                 Row()
                                     .id("nav-button-top-left")
@@ -1324,7 +1324,7 @@ pub fn renderNavigation() void {
                                     .border(border_tl)
                                     .children({});
 
-                                const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
+                                const border_tr: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
                                 const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
 
                                 Row()
@@ -1335,7 +1335,7 @@ pub fn renderNavigation() void {
                                     .border(border_tr)
                                     .children({});
 
-                                const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
+                                const border_bl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
                                 const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
 
                                 Row()
@@ -1346,7 +1346,7 @@ pub fn renderNavigation() void {
                                     .border(border_bl)
                                     .children({});
 
-                                const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
+                                const border_br: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
                                 const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
 
                                 Row()
@@ -1396,7 +1396,7 @@ pub fn renderNavigation() void {
                     .height(.px(40))
                     .pointer()
                     .duration(150)
-                    .background(if (is_active) .transparentizeHex(.palette(.tint), 1) else .transparent)
+                    .background(if (is_active) .transparentize(.palette(.tint), 1) else .transparent)
                     .hover(.{
                         // .color_mix = if (is_active) .darken(.background_color, .palette(.tint), 0.5) else .darken(.background_color, .palette(.highlight_color), 0),
                         .background = if (is_active) .darken(.palette(.tint), 0.5) else .palette(.highlight_color),
@@ -1404,7 +1404,7 @@ pub fn renderNavigation() void {
                     .onHover(onHoverNav, .{is_active})
                     .children({
                     if (is_active) {
-                        const border_tl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 0, 1), .palette(.tint)) else .sharp(.tblr(1, 0, 1, 0), .darken(.palette(.tint), 0.5));
+                        const border_tl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
                         const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
                         Row()
                             .id("nav-button-top-left")
@@ -1414,7 +1414,7 @@ pub fn renderNavigation() void {
                             .border(border_tl)
                             .children({});
 
-                        const border_tr: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(0, 1, 1, 0), .palette(.tint)) else .sharp(.tblr(1, 0, 0, 1), .darken(.palette(.tint), 0.5));
+                        const border_tr: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
                         const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
 
                         Row()
@@ -1425,7 +1425,7 @@ pub fn renderNavigation() void {
                             .border(border_tr)
                             .children({});
 
-                        const border_bl: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 0, 1), .palette(.tint)) else .sharp(.tblr(0, 1, 1, 0), .darken(.palette(.tint), 0.5));
+                        const border_bl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
                         const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
 
                         Row()
@@ -1436,7 +1436,7 @@ pub fn renderNavigation() void {
                             .border(border_bl)
                             .children({});
 
-                        const border_br: Vapor.Types.BorderGrouped = if (!is_hovered) .sharp(.tblr(1, 0, 1, 0), .palette(.tint)) else .sharp(.tblr(0, 1, 0, 1), .darken(.palette(.tint), 0.5));
+                        const border_br: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
                         const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
 
                         Row()
@@ -1484,15 +1484,15 @@ fn renderNavButton(item: NavItem) void {
     Button(selectNav, .{item})
         .width(.percent(100))
         .padding(.xy(14, 4))
-        .background(if (is_active) .transparentizeHex(.palette(.tint), 0.1) else .transparent)
-        .border(.r(1, if (is_active) .palette(.tint) else .transparent))
-        .layer(if (is_active) .dot(0.5, 6, .transparentizeHex(.palette(.tint), 0.3)) else null)
+        .background(if (is_active) .transparentize(.palette(.tint), 0.1) else .transparent)
+        .border(.right(1, if (is_active) .palette(.tint) else .transparent))
+        .layer(if (is_active) .dot(0.5, 6, .transparentize(.palette(.tint), 0.3)) else null)
         .layout(.left_center)
         .spacing(12)
         .pointer()
         .duration(150)
         .hover(.{
-            .background = if (is_active) .transparentizeHex(.palette(.tint), 0.1) else .palette(.highlight_color),
+            .background = if (is_active) .transparentize(.palette(.tint), 0.1) else .palette(.highlight_color),
         })
         .children({
         Row()
@@ -1526,7 +1526,7 @@ pub fn renderHeader() void {
             .end();
         Vapor.Spacer(48)
             .pos(.tl(.percent(0), .percent(1), .absolute))
-            .border(.sharp(.tblr(0, 1, 1, 1), .palette(.background)))
+            .border(.sharp(.{ .bottom = 1, .left = 1, .right = 1 }, .palette(.background)))
             .width(.percent(40))
             .end();
         // Left: Title
@@ -1664,7 +1664,7 @@ fn renderMetricCard(
     comptime value: []const u8,
     comptime change: []const u8,
     comptime is_positive: bool,
-    _: Vapor.IconType,
+    _: Vapor.IconTokens,
 ) void {
     Row()
         .width(.percent(25))
@@ -1695,7 +1695,7 @@ fn renderMetricCard(
                 .children({
                 Row()
                     .padding(.xy(6, 3))
-                    .background(.transparentizeHex(if (is_positive) Theme.success else Theme.err, 0.5))
+                    .background(.transparentize(if (is_positive) Theme.success else Theme.err, 0.5))
                     .border(.round(if (is_positive) Theme.success else Theme.err, .all(4)))
                     .layout(.center)
                     .spacing(4)
@@ -1743,7 +1743,7 @@ fn renderDashboardView() void {
         .height(.percent(100))
         .padding(.all(28))
         .spacing(28)
-        .scroll(.scroll_y())
+        .scroll(.scrollY())
         .children({
         Row()
             .width(.percent(100))
@@ -1769,8 +1769,8 @@ fn renderDashboardView() void {
                     .radius(.all(12))
                     .spacing(12)
                     .background(.hex("#FBFAF7"))
-                    .newShadow(Vapor.Types.NewShadow.init()
-                        .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.1)))
+                    .shadow(Vapor.Types.NewShadow.init()
+                        .drop(0, 4, 6, .transparentize(.palette(.text_color), 0.1)))
                     .children({
                     Text("Errors")
                         .font(14, 300, Theme.text)
@@ -1780,7 +1780,7 @@ fn renderDashboardView() void {
                         .end();
                     TextFmt("Error have impacted {d}", .{4131})
                         .font(18, 300, Theme.text)
-                        .margin(.b(32))
+                        .margin(.{ .bottom = 32 })
                         .end();
                     Stack()
                         .width(.percent(100))
@@ -1807,15 +1807,15 @@ fn renderDashboardView() void {
                     .radius(.all(12))
                     .spacing(12)
                     .background(.hex("#FBFAF7"))
-                    .newShadow(Vapor.Types.NewShadow.init()
-                        .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.1)))
+                    .shadow(Vapor.Types.NewShadow.init()
+                        .drop(0, 4, 6, .transparentize(.palette(.text_color), 0.1)))
                     .children({
                     Text("Routes")
                         .font(14, 300, Theme.text)
                         .end();
                     TextFmt("{d} Routes are slower than 1000ms", .{23})
                         .font(24, 600, Theme.text)
-                        .margin(.b(32))
+                        .margin(.{ .bottom = 32 })
                         .end();
                     for (0..3) |_| {
                         Row()
@@ -1824,8 +1824,8 @@ fn renderDashboardView() void {
                             .border(.round(.palette(.border_color_light), .all(8)))
                             .hover(.{ .transform = .scaleDecimal(1.01) })
                             .layout(.x_between_center)
-                            .newShadow(Vapor.Types.NewShadow.init()
-                                .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.05)))
+                            .shadow(Vapor.Types.NewShadow.init()
+                                .drop(0, 4, 6, .transparentize(.palette(.text_color), 0.05)))
                             .children({
                             Row()
                                 .direction(.column)
@@ -1853,8 +1853,8 @@ fn renderDashboardView() void {
                         .padding(.all(16))
                         .radius(.all(12))
                         .background(.hex("#FBFAF7"))
-                        .newShadow(Vapor.Types.NewShadow.init()
-                            .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.1)))
+                        .shadow(Vapor.Types.NewShadow.init()
+                            .drop(0, 4, 6, .transparentize(.palette(.text_color), 0.1)))
                         .children({
                         revenue_chart.render();
                     });
@@ -1863,8 +1863,8 @@ fn renderDashboardView() void {
                         .padding(.all(16))
                         .radius(.all(12))
                         .background(.hex("#FBFAF7"))
-                        .newShadow(Vapor.Types.NewShadow.init()
-                            .drop(0, 4, 6, .transparentizeHex(.palette(.text_color), 0.1)))
+                        .shadow(Vapor.Types.NewShadow.init()
+                            .drop(0, 4, 6, .transparentize(.palette(.text_color), 0.1)))
                         .children({
                         requests_chart.render();
                     });
@@ -1975,7 +1975,7 @@ fn renderDashboardView() void {
                 .width(.percent(100))
                 // .height(.px(720))
                 .layout(.top_center)
-                .layer(.grid(14, 1, .transparentizeHex(.black, 0.05)))
+                .layer(.grid(14, 1, .transparentize(.black, 0.05)))
                 .children({
                 errors_table.render();
             });
@@ -2079,7 +2079,7 @@ fn renderErrorsView() void {
         // Table
         Row()
             .width(.percent(100))
-            .layer(.grid(14, 1, .transparentizeHex(.black, 0.05)))
+            .layer(.grid(14, 1, .transparentize(.black, 0.05)))
             .children({
             // errors_table.render();
         });
@@ -2099,7 +2099,7 @@ fn renderAnalyticsView() void {
             .end();
         Row()
             .width(.percent(100))
-            .layer(.grid(14, 1, .transparentizeHex(.black, 0.05)))
+            .layer(.grid(14, 1, .transparentize(.black, 0.05)))
             .children({
             // traces_table.render();
         });
@@ -2340,7 +2340,7 @@ pub fn render() void {
     Row()
         .width(.percent(100))
         .height(.percent(100))
-        .scroll(.scroll_y())
+        .scroll(.scrollY())
         .children({
         switch (selected_nav) {
             // .overview => Overview.render(),

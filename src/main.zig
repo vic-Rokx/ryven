@@ -8,7 +8,7 @@ const TextField = Vapor.TextField;
 const Heading = Vapor.Heading;
 const Acorn = @import("routes/acorn/Dashboard.zig");
 const Opaque = @import("opaque-ui");
-const KeyStone = Vapor.KeyStone;
+const KeyStone = @import("keystone");
 const backend = @import("routes/backend.zig");
 const Database = @import("routes/acorn/Database.zig");
 const Theme = @import("theme");
@@ -18,11 +18,10 @@ const Stack = Vapor.Stack;
 const Toast = Opaque.Toast;
 const Overview = @import("routes/acorn/Overview.zig");
 const Router = @import("routes/ryven/Router.zig");
-const ErrorDashboard = @import("routes/error/Errordashboard.zig");
+const ErrorDashboard = @import("routes/error/ErrorDashboard.zig");
 const TablesPage = @import("routes/tables/Page.zig");
 const ProfilesPage = @import("routes/profiles/Page.zig");
 const SettingsPage = @import("routes/settings/Page.zig");
-const Fetch = Vapor.Fetch.Fetch;
 const LoginPage = @import("routes/auth/login/Page.zig");
 const CallbackPage = @import("routes/auth/callback/Page.zig");
 
@@ -49,7 +48,7 @@ fn layout(page: *const fn () void) void {
             Stack()
                 .width(.percent(100))
                 .height(.grow)
-                .scroll(.scroll_y())
+                .scroll(.scrollY())
                 .children({
                 page();
             });
@@ -73,8 +72,6 @@ fn loginLayout(page: *const fn () void) void {
 pub export fn init() void {
     Vapor.init(.{ .mode = .atomic });
 
-    Fetch.init();
-    Vapor.Fetch.Fetch.init(); // We need to handle this better when we forget to call init()
     Vapor.Animation.new();
     Opaque.new();
     Opaque.initAnimations();
@@ -89,16 +86,16 @@ pub export fn init() void {
         .build();
 
     Acorn.init();
-    // LoginPage.init();
-    // CallbackPage.init();
+    LoginPage.init();
+    CallbackPage.init();
     Router.init();
-    // ErrorDashboard.init();
-    // Overview.init();
-    // SettingsPage.init();
-    // SqlEditorPage.init();
-    // Database.init(); // Must be after SqlEditorPage.init()
-    // TablesPage.init();
-    // ProfilesPage.init();
+    ErrorDashboard.init();
+    Overview.init();
+    SettingsPage.init();
+    SqlEditorPage.init();
+    Database.init(); // Must be after SqlEditorPage.init()
+    TablesPage.init();
+    ProfilesPage.init();
 
     Vapor.lib.registerLayout("/", layout, .{}) catch unreachable;
     Vapor.lib.registerLayout("/auth", loginLayout, .{ .reset = true }) catch unreachable;

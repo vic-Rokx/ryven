@@ -4,7 +4,7 @@ const Vapor = @import("vapor");
 
 const Box = Vapor.Box;
 const Text = Vapor.Text;
-const CtxButton = Vapor.CtxButton;
+const CtxButton = Vapor.Button;
 const Icon = Vapor.Icon;
 const Graphic = Vapor.Graphic;
 const List = Vapor.List;
@@ -1092,7 +1092,8 @@ pub const SQLHighlighter = struct {
     fn copy(highlighter: *SQLHighlighter) void {
         Vapor.Clipboard.copy(highlighter.local_copy_code);
         highlighter.show_cpy_btn = true;
-        Vapor.timeout("copy_btn_sql_editor", 500, toggleIcon, .{highlighter});
+        // Named per editor, so copying in another one does not cancel this reset.
+        Vapor.timeout(Vapor.fmtln("copy_btn_sql_editor_{x}", .{@intFromPtr(highlighter)}), 500, toggleIcon, .{highlighter});
     }
 
     fn toggleIcon(highlighter: *SQLHighlighter) void {
@@ -1122,7 +1123,7 @@ pub const SQLHighlighter = struct {
                         Box()
                             .padding(.all(8))
                             .layout(.center)
-                            .background(.transparentizeHex(.black, 0.2))
+                            .background(.transparentize(.black, 0.2))
                             .children({
                             Vapor.Svg(.{ .svg = svg_bug }).style(&.{
                                 .size = .{ .height = .px(16), .width = .px(16) },
@@ -1189,10 +1190,10 @@ pub const SQLHighlighter = struct {
                     .ariaLabel("copy-sql-button")
                     .style(&.{
                         .position = .relative,
-                        .size = .square_px(22),
+                        .size = .squarePx(22),
                         .transition = .{ .duration = 100 },
                         .visual = .{
-                            .border_radius = .all(4),
+                            .border = .{ .radius = .all(4) },
                             .background = .transparent,
                             .text_color = .palette(.disabled),
                             .cursor = .pointer,
@@ -1243,7 +1244,7 @@ pub const SQLHighlighter = struct {
                     .size = .h(.px(22.5)),
                     .visual = .{ .white_space = .pre },
                     .layout = .left_center,
-                    .padding = .left(12),
+                    .padding = .{ .left = 12 },
                     .font_family = "DM Mono, monospace",
                 }).children({
                     // Render each coalesced span

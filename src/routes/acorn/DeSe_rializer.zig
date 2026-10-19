@@ -337,8 +337,8 @@ pub const Interval = struct {
 
     /// Format as ISO 8601 duration string (e.g. "P1Y2M3DT4H5M6S")
     pub fn toIso8601(self: Interval, buf: []u8) []const u8 {
-        var fbs = std.io.fixedBufferStream(buf);
-        const writer = fbs.writer();
+        var fixed: std.Io.Writer = .fixed(buf);
+        const writer = &fixed;
 
         writer.writeByte('P') catch return "";
 
@@ -370,15 +370,15 @@ pub const Interval = struct {
         }
 
         // Handle zero interval
-        if (fbs.pos == 1) writer.writeAll("T0S") catch return "";
+        if (fixed.end == 1) writer.writeAll("T0S") catch return "";
 
-        return buf[0..fbs.pos];
+        return buf[0..fixed.end];
     }
 
     /// Format as human-readable PostgreSQL style string
     pub fn toPgText(self: Interval, buf: []u8) []const u8 {
-        var fbs = std.io.fixedBufferStream(buf);
-        const writer = fbs.writer();
+        var fixed: std.Io.Writer = .fixed(buf);
+        const writer = &fixed;
         var need_space = false;
 
         const years = @divTrunc(self.months, 12);
@@ -416,7 +416,7 @@ pub const Interval = struct {
             }) catch return "";
         }
 
-        return buf[0..fbs.pos];
+        return buf[0..fixed.end];
     }
 };
 
@@ -443,8 +443,8 @@ pub const Value = union(enum) {
 
     // ============ JSON Serialization ============
 
-    pub fn jsonStringify(self: Value, options: std.json.StringifyOptions, writer: anytype) !void {
-        _ = options;
+    /// Writes the value as JSON.
+    pub fn writeJson(self: Value, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (self) {
             .null_ => try writer.writeAll("null"),
             .bool_ => |v| try writer.writeAll(if (v) "true" else "false"),
@@ -592,8 +592,8 @@ pub const Column = struct {
     name: []const u8,
     oid: Oid,
 
-    pub fn jsonStringify(self: Column, options: std.json.StringifyOptions, writer: anytype) !void {
-        _ = options;
+    /// Writes the column as JSON.
+    pub fn writeJson(self: Column, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("{{\"name\":\"{s}\",\"type\":\"{s}\",\"oid\":{}}}", .{
             self.name,
             self.oid.typeName(),
@@ -612,21 +612,22 @@ pub const QueryResult = struct {
     // ============ Serialization to JSON ============
 
     pub fn toJson(self: QueryResult, allocator: std.mem.Allocator) ![]u8 {
-        var list = ArrayList(u8).init(allocator);
-        errdefer list.deinit();
+        var out: std.Io.Writer.Allocating = .init(allocator);
+        errdefer out.deinit();
 
-        try std.json.Stringify.value(self, .{}, list.writer());
-        return list.toOwnedSlice();
+        try self.writeJson(&out.writer);
+        return out.toOwnedSlice();
     }
 
-    pub fn jsonStringify(self: QueryResult, options: std.json.StringifyOptions, writer: anytype) !void {
+    /// Writes the result as JSON.
+    pub fn writeJson(self: QueryResult, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.writeAll("{");
 
         // Columns
         try writer.writeAll("\"columns\":[");
         for (self.columns, 0..) |col, i| {
             if (i > 0) try writer.writeByte(',');
-            try col.jsonStringify(options, writer);
+            try col.writeJson(writer);
         }
         try writer.writeAll("],");
 
@@ -637,7 +638,7 @@ pub const QueryResult = struct {
             try writer.writeByte('[');
             for (row, 0..) |val, j| {
                 if (j > 0) try writer.writeByte(',');
-                try val.jsonStringify(options, writer);
+                try val.writeJson(writer);
             }
             try writer.writeByte(']');
         }
@@ -952,4 +953,3 @@ test "round-trip serialization" {
     try std.testing.expectEqual(orig_iv.days, rest_iv.days);
     try std.testing.expectEqual(orig_iv.months, rest_iv.months);
 }
-

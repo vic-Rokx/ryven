@@ -11,7 +11,7 @@ const TextFmt = Vapor.TextFmt;
 const TextField = Vapor.TextField;
 const TextArea = Vapor.TextArea;
 const Animation = Vapor.Animation;
-const ButtonCtx = Vapor.CtxButton;
+const ButtonCtx = Vapor.Button;
 const toggleTheme = @import("theme").toggleTheme;
 const data = @import("exception_data.zig").exceptions_data;
 const traces_data = @import("traces_data.zig").traces_data;
@@ -834,8 +834,8 @@ pub fn init() void {
         .{ .value = .last_90d, .label = "Last 90 days" },
         .{ .value = .custom, .label = "Custom Range" },
     });
-    time_range_select.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
-    time_range_select.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    time_range_select.border = .sharp(.all(1), .palette(.border_color_light));
+    time_range_select.selected_border = .sharp(.all(1), .palette(.tint));
     time_range_select.shadow = null;
     time_range_select.height = .px(32);
     time_range_select.trigger = "Time Range";
@@ -845,8 +845,8 @@ pub fn init() void {
         .{ .value = .staging, .label = "Staging" },
         .{ .value = .development, .label = "Development" },
     });
-    select_environment.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
-    select_environment.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    select_environment.border = .sharp(.all(1), .palette(.border_color_light));
+    select_environment.selected_border = .sharp(.all(1), .palette(.tint));
     select_environment.shadow = null;
     select_environment.height = .px(32);
     select_environment.trigger = "Environment";
@@ -854,14 +854,14 @@ pub fn init() void {
 
 // Import UI Components
 
-fn Panel(title: []const u8, description: []const u8, chart: *Chart, icon: Vapor.IconType) void {
+fn Panel(title: []const u8, description: []const u8, chart: *Chart, icon: Vapor.IconTokens) void {
     Stack()
         .hw(.grow, .grow)
         .padding(.all(16))
         .radius(.all(12))
         .spacing(12)
         // .background(.hex("#fbfbfc"))
-        .border(.sharp(.tblr(1, 1, 1, 1), .palette(.text_color)))
+        .border(.sharp(.all(1), .palette(.text_color)))
         .borderStyle(.dashed)
         .children({
         Box()
@@ -984,15 +984,15 @@ fn SlowQueries() void {
         Stack()
             .width(.expand)
             .height(.expand)
-            .padding(.tblr(12, 48, 8, 8))
+            .padding(.{ .top = 12, .bottom = 48, .left = 8, .right = 8 })
             .spacing(8)
-            .scroll(.scroll_y())
+            .scroll(.scrollY())
             .children({
             for (0..16) |_| {
                 Box()
                     .width(.percent(100))
                     .padding(.xy(12, 10))
-                    .border(.simple(.palette(.text_color)))
+                    .border(.thin(.palette(.text_color)))
                     .duration(100)
                     .hover(.{
                         .transform = .translate(-4, -4, .px),
@@ -1094,7 +1094,7 @@ const Severity = enum {
         };
     }
 
-    pub fn icon(self: Severity) Vapor.IconType {
+    pub fn icon(self: Severity) Vapor.IconTokens {
         return switch (self) {
             .low => .flag,
             .medium => .flag_fill,
@@ -1159,14 +1159,14 @@ fn RequestLogs() void {
             .height(.expand)
             .padding(.vertical(12))
             .spacing(4)
-            .scroll(.scroll_y())
+            .scroll(.scrollY())
             .children({
             for (requests_data.items) |*entry| {
                 // const is_error = entry.status == ;
 
                 Box()
                     .width(.expand)
-                    .border(.simple(.palette(.text_color)))
+                    .border(.thin(.palette(.text_color)))
                     .padding(.xy(10, 8))
                     .spacing(8)
                     .wrap(.wrap)
@@ -1281,7 +1281,7 @@ fn ChartPanel(title: []const u8, sub_title: []const u8, requests_count: f32, cha
     Stack()
         .width(.percent(50))
         .layout(.left_center)
-        .border(.simple(.palette(.text_color)))
+        .border(.thin(.palette(.text_color)))
         .borderStyle(.dashed)
         .padding(.all(16))
         .items(.{
@@ -1352,7 +1352,7 @@ fn Metrics() void {
                             Text("Total Transfer").font(18, 300, .palette(.background)).width(width),
                         });
 
-                        Box().width(.expand).padding(.all(8)).spacing(8).border(.simple(.palette(.text_color))).items(.{
+                        Box().width(.expand).padding(.all(8)).spacing(8).border(.thin(.palette(.text_color))).items(.{
                             Text("Tranquil").font(18, 300, .palette(.text_color)).width(.percent(50)),
                             TextFmt("{d:.2}K", .{1.4}).font(16, 100, .palette(.text_color)).width(width),
                             TextFmt("{d:.2}MB", .{1.4}).font(16, 100, .palette(.text_color)).width(width),
@@ -1396,7 +1396,7 @@ const Status = enum {
         };
     }
 
-    pub fn icon(self: Status) Vapor.IconType {
+    pub fn icon(self: Status) Vapor.IconTokens {
         return switch (self) {
             .healthy => .activity,
             .degraded => .exclamation_circle,
@@ -1416,12 +1416,12 @@ fn StatusBox(status: Status) void {
             .hover(.{
                 // .shadow = .{ .top = 8, .left = 8, .blur = 0, .color = .palette(.tint) },
                 .new_shadow = Vapor.Types.NewShadow.init().drop(8, 8, 0, .palette(.tint)),
-                .border = .simple(.palette(.tint)),
+                .border = .thin(.palette(.tint)),
                 .text_color = .palette(.tint),
                 .transform = .translate(-4, -4, .px),
             })
             .shadow(.card(.palette(.text_color)))
-            .size(.px(72)).layout(.center).border(.simple(.palette(.text_color))).items(.{
+            .size(.squarePx(72)).layout(.center).border(.thin(.palette(.text_color))).items(.{
             Icon(status.icon()).font(24, 300, null),
         }),
         Stack().items(.{
@@ -1450,7 +1450,7 @@ fn token(text: []const u8) void {
     ButtonCtx(copy, .{text})
         .layout(.left_center)
         .padding(.all(4))
-        .border(.simple(.palette(.border_color_light)))
+        .border(.thin(.palette(.border_color_light)))
         .width(.expand)
         .hover(.{
             .background = .palette(.highlight_color),
@@ -1475,7 +1475,7 @@ fn Keys() void {
         .height(.px(256))
         .mr(-width)
         .padding(.all(8))
-        .border(.simple(.palette(.border_color_light)))
+        .border(.thin(.palette(.border_color_light)))
         .items(.{
         Text("Token").font(16, 600, .palette(.text_color)),
         token("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
@@ -1546,12 +1546,12 @@ pub fn render() void {
                     Stack()
                         .layout(.left_center)
                         .background(.palette(.background))
-                        .border(.simple(.palette(.border_color_light)))
+                        .border(.thin(.palette(.border_color_light)))
                         .width(.percent(50))
                         .padding(.all(16))
                         .shadow(Vapor.Types.NewShadow.init()
-                            .inset(0, -2, .transparentizeHex(.black, 0.3))
-                            .drop(0, 1, 3, .transparentizeHex(.black, 0.1)))
+                            .inset(0, -2, .transparentize(.black, 0.3))
+                            .drop(0, 1, 3, .transparentize(.black, 0.1)))
                         .spacing(8)
                         .items(.{
                         Box()

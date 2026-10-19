@@ -101,8 +101,8 @@ pub fn init() void {
         .{ .value = .DELETE, .label = "DELETE" },
     });
     method_select.trigger = "GET";
-    method_select.border = .sharp(.tblr(1, 1, 1, 1), .palette(.border_color_light));
-    method_select.selected_border = .sharp(.tblr(1, 1, 1, 1), .palette(.tint));
+    method_select.border = .sharp(.all(1), .palette(.border_color_light));
+    method_select.selected_border = .sharp(.all(1), .palette(.tint));
     method_select.shadow = null;
     method_select.on_select = onMethodSelect;
 }
@@ -173,14 +173,14 @@ fn Panel(req: *RequestStore.Request, index: usize) void {
                     .items(.{
                     Text(req.method.label())
                         .fontSize(12)
-                        .fontColor(.white),
+                        .textColor(.white),
                 }),
                 Text(title)
                     .font(24, 100, .palette(.text_color)),
             }),
             Button(openRoute, .{req.title})
                 .border(.sharp(.all(1), .palette(.text)))
-                .size(.px(32))
+                .size(.squarePx(32))
                 .pointer()
                 .children({
                 Icon(.sign_turn_slight_right)
@@ -237,7 +237,7 @@ fn MenuComponent(name: []const u8) void {
         .spacing(4)
         .children({
         Vapor.Button(Sidebar.deleteTab, .{name})
-            .size(.px(32))
+            .size(.squarePx(32))
             .pointer()
             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
             .children({
@@ -252,7 +252,7 @@ fn Menu(tabs_ptr: *Tabs, name: []const u8, is_active: bool) void {
     Opaque.Tooltip.create(.{
         .background = .palette(.background),
         .stroke_color = .palette(.border_color_light),
-        .border = .simple(.palette(.border_color_light)),
+        .border = .thin(.palette(.border_color_light)),
     })
         .Trigger(Sidebar.TriggerComponent, .{ tabs_ptr, name, is_active })
         .Component(MenuComponent, .{name})
@@ -442,7 +442,7 @@ fn renderResponseBody() void {
     Box()
         .width(.percent(100))
         .height(.expand)
-        .scroll(.scroll_y())
+        .scroll(.scrollY())
         .padding(.all(12))
         .children({
         // Show raw body text with monospace font
@@ -464,7 +464,7 @@ fn renderResponseHeaders() void {
         .height(.expand)
         .padding(.all(12))
         .spacing(4)
-        .scroll(.scroll_y())
+        .scroll(.scrollY())
         .children({
         if (resp.headers.len == 0) {
             Text("No headers")
@@ -529,7 +529,7 @@ fn render() void {
                         // Add request button
                         Button(Sidebar.addTab, .{})
                             .size(.hw(.px(28), .px(28)))
-                            .border(.simple(.palette(.text_color)))
+                            .border(.thin(.palette(.text_color)))
                             .pointer()
                             .layout(.center)
                             .children({
@@ -551,7 +551,7 @@ fn render() void {
                 .width(.expand)
                 .height(.percent(100))
                 .wrap(.wrap)
-                .scroll(.scroll_y())
+                .scroll(.scrollY())
                 .spacing(48)
                 .padding(.all(16))
                 .columns(3)
@@ -582,7 +582,7 @@ fn render() void {
                         .Trigger(Menu);
                     Button(Sidebar.addTab, .{})
                         .size(.hw(.px(28), .px(28)))
-                        .border(.simple(.palette(.text_color)))
+                        .border(.thin(.palette(.text_color)))
                         .layout(.center)
                         .pointer()
                         .children({

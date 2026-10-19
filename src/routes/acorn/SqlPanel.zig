@@ -67,7 +67,7 @@ pub fn init() void {}
 
 // ── Submit ───────────────────────────────────────────────────────────
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.fetch;
 
 // For EXPLAIN ANALYZE
 var explain: ?ExplainResponse = null;
@@ -84,25 +84,25 @@ pub fn submitSql() void {
         .method = .POST,
         .use_credentials = true,
         .body = req,
-    }).handle(handleResponse);
+    }).handle(handleResponse, .{});
 }
 
-fn handleResponse(response: Vapor.Kit.Response) void {
+fn handleResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
-        .Ok => |resp| handleSuccess(resp),
-        .Err => |resp| handleError(resp),
+        .ok => |resp| handleSuccess(resp),
+        .err => |resp| handleError(resp),
     }
     requesting = false;
 }
 
-fn handleSuccess(resp: Vapor.Kit.OkResponse) void {
+fn handleSuccess(resp: Vapor.Fetch.Response) void {
     explain = Json.parse(ExplainResponse, resp.body, .view) catch |err| {
         std.log.err("Failed to parse result: {any} {s}", .{ err, resp.body });
         return;
     };
 }
 
-fn handleError(resp: Vapor.Kit.ErrResponse) void {
+fn handleError(resp: Vapor.Fetch.ErrorResponse) void {
     err_response = Json.parse(ErrResponse, resp.body, .view) catch |err| {
         std.log.err("Failed to parse error response: {any}", .{err});
         return;
@@ -115,7 +115,7 @@ pub fn render() void {
     Box()
         .width(.percent(100))
         .height(.grow)
-        .border(.simple(.palette(.border_color_light)))
+        .border(.thin(.palette(.border_color_light)))
         .children({
         Stack()
             .width(.percent(100))
@@ -135,7 +135,7 @@ pub fn render() void {
                 Vapor.Button(submitSql, .{})
                     .height(.px(36))
                     .padding(.xy(12, 6))
-                    .border(.simple(.palette(.text_color)))
+                    .border(.thin(.palette(.text_color)))
                     .pointer()
                     .children({
                     Text("Explain + Analyze")

@@ -94,7 +94,7 @@ fn copy(label_text: []const u8, value: []const u8) void {
     Vapor.Clipboard.copy(value);
     Toast.success(.{ .title = "Copied", .description = Vapor.fmtln("{s} {s}", .{ label_text, value }) });
     copied_label = label_text;
-    Vapor.timeout("copy_btn_sql_editor", 500, toggleIcon, .{{}});
+    Vapor.timeout("error_detail_copy", 500, toggleIcon, .{{}});
 }
 
 fn toggleIcon(_: void) void {
@@ -104,7 +104,7 @@ fn toggleIcon(_: void) void {
 fn MetadataRow(comptime label_text: []const u8, value: []const u8) void {
     if (value.len == 0) return;
     Vapor.Button(copy, .{ label_text, value })
-        .border(.simple(.palette(.border_color_light)))
+        .border(.thin(.palette(.border_color_light)))
         .width(.percent(100))
         .layout(.x_between_center)
         .hoverBackground(.palette(.highlight_color))
@@ -137,7 +137,7 @@ fn TagBadge(tag: []const u8) void {
         Text(tag)
             .textColor(.palette(.background))
             .fontSize(14)
-            .weight(200)
+            .fontWeight(200)
             .fontStyle(.italic)
             .end();
     });
@@ -189,7 +189,7 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
                 Vapor.Button(toggleStackAll, .{})
                     .padding(.xy(8, 4))
                     .pointer()
-                    .border(.simple(.palette(.border_color_light)))
+                    .border(.thin(.palette(.border_color_light)))
                     .textColor(.palette(.text_color))
                     .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
                     .children({
@@ -200,7 +200,7 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
                 Vapor.Button(StackView.toggle, .{&stack_view})
                     .padding(.xy(8, 4))
                     .pointer()
-                    .border(.simple(.palette(.border_color_light)))
+                    .border(.thin(.palette(.border_color_light)))
                     .textColor(.palette(.text_color))
                     .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
                     .children({
@@ -263,13 +263,13 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
             Box()
                 .width(.percent(100))
                 .layer(.dot(0.5, 12, .transparentize(.palette(.border_color), 0.3)))
-                .border(.simple(.palette(.border_color_light)))
+                .border(.thin(.palette(.border_color_light)))
                 .layout(.center)
                 .pos(.relative)
                 .children({
                 Box()
                     .width(.percent(100))
-                    .scroll(.scroll_x())
+                    .scroll(.scrollX())
                     .layout(.center)
                     .children({
                     ErrorStore.st.render();
@@ -399,7 +399,7 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
         // Request details
         Box()
             .width(.percent(100))
-            .border(.simple(.palette(.border_color_light)))
+            .border(.thin(.palette(.border_color_light)))
             .padding(.all(12))
             .spacing(16)
             .children({
@@ -462,7 +462,7 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
         // Original response
         if (err.response) |resp| {
             Box()
-                .border(.simple(.palette(.border_color_light)))
+                .border(.thin(.palette(.border_color_light)))
                 .padding(.all(12))
                 .spacing(8)
                 .children({
@@ -537,7 +537,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
                 .width(.percent(100))
                 .padding(.all(12))
                 .children({
-                TextFmt("Error ID: {s}", .{msg.error_name})
+                TextFmt("Error ID: {s}", .{@tagName(msg.kind)})
                     .font(13, 300, .palette(.text_color))
                     .fontFamily("IBM Plex Mono,monospace")
                     .end();
@@ -545,7 +545,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
                     .font(13, 300, .palette(.text_color))
                     .fontFamily("IBM Plex Mono,monospace")
                     .end();
-                TextFmt("{s}: {s}", .{ Vapor.utils.toUpperCase(msg.error_kind, .frame), msg.url })
+                TextFmt("{s}: {s}", .{ Vapor.utils.toUpperCase(@tagName(msg.kind), .frame), msg.url })
                     .font(13, 300, .palette(.text_color))
                     .fontFamily("IBM Plex Mono,monospace")
                     .end();
@@ -594,7 +594,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
             Box()
                 .width(.percent(100))
                 .background(.transparentize(.hex("#10b981"), 0.9))
-                .border(.simple(.hex("#10b981")))
+                .border(.thin(.hex("#10b981")))
                 .padding(.all(12))
                 .radius(.all(4))
                 .layout(.left_center)
@@ -611,7 +611,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
             Box()
                 .width(.percent(100))
                 .background(.transparentize(.hex("#f59e0b"), 0.9))
-                .border(.simple(.hex("#f59e0b")))
+                .border(.thin(.hex("#f59e0b")))
                 .padding(.all(12))
                 .radius(.all(4))
                 .layout(.left_center)
@@ -628,7 +628,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
             Box()
                 .width(.percent(100))
                 .background(.transparentize(.hex("#ef4444"), 0.9))
-                .border(.simple(.hex("#ef4444")))
+                .border(.thin(.hex("#ef4444")))
                 .padding(.all(12))
                 .radius(.all(4))
                 .layout(.left_center)
@@ -650,7 +650,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
             .children({
             Box()
                 .width(.percent(50))
-                .border(.simple(.palette(.border_color_light)))
+                .border(.thin(.palette(.border_color_light)))
                 .padding(.all(12))
                 .children({
                 Stack()
@@ -671,7 +671,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
             });
             Box()
                 .width(.percent(50))
-                .border(.simple(.palette(.border_color_light)))
+                .border(.thin(.palette(.border_color_light)))
                 .padding(.all(12))
                 .children({
                 Stack()
@@ -699,7 +699,7 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
 
         Box()
             .width(.percent(100))
-            .border(.simple(.palette(.border_color_light)))
+            .border(.thin(.palette(.border_color_light)))
             .radius(.all(4))
             .children({
             Stack()
@@ -839,7 +839,7 @@ pub fn BracketComponent(_: *Tabs, name: []const u8, is_active: bool) void {
 
 // ── Event type helpers ──────────────────────────────────────────────
 
-fn eventTypeIcon(event_type: []const u8) Vapor.IconType {
+fn eventTypeIcon(event_type: []const u8) Vapor.IconTokens {
     if (std.mem.eql(u8, event_type, "click")) return .cursor;
     if (std.mem.eql(u8, event_type, "dblclick")) return .cursor_fill;
     if (std.mem.eql(u8, event_type, "input")) return .input_cursor_text;
@@ -935,7 +935,7 @@ fn renderEventsTab(err: *ErrorStore.ErrorEvent) void {
                             .layout(.center)
                             .children({
                             Box()
-                                .size(.px(10))
+                                .size(.squarePx(10))
                                 .background(color)
                                 .radius(.all(5))
                                 .children({});
@@ -980,12 +980,12 @@ fn renderEventsTab(err: *ErrorStore.ErrorEvent) void {
 
                             // Args preview
                             // if (event.serialized_args.len > 2) {
-                                for (event.serialized_args) |arg| {
-                                    Text(truncateBody(arg, 80))
-                                        .font(11, 300, .palette(.text_color))
-                                        .fontFamily("IBM Plex Mono,monospace")
-                                        .end();
-                                }
+                            for (event.serialized_args) |arg| {
+                                Text(truncateBody(arg, 80))
+                                    .font(11, 300, .palette(.text_color))
+                                    .fontFamily("IBM Plex Mono,monospace")
+                                    .end();
+                            }
                             // }
 
                             Box().height(.px(8)).children({});
@@ -1001,7 +1001,7 @@ fn renderEventsTab(err: *ErrorStore.ErrorEvent) void {
                     .padding(.xy(4, 4))
                     .children({
                     Box()
-                        .size(.px(10))
+                        .size(.squarePx(10))
                         .background(.hex("#ef4444"))
                         .radius(.all(5))
                         .children({});
@@ -1093,7 +1093,7 @@ pub fn render() void {
                             .padding(.xy(8, 4))
                             .height(.px(36))
                             .pointer()
-                            .border(.simple(.hex("#16f3b8")))
+                            .border(.thin(.hex("#16f3b8")))
                             .textColor(.hex("#16f3b8"))
                             .hover(.{ .background = .hex("#16f3b8"), .text_color = .hex("#ffffff") })
                             .children({
@@ -1106,7 +1106,7 @@ pub fn render() void {
                             .padding(.xy(8, 4))
                             .height(.px(36))
                             .pointer()
-                            .border(.simple(.hex("#f59e0b")))
+                            .border(.thin(.hex("#f59e0b")))
                             .textColor(.hex("#f59e0b"))
                             .hover(.{ .background = .hex("#f59e0b"), .text_color = .hex("#ffffff") })
                             .children({
@@ -1119,7 +1119,7 @@ pub fn render() void {
                         .padding(.xy(8, 4))
                         .height(.px(36))
                         .pointer()
-                        .border(.simple(.palette(.border_color_light)))
+                        .border(.thin(.palette(.border_color_light)))
                         .textColor(.palette(.text_color))
                         .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
                         .children({
@@ -1128,9 +1128,9 @@ pub fn render() void {
                             .end();
                     });
                     Vapor.Button(onDelete, .{err})
-                        .size(.px(36))
+                        .size(.squarePx(36))
                         .pointer()
-                        .border(.simple(.palette(.danger)))
+                        .border(.thin(.palette(.danger)))
                         .textColor(.palette(.danger))
                         .hover(.{ .background = .palette(.danger), .text_color = .white })
                         .children({
@@ -1168,7 +1168,7 @@ pub fn render() void {
         Box()
             .width(.percent(100))
             .height(.expand)
-            .scroll(.scroll_y())
+            .scroll(.scrollY())
             .children({
             switch (detail_tab) {
                 0 => renderStackTrace(err),

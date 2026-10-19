@@ -141,7 +141,7 @@ pub fn render() void {
         Row()
             .width(.percent(80))
             .height(.grow)
-            .border(.simple(.palette(.border_color_light)))
+            .border(.thin(.palette(.border_color_light)))
             .children({
             Row()
                 .width(.px(@floatFromInt(chart.config.width)))
@@ -153,7 +153,7 @@ pub fn render() void {
         Stack()
             .width(.percent(20))
             .height(.grow)
-            .border(.sharp(.tblr(1, 1, 0, 1), .palette(.border_color_light)))
+            .border(.sharp(.{ .top = 1, .bottom = 1, .right = 1 }, .palette(.border_color_light)))
             .layout(.top_left)
             .spacing(8)
             .padding(.all(8))

@@ -110,7 +110,7 @@ fn formatCount(n: u32) []const u8 {
 
 // ── Severity Badge ──────────────────────────────────────────────────
 
-pub fn SeverityBadge(severity: ErrorStore.Severity) Vapor.BuilderClose(.pure) {
+pub fn SeverityBadge(severity: ErrorStore.Severity) Vapor.Builder(.pure) {
     return Text(severity.label())
         .font(12, 300, severity.color());
 }
@@ -212,7 +212,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
                     .end();
             });
         });
-        const border_tl: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(0, 1, 0, 1), .palette(.border_color_light)) else .sharp(.tblr(1, 0, 1, 0), .hex("#222160"));
+        const border_tl: Vapor.Types.Border = if (!is_selected) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.border_color_light)) else .sharp(.{ .top = 1, .left = 1 }, .hex("#222160"));
         const border_tl_pos: Vapor.Types.Position = if (!is_selected) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-2), .px(-2), .absolute);
         Box()
             .pos(border_tl_pos)
@@ -221,7 +221,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
             .border(border_tl)
             .children({});
 
-        const border_tr: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(0, 1, 1, 0), .palette(.border_color_light)) else .sharp(.tblr(1, 0, 0, 1), .hex("#222160"));
+        const border_tr: Vapor.Types.Border = if (!is_selected) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.border_color_light)) else .sharp(.{ .top = 1, .right = 1 }, .hex("#222160"));
         const border_tr_pos: Vapor.Types.Position = if (!is_selected) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-2), .px(-2), .absolute);
 
         Box()
@@ -231,7 +231,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
             .border(border_tr)
             .children({});
 
-        const border_bl: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(1, 0, 0, 1), .palette(.border_color_light)) else .sharp(.tblr(0, 1, 1, 0), .hex("#222160"));
+        const border_bl: Vapor.Types.Border = if (!is_selected) .sharp(.{ .top = 1, .right = 1 }, .palette(.border_color_light)) else .sharp(.{ .bottom = 1, .left = 1 }, .hex("#222160"));
         const border_bl_pos: Vapor.Types.Position = if (!is_selected) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-2), .px(-2), .absolute);
 
         Box()
@@ -241,7 +241,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
             .border(border_bl)
             .children({});
 
-        const border_br: Vapor.Types.BorderGrouped = if (!is_selected) .sharp(.tblr(1, 0, 1, 0), .palette(.border_color_light)) else .sharp(.tblr(0, 1, 0, 1), .hex("#222160"));
+        const border_br: Vapor.Types.Border = if (!is_selected) .sharp(.{ .top = 1, .left = 1 }, .palette(.border_color_light)) else .sharp(.{ .bottom = 1, .right = 1 }, .hex("#222160"));
         const border_br_pos: Vapor.Types.Position = if (!is_selected) .br(.px(-6), .px(-6), .absolute) else .br(.px(-2), .px(-2), .absolute);
 
         Box()
@@ -269,7 +269,7 @@ fn FilterButton(comptime label: []const u8, comptime action: fn () void, active:
         .pointer()
         .background(if (active) .palette(.tint) else .transparent)
         .textColor(if (active) .palette(.background) else .palette(.text_color))
-        .border(.simple(if (active) .palette(.tint) else .palette(.border_color_light)))
+        .border(.thin(if (active) .palette(.tint) else .palette(.border_color_light)))
         .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
         .children({
         Text(label).font(11, 300, null).end();
@@ -358,7 +358,7 @@ pub fn render() void {
                 .height(.expand)
                 .padding(.all(16))
                 .spacing(16)
-                .scroll(.scroll_y())
+                .scroll(.scrollY())
                 .children({
                 for (filtered) |*err| {
                     ErrorRow(err);

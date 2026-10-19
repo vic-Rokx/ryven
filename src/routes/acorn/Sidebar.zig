@@ -22,7 +22,7 @@ const Theme = @import("Overview.zig").Theme;
 var filtered_tabs: Vapor.Array([]const u8) = undefined;
 var search_query: []const u8 = "";
 var sidebar_index: usize = 0;
-var editDialog: Alert = .{ .border = .simple(.palette(.text_color)), .content = Dialog, .on_enter = saveAndClose };
+var editDialog: Alert = .{ .border = .thin(.palette(.text_color)), .content = Dialog, .on_enter = saveAndClose };
 
 // ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -174,18 +174,18 @@ fn QueryList() void {
     Stack()
         .width(.expand)
         .spacing(8)
-        .scroll(.scroll_y())
-        .padding(.bottom(16))
+        .scroll(.scrollY())
+        .padding(.{ .bottom = 16 })
         .children({
         for (filtered_tabs.items) |item| {
             Vapor.Box()
-                .onEventCtx(.click, changeTab, .{item})
-                .onEventCtx(.dblclick, editTitle, .{item})
+                .onEvent(.click, changeTab, .{item})
+                .onEvent(.dblclick, editTitle, .{item})
                 .role(.tab) // accessibility
                 .tabIndex(0) // keyboard focusable
                 // .outline(.none, null)
                 .width(.expand)
-                .border(.simple(.palette(.text_color)))
+                .border(.thin(.palette(.text_color)))
                 .padding(.xy(12, 8))
                 .textColor(.palette(.text_color))
                 .layout(.left_center)
@@ -211,7 +211,7 @@ fn QueryList() void {
                 });
                 Vapor.Box()
                     .role(.button) // accessibility
-                    .onEventCtx(.click, deleteTabEvent, .{item})
+                    .onEvent(.click, deleteTabEvent, .{item})
                     .pointer()
                     .children({
                     Icon(.x_lg)
@@ -284,7 +284,7 @@ pub fn TriggerComponent(_: *Tabs, name: []const u8, is_active: bool) void {
             .font(16, 300, if (is_active) Theme.text else Theme.text_secondary)
             .end();
         Vapor.Button(closeTab, .{name})
-            .size(.px(24))
+            .size(.squarePx(24))
             .pointer()
             .textColor(.palette(.border_color_light))
             .hover(.{ .text_color = .palette(.text_color) })

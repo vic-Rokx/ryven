@@ -254,7 +254,7 @@ pub fn openedTitles() [][]const u8 {
 pub fn allTitles() [][]const u8 {
     var result = Vapor.Array([]const u8).init(Vapor.arena(.frame));
     for (queries.items) |q| {
-        result.append(q.title);
+        result.append(q.title) catch unreachable;
     }
     return result.items;
 }

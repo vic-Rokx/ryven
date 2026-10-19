@@ -66,7 +66,7 @@ fn MenuComponent(name: []const u8) void {
         .children({
         Vapor.Button(copy, .{})
             .pointer()
-            .size(.px(32))
+            .size(.squarePx(32))
             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
             .children({
             Icon(.copy)
@@ -74,7 +74,7 @@ fn MenuComponent(name: []const u8) void {
                 .end();
         });
         Vapor.Button(Sidebar.deleteTab, .{name})
-            .size(.px(32))
+            .size(.squarePx(32))
             .pointer()
             .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
             .children({
@@ -89,7 +89,7 @@ fn Menu(tabs_ptr: *Tabs, name: []const u8, is_active: bool) void {
     Opaque.Tooltip.create(.{
         .background = .palette(.background),
         .stroke_color = .palette(.border_color_light),
-        .border = .simple(.palette(.border_color_light)),
+        .border = .thin(.palette(.border_color_light)),
     })
         .Trigger(Sidebar.TriggerComponent, .{ tabs_ptr, name, is_active })
         .Component(MenuComponent, .{name})
@@ -131,7 +131,7 @@ fn render() void {
                         .Trigger(Menu);
                     Vapor.Button(Sidebar.addTab, .{})
                         .size(.hw(.px(28), .px(28)))
-                        .border(.simple(.palette(.text_color)))
+                        .border(.thin(.palette(.text_color)))
                         .children({
                         Icon(.plus)
                             .font(16, 300, Theme.text)
@@ -208,19 +208,19 @@ fn renderResultsTab() void {
     Box()
         .width(.percent(100))
         .height(.expand)
-        .border(.simple(.palette(.border_color_light)))
+        .border(.thin(.palette(.border_color_light)))
         .layout(.center)
         .children({
         if (ResultStore.current_req) |req| {
             switch (req.state()) {
                 .idle => {
                     Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
-                        .size(.px(36))
+                        .size(.squarePx(36))
                         .end();
                 },
                 .loading => {
                     Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
-                        .size(.px(36))
+                        .size(.squarePx(36))
                         .end();
                 },
                 .err => {
@@ -228,7 +228,7 @@ fn renderResultsTab() void {
                         Stack()
                             .spacing(8)
                             .width(.percent(30))
-                            .border(.simple(.palette(.text_color)))
+                            .border(.thin(.palette(.text_color)))
                             .padding(.all(8))
                             .children({
                             Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
@@ -242,7 +242,7 @@ fn renderResultsTab() void {
                         Stack()
                             .spacing(8)
                             .width(.percent(30))
-                            .border(.simple(.palette(.text_color)))
+                            .border(.thin(.palette(.text_color)))
                             .padding(.all(8))
                             .children({
                             Text("Unknown Error")

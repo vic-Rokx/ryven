@@ -36,7 +36,7 @@ pub fn init(alloc: std.mem.Allocator) void {
 
 // ── Submit ───────────────────────────────────────────────────────────
 
-const fetch = Vapor.Fetch.Fetch.fetch;
+const fetch = Vapor.Fetch.Request.fetch;
 
 pub fn submitRequest() void {
     const req = RequestStore.currentRequest();
@@ -53,7 +53,7 @@ pub fn submitRequest() void {
     else
         Vapor.fmtln("http://localhost:8080{s}", .{req.url});
 
-    const method: Vapor.Kit.Methods = switch (req.method) {
+    const method: Vapor.Fetch.Method = switch (req.method) {
         .GET => .GET,
         .POST => .POST,
         .PUT => .PUT,

@@ -397,4 +397,3 @@ pub const traces_data = &.{
         ,
     },
 };
-

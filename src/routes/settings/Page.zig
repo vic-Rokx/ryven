@@ -11,9 +11,9 @@ const Box = Vapor.Box;
 const Icon = Vapor.Icon;
 const Field = Opaque.Field;
 const Button = Opaque.Button;
-const KeyStone = Vapor.KeyStone;
+const KeyStone = @import("keystone");
 
-const fetch = Vapor.Kit.Fetch.fetch;
+const fetch = Vapor.fetch;
 
 pub const Settings = struct {
     full_name: []const u8 = "",
@@ -66,18 +66,18 @@ fn saveSettings() void {
         .use_credentials = true,
         .body_type = .json,
         .body = payload,
-    }).handle(onSaveComplete);
+    }).handle(onSaveComplete, .{});
 }
 
-fn onSaveComplete(response: Vapor.Kit.Response) void {
+fn onSaveComplete(response: Vapor.Fetch.Result) void {
     is_saving = false;
 
     switch (response) {
-        .Ok => {
+        .ok => {
             save_error = false;
             save_message = "Settings updated.";
         },
-        .Err => |err| {
+        .err => |err| {
             _ = err;
             save_error = true;
             save_message = "Could not save settings right now.";
@@ -87,11 +87,11 @@ fn onSaveComplete(response: Vapor.Kit.Response) void {
 
 fn logout() void {
     KeyStone.signOut();
-    Vapor.Kit.navigate("/auth/login");
+    Vapor.navigate("/auth/login");
 }
 
 fn goToProfiles() void {
-    Vapor.Kit.navigate("/profiles");
+    Vapor.navigate("/profiles");
 }
 
 fn fieldComponent(field: *Field) Vapor.Builder(.pure) {

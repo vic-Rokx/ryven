@@ -47,9 +47,9 @@ pub fn init(allocator: std.mem.Allocator) void {
 
 // ── Submit ───────────────────────────────────────────────────────────
 
-const fetch = Vapor.Fetch.Fetch.fetch;
+const fetch = Vapor.Fetch.Request.fetch;
 
-pub var current_req: ?*Vapor.Fetch.Fetch = null;
+pub var current_req: ?*Vapor.Fetch.Request = null;
 pub fn submitSql() void {
     err_response = null;
     current_req = fetch("http://localhost:8080/sql_raw", .{
@@ -67,7 +67,7 @@ pub fn submitSql() void {
     // } };
     current_req.?.handle(handleResponse, .{});
     // current_req.?.force_error = true;
-    // current_req.?.forced_error_response = .{ .Err = .{
+    // current_req.?.forced_error_response = .{ .err = .{
     //     .code = 404,
     //     .message = "Forced Error",
     //     .body = "{ \"code\": \"400\", \"severity\": \"ERROR\", \"message\": \"Forced Error\" }",
@@ -82,7 +82,7 @@ pub fn submitSql() void {
     //     .error_kind = "",
     //     .error_name = "",
     // } };
-    // current_req.?.handle(handleResponse);
+    // current_req.?.handle(handleResponse, .{});
 }
 
 fn handleResponse(response: Vapor.Fetch.Result) void {
