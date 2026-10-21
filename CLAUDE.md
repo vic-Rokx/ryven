@@ -6,8 +6,7 @@ dashboard, and an HTTP request tool ("router"). A hosted copy has lived at
 `ryven.kyber.run`; senet.run's docs show it off as the "Ryven SQL Editor".
 
 Written 2026-10-21 from the assembler-backend session, so a session here
-starts informed. Nothing below has been changed yet; it describes what is
-there.
+starts informed. "Decided" below records what the user has chosen since.
 
 ## The goal (from the user)
 
@@ -19,22 +18,21 @@ company product, so prefer the simplest thing that is honest and secure
 over multi-tenant machinery. Users run it themselves, against their own
 database.
 
-## Decide first (ask the user)
+## Decided (2026-10-21, with the user)
 
-There are two designs on disk, and they differ a lot:
-
-1. **Self-hosted, single-tenant** (recommended to start). One backend
-   process connects to one Postgres, given by `DATABASE_URL`. You run it
-   beside your app, behind a sign-in. Nothing is stored except what Postgres
-   already holds. This matches the stated goal and needs no credential
-   storage.
-2. **Control plane, multi-tenant** (`../ryven-backend`, from 2026-05). This
-   is Supabase-shaped: users, organizations with plans, projects, per-project
-   connection credentials encrypted with a master key, API keys, and a
-   pool-per-project LRU manager. It is much more to build and secure, and
-   you only need it to host other people's databases.
-
-Option 1 can later grow into multiple connections listed in a config file.
+- **Self-hosted, single-tenant.** One backend process connects to one
+  Postgres, given by `DATABASE_URL`. You run it beside your app, behind a
+  sign-in. Nothing is stored except what Postgres already holds, so there
+  is no credential storage. It can later grow into several connections
+  listed in a config file.
+- **The backend lives in `backend/` in this repo**, as its own Zig package
+  (`backend/build.zig`), so one clone runs both halves.
+- `../ryven-backend` is the rejected control-plane design (users,
+  organizations, projects, encrypted per-project credentials, a
+  pool-per-project manager). It stays as a reference; don't build on it.
+- The clutter (`web/`, `web_old/`, `static/`, `release/`,
+  `combined_code.txt`, tracked `.DS_Store` files, the commented-out
+  `/sql_editor` route) was removed in `f6dfc18`.
 
 ## The frontend (this repo)
 
@@ -69,24 +67,15 @@ Option 1 can later grow into multiple connections listed in a config file.
 - `POST /sql_raw` sends the editor's SQL as the raw body, and the answer is
   JSON from the old `CRUD.QueryResult.toJson`. The frontend parses that
   shape, so keep it, or change both sides together.
-- Clutter to check with the user before deleting:
-  - `src/routes/combined_code.txt` (21k lines, a concatenation);
-  - `web/` and `web_old/` (old JS runtime copies; the template loads
-    `/bundle.min.js`);
-  - `static/`;
-  - `release/` (generated pages, tracked);
-  - tracked `.DS_Store` files;
-  - the commented-out `/sql_editor` route in `Sqleditorpage.zig`.
 - `zig-out/bin/vapor.wasm` is tracked (about 14 MB), the same as in
   assembler-chat.
 
 ## The backend
 
-### What exists
+### The old backend (`../ryven-backend`, reference only)
 
-- **`../ryven-backend`** is **not a git repository**. Ask before
-  `git init`. It has a `.env`: never print its values; compare names only.
-  The names are:
+- It is **not a git repository**; leave it as it is. It has a `.env`: never
+  print its values; compare names only. The names are:
   - `CONTROL_PLANE_DB_*` and `CREDENTIAL_MASTER_KEY`;
   - `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, `PG_DB`,
     `PG_TIMEOUT_MS` and `PG_POOL_SIZE`.
@@ -106,9 +95,6 @@ Option 1 can later grow into multiple connections listed in a config file.
   - `/errors/*` is error tracking.
   - `projectRawSQL` (per project, through the pool manager) is a stub that
     returns no rows.
-- `src/db/credentials.zig` "encrypts" with base64 and says so ("NOT
-  SECURE"). The schema expects libsodium secretbox; `std.crypto` has
-  XChaCha20-Poly1305 if that design survives.
 - `control-plane/migrations/001_initial_schema.sql` is the control-plane
   schema. `docker-compose.yml` runs it as container `control_plane_db`.
   **The containers on ports 5432 and 5433 on this machine belong to it, or
@@ -121,7 +107,7 @@ Option 1 can later grow into multiple connections listed in a config file.
 
 - The error dashboard reads `error_groups`, `error_reports` and
   `stack_frames`. The schema is in `../reverb/src/store/queries/*.sql`, and
-  the `errors/` module exists in both ryven-backend and reverb's `src/`.
+  the `errors/` module exists in both `../ryven-backend` and reverb's `src/`.
   - In reverb it is dead code: it imports `pg/crud.zig`, which moved to
     pg-orm.
   - The columns (`is_wasm_trap`, `callback_args`, `element_type`, `route`)
@@ -199,11 +185,10 @@ files.
   To develop against a sibling checkout, switch one to
   `.{ .path = "../x" }` temporarily, and never commit that.
 
-## A possible plan (agree it with the user first)
+## The plan
 
-1. Pick option 1 or 2 above. Decide where the backend lives: a fresh repo,
-   `git init` in `../ryven-backend`, or a `backend/` folder here.
-2. Backend skeleton on reverb `7862f54` and pg-orm `0d83ad8`:
+1. ~~Pick the design and where the backend lives.~~ Done; see "Decided".
+2. Backend skeleton in `backend/` on reverb `7862f54` and pg-orm `0d83ad8`:
    - `Settings.zig`, `GET /`, CORS;
    - `DATABASE_URL` to one pool;
    - the catalog routes (`/dashboard/overview`, `/sql_schemas`) on workers;
