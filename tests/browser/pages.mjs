@@ -1,0 +1,227 @@
+// Every page of the dashboard in headless Chrome, against the real backend
+// and a real Postgres. Fails on a panic, an exception, or a vapor [ERROR]
+// or [WARN] log, and checks what the data pages show.
+//
+//   zig build && (cd backend && zig build) && node tests/browser/pages.mjs
+//
+// The frontend is built for http://localhost:8080 (the default
+// -Dbackend_base_url), so the backend runs there and the site on
+// http://localhost:5173, its default ALLOWED_ORIGIN. Both ports must be
+// free. The database is TEST_DATABASE_URL, as for `zig build test` in
+// backend/; this creates and drops a `ryven_browser` table in it.
+//
+// Node >= 22, Chrome.
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:54329/assembler_test";
+const site = "http://localhost:5173";
+const api = "http://localhost:8080";
+
+// The error dashboard's routes are not in the backend yet (CLAUDE.md, step 5).
+const knownErrors = [/ErrorStore fetch failed/, /Timeseries fetch failed/];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const failures = [];
+const fail = (message) => {
+  failures.push(message);
+  console.log(`   ✗ ${message}`);
+};
+
+// ── the site ────────────────────────────────────────────────────────────────
+
+const mime = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".wasm": "application/wasm",
+  ".svg": "image/svg+xml",
+};
+
+const server = createServer((req, res) => {
+  let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  if (path === "/bundle.min.js" || path === "/browser.min.js") path = "/zig-out/bin" + path;
+  const file = normalize(join(root, path));
+  if (!file.startsWith(root)) return res.writeHead(400).end();
+  if (extname(path)) {
+    if (!existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end("not found");
+    res.writeHead(200, { "content-type": mime[extname(path)] ?? "application/octet-stream" });
+    return res.end(readFileSync(file));
+  }
+  // Routes are client-side: every extensionless path gets the app shell.
+  res.writeHead(200, { "content-type": mime[".html"] });
+  res.end(readFileSync(join(root, "template.html")));
+});
+await new Promise((r, j) => server.listen(5173, "localhost", r).on("error", j));
+
+// ── the backend ─────────────────────────────────────────────────────────────
+
+const backendExe = join(root, "backend/zig-out/bin/ryven-backend");
+if (!existsSync(backendExe)) throw new Error(`no ${backendExe}; run \`zig build\` in backend/`);
+let backendLog = "";
+const backend = spawn(backendExe, [], {
+  cwd: tmpdir(), // so no backend/.env is read
+  env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl, ALLOWED_ORIGIN: site, PORT: "8080" },
+});
+backend.stdout.on("data", (d) => (backendLog += d));
+backend.stderr.on("data", (d) => (backendLog += d));
+
+async function sql(text) {
+  const res = await fetch(`${api}/sql_raw`, { method: "POST", headers: { Origin: site }, body: text });
+  const body = await res.text();
+  if (!res.ok) throw new Error(`${text}: ${res.status} ${body}`);
+  return JSON.parse(body);
+}
+
+for (let i = 0; ; i++) {
+  try {
+    if ((await fetch(api)).ok) break;
+  } catch {}
+  if (i === 50) throw new Error(`the backend did not start:\n${backendLog}`);
+  await sleep(100);
+}
+
+await sql(`DROP TABLE IF EXISTS ryven_browser;
+  CREATE TABLE ryven_browser (id bigserial PRIMARY KEY, label text NOT NULL, seen_at timestamptz);
+  INSERT INTO ryven_browser (label, seen_at) VALUES ('first', '2026-10-21 12:00:00+00'), ('never', 'infinity')`);
+
+// ── chrome ──────────────────────────────────────────────────────────────────
+
+function findChrome() {
+  const found = [
+    process.env.CHROME,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ].filter(Boolean).find((c) => existsSync(c));
+  if (!found) throw new Error("Chrome not found; set $CHROME");
+  return found;
+}
+
+const profile = mkdtempSync(join(tmpdir(), "ryven-browser-"));
+const debugPort = 9200 + Math.floor(Math.random() * 700);
+const chrome = spawn(findChrome(), [
+  "--headless=new",
+  "--disable-gpu",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--no-sandbox", // CI containers run as root
+  `--remote-debugging-port=${debugPort}`,
+  `--user-data-dir=${profile}`,
+  "about:blank",
+], { stdio: "ignore" });
+
+let targets;
+for (let i = 0; i < 100 && !targets; i++) {
+  try {
+    targets = await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json();
+  } catch {
+    await sleep(100);
+  }
+}
+if (!targets) throw new Error("Chrome did not start");
+const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
+await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+
+let nextId = 0;
+const pending = new Map();
+const problems = [];
+ws.onmessage = (ev) => {
+  const msg = JSON.parse(ev.data);
+  if (msg.id && pending.has(msg.id)) {
+    pending.get(msg.id)(msg);
+    pending.delete(msg.id);
+  } else if (msg.method === "Runtime.exceptionThrown") {
+    const d = msg.params.exceptionDetails;
+    problems.push(`exception: ${(d.exception?.description ?? d.text).split("\n").slice(0, 6).join(" | ")}`);
+  } else if (msg.method === "Runtime.consoleAPICalled") {
+    // vapor reports problems through console.log with an [ERROR] or [WARN]
+    // label, and a panic in a render as "An error occurred during the
+    // render cycle".
+    const text = msg.params.args.map((a) => a.value ?? a.description).join(" ").replace(/%c/g, "");
+    const bad = msg.params.type === "error" || msg.params.type === "warning" || /\[(ERROR|WARN)\]|render cycle/.test(text);
+    if (bad && !knownErrors.some((k) => k.test(text))) problems.push(`console.${msg.params.type}: ${text.split("\n").slice(0, 6).join(" | ")}`);
+  }
+};
+const send = (method, params = {}) => new Promise((res, rej) => {
+  const id = ++nextId;
+  pending.set(id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
+  ws.send(JSON.stringify({ id, method, params }));
+});
+await send("Runtime.enable");
+await send("Page.enable");
+await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+const pageText = () => evaluate(`document.body.innerText.replace(/\\s+/g, " ")`);
+
+// Waits up to five seconds for every one of `wanted` to be on the page.
+async function expectText(wanted) {
+  let text = "";
+  for (let i = 0; i < 50; i++) {
+    text = await pageText();
+    if (wanted.every((w) => text.includes(w))) return;
+    await sleep(100);
+  }
+  for (const w of wanted) if (!text.includes(w)) fail(`missing "${w}"; the page says: ${text.slice(0, 300)}`);
+}
+
+// ── the pages ───────────────────────────────────────────────────────────────
+
+const pages = [
+  ["/", ["Overview"]],
+  ["/dashboard", []],
+  // The schema, from GET /sql_schemas.
+  ["/tables", ["ryven_browser", "seen_at", "timestamp with time zone"]],
+  // The first table's rows, from POST /sql_raw.
+  ["/database", ["Page 1 of"]],
+  ["/profiles", []],
+  ["/errors", ["Errors"]],
+  ["/router", ["Router"]],
+  ["/settings", []],
+  ["/auth/login", ["Sign in to Ryven"]],
+];
+
+try {
+  for (const [path, wanted] of pages) {
+    console.log(`── ${path}`);
+    problems.length = 0;
+    await send("Page.navigate", { url: site + path });
+    await sleep(1500);
+    await expectText(wanted);
+    for (const p of [...new Set(problems)]) fail(p);
+  }
+
+  // A page from another origin cannot reach the database, even though the
+  // backend listens on loopback and needs no sign-in.
+  console.log("── a foreign page");
+  const foreign = createServer((_, res) => res.writeHead(200, { "content-type": mime[".html"] }).end("<!doctype html><title>elsewhere</title>"));
+  await new Promise((r) => foreign.listen(0, "127.0.0.1", r));
+  await send("Page.navigate", { url: `http://127.0.0.1:${foreign.address().port}/` });
+  await sleep(300);
+  // A text body needs no preflight, so the browser sends it as it is.
+  const status = await evaluate(`fetch("${api}/sql_raw", { method: "POST", mode: "no-cors", body: "DROP TABLE ryven_browser" }).then(() => "sent", (e) => String(e))`);
+  foreign.close();
+  if (status !== "sent") fail(`the request was not sent: ${status}`);
+  await sleep(300);
+  const left = await sql("SELECT count(*) FROM ryven_browser").catch((e) => e.message);
+  if (left?.rows?.[0]?.[0] !== 2) fail(`a foreign page changed the database: ${JSON.stringify(left)}`);
+} finally {
+  await sql("DROP TABLE IF EXISTS ryven_browser").catch(() => {});
+  ws.close();
+  chrome.kill();
+  backend.kill();
+  server.close();
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+}
+
+if (failures.length > 0) {
+  console.log(`\n${failures.length} failure(s)`);
+  process.exit(1);
+}
+console.log("\nall pages pass");

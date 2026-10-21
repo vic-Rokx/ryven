@@ -1,5 +1,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
+const backend = @import("../backend.zig");
 const Deserializer = @import("DeSe_rializer.zig");
 const SQLEditor = @import("Sqleditorpage.zig");
 const ChartPanel = @import("ChartPanel.zig");
@@ -52,7 +53,7 @@ const fetch = Vapor.Fetch.Request.fetch;
 pub var current_req: ?*Vapor.Fetch.Request = null;
 pub fn submitSql() void {
     err_response = null;
-    current_req = fetch("http://localhost:8080/sql_raw", .{
+    current_req = fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = SQLEditor.editor.text,
@@ -159,26 +160,27 @@ fn freeResultData(allocator: std.mem.Allocator) void {
     select_columns.clearRetainingCapacity();
 }
 
-pub fn putTypedValue(dynamic_row: *DynamicRow, col_name: []const u8, val: anytype, allocator: std.mem.Allocator) void {
+pub fn putTypedValue(dynamic_row: *DynamicRow, col_name: []const u8, val: Deserializer.Value, allocator: std.mem.Allocator) void {
     const entry: Value = switch (val) {
-        .int4 => |v| .{ .int = v },
-        .text => |v| .{ .string = allocator.dupe(u8, v) catch unreachable },
-        .bool_ => |v| .{ .boolean = v },
         .null_ => .{ .null = null },
-        .timestamp => |v| blk: {
-            break :blk .{
-                .datetime = Vapor.DateTime.fromTimestamp(v) catch |err| {
-                    std.log.err("Failed to convert timestamp: {any}", .{err});
-                    unreachable;
-                },
-            };
-        },
-        .uuid => |v| .{ .string = allocator.dupe(u8, v) catch unreachable },
+        .bool_ => |v| .{ .boolean = v },
+        .int2 => |v| .{ .int = v },
+        .int4 => |v| .{ .int = v },
+        .int8 => |v| .{ .int = v },
+        .float4 => |v| .{ .float = v },
+        .float8 => |v| .{ .float = v },
+        .text, .uuid, .numeric => |v| .{ .string = allocator.dupe(u8, v) catch unreachable },
         .json => |v| .{ .json = allocator.dupe(u8, v) catch unreachable },
-        else => blk: {
-            std.log.err("Unexpected type: {any}", .{val});
-            break :blk .{ .string = "<other>" };
+        .timestamp => |v| if (Vapor.DateTime.fromTimestamp(v)) |datetime|
+            .{ .datetime = datetime }
+        else |_|
+            .{ .string = std.fmt.allocPrint(allocator, "{d}", .{v}) catch unreachable },
+        .interval => |v| blk: {
+            var buf: [128]u8 = undefined;
+            break :blk .{ .string = allocator.dupe(u8, v.toPgText(&buf)) catch unreachable };
         },
+        .bytea => |v| .{ .string = std.fmt.allocPrint(allocator, "\\x{x}", .{v}) catch unreachable },
+        .unknown => |v| .{ .string = std.fmt.allocPrint(allocator, "<{d} bytes of type {d}>", .{ v.data.len, v.oid }) catch unreachable },
     };
     dynamic_row.put(col_name, entry) catch unreachable;
 }

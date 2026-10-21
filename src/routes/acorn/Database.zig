@@ -1,5 +1,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
+const backend = @import("../backend.zig");
 const Text = Vapor.Text;
 const Row = Vapor.Row;
 const Stack = Vapor.Stack;
@@ -649,7 +650,7 @@ fn submitNewRow() void {
 
     std.log.info("INSERT SQL: {s}", .{sql});
 
-    fetch("http://localhost:8080/sql_raw", .{
+    fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = sql,
@@ -683,7 +684,7 @@ fn refresh() void {
 
 var table_fetch: ?*Vapor.Fetch.Request = null;
 fn fetchTable(table_name: []const u8) void {
-    table_fetch = fetch("http://localhost:8080/sql_raw", .{
+    table_fetch = fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = Vapor.fmtln("select * from {s}", .{table_name}),
@@ -809,7 +810,7 @@ fn freeResultData(allocator: std.mem.Allocator) void {
 /// Maps a raw SQL value (from the deserializer) to the Opaque `Value` union
 /// and inserts it into the dynamic row under `col_name`.
 pub fn fetchSchemas() void {
-    fetch("http://localhost:8080/sql_schemas", .{
+    fetch(backend.url("/sql_schemas"), .{
         .method = .GET,
         .use_credentials = true,
     }).handle(handleSchemaResponse, .{});

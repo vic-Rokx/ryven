@@ -93,6 +93,7 @@ pub fn build(b: *std.Build) void {
     const static = b.option(bool, "static", "Statically link the wasm module") orelse false;
     const atomic = b.option(bool, "atomic", "Atomically link the wasm module") orelse false;
     const backend_base_url = b.option([]const u8, "backend_base_url", "Backend base URL for client fetches (e.g. http://localhost:8080, https://api.example.com, or empty for same-origin)") orelse "http://localhost:8080";
+    const google_client_id = b.option([]const u8, "google_client_id", "Google OAuth client id for sign-in; the backend's GOOGLE_CLIENT_ID must be the same client") orelse "403015953227-ed9i03idht6bvapcp8esnf0bgen24nl6.apps.googleusercontent.com";
     const optimize = b.standardOptimizeOption(.{});
 
     const wasm_target = b.standardTargetOptions(.{
@@ -103,6 +104,7 @@ pub fn build(b: *std.Build) void {
 
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "backend_base_url", backend_base_url);
+    build_options.addOption([]const u8, "google_client_id", google_client_id);
     const build_options_module = build_options.createModule();
 
     // ---------------------

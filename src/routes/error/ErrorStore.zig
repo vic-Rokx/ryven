@@ -4,6 +4,7 @@
 ///! (breadcrumbs), time-series data (chart), and handles status mutations + deletes.
 const std = @import("std");
 const Vapor = @import("vapor");
+const backend = @import("../backend.zig");
 const RequestStore = @import("../ryven/RequestStore.zig");
 const ErrorDetailPanel = @import("ErrorDetailPanel.zig");
 
@@ -275,7 +276,7 @@ const fetch = Vapor.fetch;
 pub fn fetchErrorGroups() void {
     loading = true;
     fetch_error = null;
-    fetch("http://localhost:8080/errors/groups", .{
+    fetch(backend.url("/errors/groups"), .{
         .method = .GET,
         .use_credentials = true,
     }).handle(handleGroupsResponse, .{});
@@ -391,11 +392,11 @@ fn parseStatus(s: []const u8) Status {
 pub fn fetchGroupDetail(err: *ErrorEvent) void {
     if (!err.frames_loaded) {
         const frames_url = Vapor.fmtArena(
-            "http://localhost:8080/errors/groups/{s}/frames",
+            "/errors/groups/{s}/frames",
             .{err.id},
             .frame,
         );
-        fetch(frames_url, .{ .method = .GET, .use_credentials = true })
+        fetch(backend.url(frames_url), .{ .method = .GET, .use_credentials = true })
             .handle(handleFramesResponse, .{});
     } else {
         buildStackTree(err);
@@ -403,11 +404,11 @@ pub fn fetchGroupDetail(err: *ErrorEvent) void {
 
     if (!err.events_loaded) {
         const events_url = Vapor.fmtArena(
-            "http://localhost:8080/errors/groups/{s}/events",
+            "/errors/groups/{s}/events",
             .{err.id},
             .frame,
         );
-        fetch(events_url, .{ .method = .GET, .use_credentials = true })
+        fetch(backend.url(events_url), .{ .method = .GET, .use_credentials = true })
             .handle(handleEventsResponse, .{});
     }
 }
@@ -499,7 +500,7 @@ fn fetchCallbackArgs(err: *ErrorEvent) void {
         "select callback_args from error_reports where group_id = '{s}'",
         .{id},
     );
-    Vapor.fetch("http://localhost:8080/sql_get_callback_args", .{
+    Vapor.fetch(backend.url("/sql_get_callback_args"), .{
         .method = .POST,
         .credentials = "include",
         .body = query,
@@ -566,7 +567,7 @@ fn buildStackTree(err: *ErrorEvent) void {
 // ============================================================================
 
 pub fn fetchTimeSeries() void {
-    fetch("http://localhost:8080/errors/timeseries", .{
+    fetch(backend.url("/errors/timeseries"), .{
         .method = .GET,
         .use_credentials = true,
     }).handle(handleTimeSeriesResponse, .{});
@@ -635,14 +636,14 @@ pub fn ignoreError(err: *ErrorEvent) void {
 
 fn updateStatusCall(err: *ErrorEvent, new_status: []const u8) void {
     const url_str = Vapor.fmtArena(
-        "http://localhost:8080/errors/groups/{s}/status?status={s}",
+        "/errors/groups/{s}/status?status={s}",
         .{ err.id, new_status },
         .frame,
     );
     err.status = parseStatus(new_status);
     err.resolved = err.status == .resolved;
     err.ignored = err.status == .ignored;
-    fetch(url_str, .{ .method = .POST, .use_credentials = true })
+    fetch(backend.url(url_str), .{ .method = .POST, .use_credentials = true })
         .handle(handleStatusResponse, .{});
 }
 
@@ -662,7 +663,7 @@ fn handleStatusResponse(response: Vapor.Fetch.Result) void {
 
 pub fn deleteError(err: *ErrorEvent) void {
     const url_str = Vapor.fmtArena(
-        "http://localhost:8080/errors/groups/{s}",
+        "/errors/groups/{s}",
         .{err.id},
         .frame,
     );
@@ -688,7 +689,7 @@ pub fn deleteError(err: *ErrorEvent) void {
         }
     }
 
-    fetch(url_str, .{ .method = .DELETE, .use_credentials = true })
+    fetch(backend.url(url_str), .{ .method = .DELETE, .use_credentials = true })
         .handle(handleDeleteResponse, .{});
 }
 
@@ -704,7 +705,7 @@ pub fn clearAllResolved() void {
     selected_error = null;
     selected_index = null;
 
-    fetch("http://localhost:8080/errors/groups/resolved", .{
+    fetch(backend.url("/errors/groups/resolved"), .{
         .method = .DELETE,
         .use_credentials = true,
     }).handle(handleDeleteResponse, .{});

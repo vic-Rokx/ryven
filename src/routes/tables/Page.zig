@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const Vapor = @import("vapor");
+const backend = @import("../backend.zig");
 
 // ── Vapor UI primitives ────────────────────────────────────────────────
 const Text = Vapor.Text;
@@ -170,7 +171,7 @@ pub fn init() void {
 const fetch = Vapor.fetch;
 
 pub fn fetchSchemas() void {
-    Vapor.fetch("http://localhost:8080/sql_schemas", .{
+    Vapor.fetch(backend.url("/sql_schemas"), .{
         .method = .GET,
         .use_credentials = true,
     }).handle(handleResponse, .{});
@@ -257,7 +258,7 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
 }
 
 pub fn fetchScehmasDetails() void {
-    Vapor.fetch("http://localhost:8080/dashboard/overview", .{
+    Vapor.fetch(backend.url("/dashboard/overview"), .{
         .method = .GET,
         .use_credentials = true,
     }).handle(handleDetailsResponse, .{});
@@ -409,7 +410,7 @@ fn onConfirmDelete() void {
         .{user_id},
     ) catch unreachable;
 
-    fetch("http://localhost:8080/sql_raw", .{
+    fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = sql,
@@ -450,7 +451,7 @@ fn onConfirmBan() void {
         .{ user_id, user_id },
     ) catch unreachable;
 
-    fetch("http://localhost:8080/sql_raw", .{
+    fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = sql,

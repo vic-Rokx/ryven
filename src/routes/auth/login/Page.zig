@@ -1,105 +1,37 @@
-const std = @import("std");
+//! Sign-in is Google's, through KeyStone. Only accounts on the backend's
+//! `ALLOWED_EMAILS` get a session.
 const Vapor = @import("vapor");
 const Text = Vapor.Text;
 const Row = Vapor.Row;
-const Center = Vapor.Center;
 const Stack = Vapor.Stack;
 const Opaque = @import("opaque-ui");
-const Tabs = Opaque.Tabs;
-const Field = Opaque.Field;
 const Button = Opaque.Button;
 const KeyStone = @import("keystone");
-const utils = Vapor.utils;
-const backend = @import("../../backend.zig");
-
-pub var login: Login = .{
-    .login_title = "Login into Ryven",
-    .login_subtitle = "Login into your Ryven account.",
-    .create_account_title = "Create Ryven Account",
-    .create_account_subtitle = "Create an Ryven account to login",
-};
-
-const Login = @This();
-login_title: []const u8 = "Login",
-login_subtitle: []const u8 = "Login to your account",
-create_account_title: []const u8 = "Create Account",
-create_account_subtitle: []const u8 = "Create an account to login",
-
-var hovered: ?Vapor.IconTokens = null;
-
-pub const Details = struct {
-    name: []const u8 = "",
-    email: []const u8 = "",
-    password: []const u8 = "",
-};
-
-var details: Details = .{};
-
-const key =
-    \\<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-key-icon lucide-key"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>
-;
 
 pub fn init() void {
     Vapor.Page(.{ .src = @src() }, render, null);
 }
 
-fn submit() void {
-    createUser();
-    if (KeyStone.isAuthenticated()) {
-        std.log.info("Already logged in", .{});
-    } else {
-        std.log.info("Logging in", .{});
-    }
-}
-
-const fetch = Vapor.fetch;
-fn createAccount() void {
-    const payload = utils.stringify(details, .frame) catch unreachable;
-    fetch(backend.url("/user"), .{
-        .method = .POST,
-        .credentials = "include",
-        .body = payload,
-        .body_type = .json,
-    }).handle(createdAccount, .{});
-}
-
-fn createdAccount(resp: Vapor.Fetch.Result) void {
-    if (resp.isOk()) {
-        std.log.info("Account created {s}", .{resp.ok.body});
-    }
-}
-
-fn validateSession(resp: Vapor.Fetch.Result) void {
-    if (resp.isOk()) {
-        std.log.info("Session validated {s}", .{resp.ok.body});
-    }
+fn signOut() void {
+    KeyStone.signOut();
 }
 
 fn Card() Vapor.Builder(.pure) {
     return Stack()
         .background(.transparentize(.palette(.background), 0.5))
         .border(.thin(.palette(.border_color_light)))
-        // .border(.round(.palette(.border_color_light), .all(12)))
         .width(.percent(30))
         .padding(.all(16))
         .layout(.top_left)
         .spacing(16);
 }
 
-fn onHover(icon: Vapor.IconTokens, _: *Vapor.Event) void {
-    hovered = icon;
-}
-
-fn onLeave(_: *Vapor.Event) void {
-    hovered = null;
-}
-
 fn loginWithProvider(provider: KeyStone.Provider) void {
     KeyStone.signInWithOauth(provider);
 }
 
-fn AuthBtn(args: KeyStone.Provider, icon: Vapor.IconTokens) void {
-    Button(loginWithProvider, .{args})
+fn AuthBtn(provider: KeyStone.Provider, icon: Vapor.IconTokens) void {
+    Button(loginWithProvider, .{provider})
         .size(.hwPx(36, 36))
         .layout(.center)
         .background(.transparentize(.black, 0.8))
@@ -110,8 +42,6 @@ fn AuthBtn(args: KeyStone.Provider, icon: Vapor.IconTokens) void {
             .background = .yellow,
             .text_color = .black,
         })
-        .onEvent(.pointerenter, onHover, .{icon})
-        .onLeave(onLeave, .{})
         .children({
         Vapor.Icon(icon)
             .fontSize(18)
@@ -119,160 +49,83 @@ fn AuthBtn(args: KeyStone.Provider, icon: Vapor.IconTokens) void {
     });
 }
 
-fn payment() void {
-    Vapor.fetch(backend.url("/checkout"), .{
-        .method = .POST,
-        .credentials = "include",
-        .headers = .{
-            .content_type = "application/x-www-form-urlencoded",
-        },
-    }).handle(handlePayment, .{});
-}
-
-fn handlePayment(resp: Vapor.Fetch.Result) void {
-    switch (resp) {
-        .ok => |data| {
-            std.log.info("Payment data {any}", .{data.body});
-            Vapor.redirect(data.body);
-        },
-        .err => |err| {
-            std.log.info("Failed to fetch payment data: {s}", .{err.message});
-        },
-    }
-    // Vapor.cycle();
-}
-
-fn onChange(evt: *Vapor.Event) void {
-    evt.preventDefault();
-    std.log.info("onChange {s}", .{evt.text()});
-}
-
-pub const Auth = struct {
-    name: []const u8,
-    email: []const u8,
-    power: i32,
-};
-
-fn createUser() void {
-    const user = Auth{
-        .name = details.name,
-        .email = details.email,
-        .power = 1111,
-    };
-    fetch(backend.url("/api/users"), .{
-        .method = .POST,
-        .credentials = "include",
-        .body = utils.stringify(user, .frame) catch unreachable,
-        .body_type = .json,
-    }).handle(handleCreatedUser, .{});
-}
-
-fn handleCreatedUser(resp: Vapor.Fetch.Result) void {
-    if (resp.isOk()) {
-        std.log.info("User created {s}", .{resp.ok.body});
-    }
-}
-
-fn FieldComp(field: *Field) Vapor.Builder(.pure) {
-    const is_focused = field.is_focused;
-    return Stack()
-        .width(.percent(100))
-        .spacing(8)
-        .pos(.relative)
-        .height(.px(32))
-        .border(.sharp(.all(1), if (is_focused) .palette(.tint) else .palette(.border_color_light)))
-        .background(field.background);
-}
-
-fn mount() void {
-    if (KeyStone.isAuthenticated()) {
-        std.log.info("Already logged in", .{});
-        Vapor.navigate("/");
-    }
-}
-
 pub fn render() void {
-    const google = KeyStone.keystone.clients.google;
-    const github = KeyStone.keystone.clients.github;
-    const apple = KeyStone.keystone.clients.apple;
-    const auth_providers = if (google != null or github != null or apple != null) true else false;
+    const auth = KeyStone.getAuthState();
     Stack()
         .center()
         .size(.full)
-        .onMount(mount, .{})
         .children({
-        // var active_index: usize = 0;
-        // Row()
-        //     .width(.percent(30))
-        //     .layout(.left_center)
-        //     .children({
-        //     active_index = Tabs.NavBar("login_tabs", &.{ "Login", "Create Account" });
-        // });
-        // switch (active_index) {
-        //     0 => {
         Card().children({
-            Stack()
-                .width(.percent(100))
-                .spacing(8)
-                .children({
-                Text(login.login_title)
-                    .font(20, 100, .palette(.text))
-                    .end();
-                Text(login.login_subtitle)
-                    .font(14, 100, .palette(.text))
-                    .end();
-            });
-
-            if (auth_providers) {
-                Row()
-                    .width(.percent(100))
-                    .spacing(16)
-                    .layout(.left_center)
-                    .children({
-                    for (KeyStone.configuredProviders()) |provider| {
-                        const icon: Vapor.IconTokens = switch (provider) {
-                            .google => .google,
-                            .github => .github,
-                            .apple => .apple,
-                            else => {
-                                continue;
-                            },
-                        };
-                        AuthBtn(provider, icon);
-                    }
-                });
+            switch (auth.state) {
+                .signed_in => signedIn(auth),
+                .loading => Text("Signing in…").font(14, 300, .palette(.text)).end(),
+                .signed_out => signedOut(auth),
             }
-
-            Stack()
-                .width(.percent(100))
-                .spacing(16)
-                .children({
-                Field.create(.{ .label = "Email", .value = .{ .email = &details.email }, .type = .email, .id = "email" })
-                    .Component(FieldComp);
-                Field.create(.{ .label = "Password", .value = .{ .password = &details.password }, .type = .password, .id = "password" })
-                    .Component(FieldComp);
-            });
-            Row()
-                .layout(.right_center)
-                .width(.percent(100))
-                .children({
-                Button(submit, .{})
-                    .width(.percent(100))
-                    .animation("glitch")
-                    .background(.transparentize(.black, 0.8))
-                    .border(.round(.black, .all(8)))
-                    .padding(.xy(8, 6))
-                    .pointer()
-                    .children({
-                    Text("Login")
-                        .font(16, 300, .palette(.background))
-                        .end();
-                    Vapor.Svg(.{ .svg = key })
-                        .stroke(.palette(.background))
-                        // .fill(.palette(.background))
-                        .end();
-                });
-            });
         });
+    });
+}
+
+fn signedIn(auth: KeyStone.AuthSnapshot) void {
+    const user = if (auth.session) |session| session.user else null;
+    Stack()
+        .width(.percent(100))
+        .spacing(8)
+        .children({
+        Text("Signed in").font(20, 100, .palette(.text)).end();
+        if (user) |u| {
+            Text(u.name).font(14, 300, .palette(.text)).end();
+            Text(u.email).font(14, 100, .palette(.text)).end();
+        }
+    });
+    Row()
+        .layout(.right_center)
+        .width(.percent(100))
+        .children({
+        Button(signOut, .{})
+            .background(.transparentize(.black, 0.8))
+            .border(.round(.black, .all(8)))
+            .padding(.all(6))
+            .pointer()
+            .children({
+            Text("Sign out")
+                .font(16, 300, .palette(.text))
+                .fontFamily("IBM Plex Sans,monospace")
+                .end();
+        });
+    });
+}
+
+fn signedOut(auth: KeyStone.AuthSnapshot) void {
+    Stack()
+        .width(.percent(100))
+        .spacing(8)
+        .children({
+        Text("Sign in to Ryven")
+            .font(20, 100, .palette(.text))
+            .end();
+        Text("Use a Google account this dashboard's backend allows (ALLOWED_EMAILS).")
+            .font(14, 100, .palette(.text))
+            .end();
+        if (auth.err) |err| {
+            Text(Vapor.frame.fmt("Sign-in failed ({s}). Try again.", .{err}))
+                .font(14, 300, .palette(.text))
+                .end();
+        }
+    });
+
+    Row()
+        .width(.percent(100))
+        .spacing(16)
+        .layout(.left_center)
+        .children({
+        for (KeyStone.configuredProviders()) |provider| {
+            const icon: Vapor.IconTokens = switch (provider) {
+                .google => .google,
+                .github => .github,
+                .apple => .apple,
+                else => continue,
+            };
+            AuthBtn(provider, icon);
+        }
     });
 }

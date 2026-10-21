@@ -2,6 +2,9 @@ const std = @import("std");
 const Vapor = @import("vapor");
 const build_options = @import("build_options");
 
+/// The Google OAuth client sign-in uses (`-Dgoogle_client_id`).
+pub const google_client_id = build_options.google_client_id;
+
 pub fn baseUrl() []const u8 {
     return build_options.backend_base_url;
 }

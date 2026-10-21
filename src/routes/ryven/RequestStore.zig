@@ -202,18 +202,19 @@ pub fn init(alloc: std.mem.Allocator) void {
 }
 
 fn loadFromStorage() void {
-    const json = Vapor.lib.getStore([]const u8, STORAGE_KEY) orelse "";
     current_index = Vapor.lib.getStore(usize, INDEX_KEY) orelse 0;
 
-    const parsed: ?std.json.Parsed(JsonRequests) = std.json.parseFromSlice(
+    // Nothing is stored until the first request is saved.
+    const json = Vapor.lib.getStore([]const u8, STORAGE_KEY);
+    const parsed: ?std.json.Parsed(JsonRequests) = if (json) |stored| std.json.parseFromSlice(
         JsonRequests,
         allocator,
-        json,
+        stored,
         .{},
     ) catch |err| blk: {
         std.log.err("Failed to parse requests: {any}", .{err});
         break :blk null;
-    };
+    } else null;
 
     if (parsed) |p| {
         defer p.deinit();

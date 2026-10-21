@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const Vapor = @import("vapor");
+const backend = @import("../backend.zig");
 
 // ── Vapor UI primitives ────────────────────────────────────────────────
 const Text = Vapor.Text;
@@ -199,7 +200,7 @@ const fetch = Vapor.fetch;
 /// Kicks off a POST to the SQL endpoint. The response is handled async.
 pub fn fetchUsers() void {
     requesting = true;
-    fetch("http://localhost:8080/sql_raw", .{
+    fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = "select * from users",
@@ -321,7 +322,7 @@ fn onConfirmDelete() void {
         .{user_id},
     ) catch unreachable;
 
-    fetch("http://localhost:8080/sql_raw", .{
+    fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = sql,
@@ -362,7 +363,7 @@ fn onConfirmBan() void {
         .{ user_id, user_id },
     ) catch unreachable;
 
-    fetch("http://localhost:8080/sql_raw", .{
+    fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
         .body = sql,

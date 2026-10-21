@@ -1,5 +1,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
+const backend = @import("../backend.zig");
 
 const Opaque = @import("opaque-ui");
 const DynamicRow = Opaque.DynamicRow;
@@ -78,12 +79,12 @@ const ExplainResponse = struct {
 const Json = Vapor.Kit.Json;
 pub fn submitSql() void {
     err_response = null;
-    const req = Vapor.fmtln("EXPLAIN ANALYZE {s}", .{SQLEditor.editor.text});
     requesting = true;
-    fetch("http://localhost:8080/sql_explain", .{
+    // The backend adds EXPLAIN (ANALYZE) and rolls the statement back.
+    fetch(backend.url("/sql_explain"), .{
         .method = .POST,
         .use_credentials = true,
-        .body = req,
+        .body = SQLEditor.editor.text,
     }).handle(handleResponse, .{});
 }
 

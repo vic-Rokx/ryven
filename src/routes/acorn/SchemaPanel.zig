@@ -1,5 +1,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
+const backend = @import("../backend.zig");
 const Deserializer = @import("DeSe_rializer.zig");
 const QueryStore = @import("QueryStore.zig");
 const SQLEditor = @import("Sqleditorpage.zig");
@@ -61,7 +62,7 @@ pub fn init(allocator: std.mem.Allocator) void {
 }
 
 pub fn fetchSchemas() void {
-    Vapor.fetch("http://localhost:8080/sql_schemas", .{
+    Vapor.fetch(backend.url("/sql_schemas"), .{
         .method = .GET,
         .use_credentials = true,
     }).handle(handleResponse, .{});
@@ -125,7 +126,7 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
 }
 
 pub fn fetchScehmasDetails() void {
-    Vapor.fetch("http://localhost:8080/dashboard/overview", .{
+    Vapor.fetch(backend.url("/dashboard/overview"), .{
         .method = .GET,
         .use_credentials = true,
     }).handle(handleDetailsResponse, .{});

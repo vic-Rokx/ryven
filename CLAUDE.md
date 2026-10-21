@@ -36,37 +36,59 @@ database.
 
 ## The frontend (this repo)
 
-- Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`). `zig build` and
-  `zig build check` pass against `../vapor` HEAD (3.1.3) as of 2026-10-21.
-- Dependencies are **path** deps: `../vapor`, `../vaporize` and
-  `../opaque-ui`. assembler-chat pins all three by URL and hash
-  (`zig fetch --save=vapor https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.1.3.tar.gz`,
-  and git URLs at commits for vaporize and opaque-ui), so a lone clone
-  builds. Do the same here before publishing.
+- Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`).
+- Dependencies are pinned by URL and hash: vapor `v3.1.3`, vaporize
+  `42e0db0`, opaque-ui `9141e78`. To develop against a sibling checkout,
+  swap one for `.{ .path = "../x" }` for a while, and never commit that.
+  - **opaque-ui `9141e78` panics on every page with a `DynamicTable`**
+    (`/tables`, `/database`, `/profiles`): `allocBindedCols` left the
+    elements undefined. The fix is opaque-ui `27703c8`, committed locally
+    on 2026-10-21 and **not pushed**. Once it is pushed, re-pin with
+    `zig fetch "git+https://github.com/senet-toolbox/opaque#<sha>"` and
+    write the url and hash in by hand. `zig fetch --save` over an
+    existing `.path` dep writes the URL into `.path`.
+- Build options:
+  - `-Dbackend_base_url` (default `http://localhost:8080`; empty means
+    same-origin);
+  - `-Dgoogle_client_id` (defaults to the author's client,
+    `403015953227-ed9i…`; self-hosters need their own, the same one as
+    the backend's `GOOGLE_CLIENT_ID`).
+  Every backend fetch goes through `routes/backend.zig`'s `url()`. The
+  router tool and error replay keep `localhost:8080` as the default host
+  for *relative* URLs; those aim at the user's own API, not this backend.
 - `src/main.zig` registers the pages and the layout, and calls
-  `KeyStone.init` with a Google client id (`403015953227-ed9i…`, a
-  different client from assembler-chat's). `KeyStone.init` has to come
-  after at least one `Vapor.Page`: it formats into the frame arena, which
-  panics with no route.
+  `KeyStone.init`. `KeyStone.init` has to come after at least one
+  `Vapor.Page`: it formats into the frame arena, which panics with no
+  route.
 - Pages:
 
   | Route | File | Backend calls |
   |---|---|---|
   | `/` | `routes/acorn/Overview.zig` | static sample data (`traces_data.zig`, `exception_data.zig`) |
   | `/dashboard` | `routes/acorn/Dashboard.zig` | static sample data, as `/` |
-  | `/database` | `routes/acorn/Database.zig` (+ `SchemaPanel`, `SqlPanel`, `ResultStore`, `SQLEditor`) | `GET /sql_schemas`, `GET /dashboard/overview`, `POST /sql_raw`, `POST /sql_explain` |
+  | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser |
   | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
-  | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/timeseries`, `DELETE /errors/groups/resolved`, `POST /sql_get_callback_args` |
+  | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/timeseries`, `DELETE /errors/groups/resolved`, `POST /sql_get_callback_args`: none exist yet (step 5) |
   | `/router` | `routes/ryven/*` | an HTTP client the user aims at their own API |
   | `/settings` | `routes/settings/Page.zig` | `POST /users/profile/settings` (no backend has it) |
-  | `/auth/login`, `/auth/callback` | `routes/auth/*` | `/api/users`, `/user`, `/checkout`: leftovers like assembler-chat's old login form, which never signed anyone in |
+  | `/auth/login`, `/auth/callback` | `routes/auth/*` | Google sign-in through KeyStone, as assembler-chat `a320530` |
 
-- Almost every fetch hard-codes `http://localhost:8080`. Only settings and
-  login go through `routes/backend.zig`'s `url()`, which reads
-  `-Dbackend_base_url`. Route them all through it.
-- `POST /sql_raw` sends the editor's SQL as the raw body, and the answer is
-  JSON from the old `CRUD.QueryResult.toJson`. The frontend parses that
-  shape, so keep it, or change both sides together.
+- **The SQL editor has no route.** `Sqleditorpage.zig` (editor,
+  `SqlPanel` with EXPLAIN, `ResultStore`, history, schema sidebar) was
+  routed at `/sql_editor` up to `5e8ef0e`. The user disabled it in the
+  pre-migration snapshot `0f9391f`, and the commented-out block was
+  removed in `f6dfc18`. Ask before bringing it back.
+- `POST /sql_raw` sends the SQL as the raw body. `DeSe_rializer.zig`
+  parses the backend's `{columns, rows}`, and `ResultStore.putTypedValue`
+  turns every value kind into a table cell. A timestamp that isn't Unix
+  seconds (`infinity`) stays text.
+- `tests/browser/pages.mjs` (Node 22, Chrome) starts the built backend on
+  :8080 against `TEST_DATABASE_URL`, serves the site on :5173, and visits
+  every page. It fails on a panic, an exception or a vapor `[ERROR]`/`[WARN]`
+  (except the `/errors` fetches, until step 5). It checks the schema and
+  rows that are shown, and that a page on another origin cannot change
+  the database. Run `zig build && (cd backend && zig build) && node
+  tests/browser/pages.mjs`.
 - `zig-out/bin/vapor.wasm` is tracked (about 14 MB), the same as in
   assembler-chat.
 
@@ -241,12 +263,10 @@ files.
    workers, tests against the 54329 container.~~ Done; see "`backend/`".
 3. ~~`/sql_raw` and `/sql_explain` behind the gate, with a statement
    timeout and an optional read-only mode.~~ Done.
-4. Frontend:
-   - every fetch through `backend.url()`;
-   - pins by URL;
-   - a Google-only login page, as in assembler-chat `a320530`;
-   - drop the dead `/api/users` / `/checkout` calls;
-   - check `zig build check` and the browser.
+4. ~~Frontend: every fetch through `backend.url()`, pins by URL, a
+   Google-only login page, the dead `/api/users` / `/checkout` calls
+   dropped, a browser test.~~ Done, except re-pinning opaque-ui once
+   `27703c8` is pushed.
 5. Error tracking: schema and `/errors/*` on pg-orm, then a reporter (vapor
    and/or reverb) designed with the user.
 6. README with screenshots, `.env.example`, Dockerfile, a compose file for

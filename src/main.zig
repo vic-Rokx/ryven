@@ -108,7 +108,7 @@ pub export fn init() void {
     });
     KeyStone.init(.{
         .clients = .{
-            .google = .{ .client_id = "403015953227-ed9i03idht6bvapcp8esnf0bgen24nl6.apps.googleusercontent.com" },
+            .google = .{ .client_id = backend.google_client_id },
         },
         .hook_path = "/auth/callback",
         .backend_url = backend.baseUrl(),

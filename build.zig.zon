@@ -2,18 +2,22 @@
     .name = .vapor,
     .version = "0.0.0",
     .fingerprint = 0x3bb57d3cbbb608a8, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.15.2",
+    .minimum_zig_version = "0.16.0",
     .dependencies = .{
+        // Pinned so a clone builds on its own. To develop against a
+        // sibling checkout, swap one for `.{ .path = "../x" }` for a while;
+        // don't commit that form.
         .vapor = .{
-            // .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v1.1.9.tar.gz",
-            // .hash = "vapor-1.1.9-VGoNdR57FwDEpnJfIJ00fGSr0XuzgAuPaYGfC65cPLI-",
-            .path = "../vapor",
+            .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.1.3.tar.gz",
+            .hash = "vapor-3.1.3-VGoNdcr9EwB6qCS806K8fs4Om9gDUQB63QG4FVIF3Z8C",
         },
         .vaporize = .{
-            .path = "../vaporize",
+            .url = "git+https://github.com/senet-toolbox/vaporize#42e0db07ed55917de05e48097fcc4a5a647f20d2",
+            .hash = "vaporize-0.0.0-EPBNpxwSDQCgMMJFFgfKJlljRdxjxrG7FgxCxvwy4UvG",
         },
         .opaque_ui = .{
-            .path = "../opaque-ui",
+            .url = "git+https://github.com/senet-toolbox/opaque#9141e788044ef351c8c9a2298ffd18f8e19bc17e",
+            .hash = "opaque_ui-0.0.0-UtoLhHKMFwA7yQyYhCF7F8haLwGL7oivVzqs1U6rJU9W",
         },
     },
     .paths = .{

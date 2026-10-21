@@ -530,7 +530,11 @@ pub const Value = union(enum) {
                     break :blk switch (hint) {
                         .uuid => .{ .uuid = try allocator.dupe(u8, v) },
                         .bytea => .{ .bytea = try decodeBase64(allocator, v) },
-                        .timestamp, .timestamptz => .{ .timestamp = try parseTimestamp(v) },
+                        // Unix seconds; `infinity` and BC dates stay text.
+                        .timestamp, .timestamptz => if (parseTimestamp(v)) |seconds|
+                            .{ .timestamp = seconds }
+                        else |_|
+                            .{ .text = try allocator.dupe(u8, v) },
                         .numeric => .{ .numeric = try allocator.dupe(u8, v) },
                         .json, .jsonb => .{ .json = try allocator.dupe(u8, v) },
                         .interval => blk2: {
