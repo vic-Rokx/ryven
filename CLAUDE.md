@@ -272,8 +272,9 @@ files.
 5. Error tracking: schema and `/errors/*` on pg-orm, then a reporter (vapor
    and/or reverb) designed with the user.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
-   Done, except screenshots and a first CI run (ryven is not pushed).
-   The files:
+   Done, except a first CI run (ryven is not pushed). The README's
+   screenshots (`docs/`) are of `compose.yml` with a small seeded shop
+   schema (customers, products, orders). The files:
    - `Dockerfile` builds the frontend (ReleaseSmall, `BACKEND_BASE_URL`
      and `GOOGLE_CLIENT_ID` build args) and serves it with nginx
      (`deploy/nginx.conf`: SPA fallback, `/bundle.min.js` from

@@ -4,6 +4,12 @@ A self-hosted dashboard for your Postgres: a schema and table browser, a
 table overview with sizes and counts, SQL with `EXPLAIN ANALYZE`, and an
 HTTP request tool. You run it beside your app, against your own database.
 
+![The SQL editor, with a query's results](docs/sql-editor.png)
+
+| Rows of any table | `EXPLAIN ANALYZE`, rolled back |
+|---|---|
+| ![The table browser](docs/database.png) | ![A query plan with timings](docs/explain.png) |
+
 It is written in Zig on the [Senet](https://github.com/senet-toolbox)
 stack:
 - [vapor](https://github.com/senet-toolbox/vapor), the WebAssembly UI;
