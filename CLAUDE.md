@@ -89,6 +89,10 @@ database.
   rows that are shown, and that a page on another origin cannot change
   the database. Run `zig build && (cd backend && zig build) && node
   tests/browser/pages.mjs`.
+  - Run it against `-Doptimize=ReleaseSmall` too, as CI does: that is
+    what the Dockerfile ships. The SQL editor once worked only in Debug
+    (it freed an `undefined` slice on the first keystroke). A
+    ReleaseSafe build names the function when a release build misbehaves.
 - `zig-out/bin/vapor.wasm` is tracked (about 14 MB), the same as in
   assembler-chat.
 

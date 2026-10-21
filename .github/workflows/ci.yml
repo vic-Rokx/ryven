@@ -51,8 +51,14 @@ jobs:
       - run: zig build
 
   end-to-end:
-    name: End to end (headless Chrome)
+    name: End to end (headless Chrome, ${{ matrix.optimize }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # ReleaseSmall is what the Dockerfile ships. Undefined memory
+        # that Debug happens to tolerate has broken it before.
+        optimize: [Debug, ReleaseSmall]
     services:
       postgres:
         image: postgres:17
@@ -71,7 +77,7 @@ jobs:
         with:
           node-version: 22
       - run: sudo apt-get install -y --no-install-recommends libssl-dev
-      - run: zig build
+      - run: zig build -Doptimize=${{ matrix.optimize }}
       - run: zig build
         working-directory: backend
       - run: node tests/browser/pages.mjs

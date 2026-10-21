@@ -768,7 +768,9 @@ const ErrorAnnotation = struct {
 pub const SQLHighlighter = struct {
     allocator: Allocator,
     root: ?*Node,
-    local_copy_code: []const u8 = undefined,
+    /// Freed by `recompile`, so never `undefined`: the first keystroke may
+    /// come before any `parse`.
+    local_copy_code: []const u8 = "",
     show_cpy_btn: bool = false,
     use_cpy_btn: bool = true,
     errors: std.AutoHashMap(usize, ErrorAnnotation),
