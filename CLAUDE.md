@@ -69,15 +69,16 @@ database.
   | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser |
   | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
   | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/timeseries`, `DELETE /errors/groups/resolved`, `POST /sql_get_callback_args`: none exist yet (step 5) |
+  | `/sql_editor` | `routes/acorn/Sqleditorpage.zig` (+ `SqlPanel`, `ResultStore`, `SchemaPanel`, `HistoryPanel`, `ChartPanel`) | `POST /sql_raw`, `POST /sql_explain`, `GET /sql_schemas`, `GET /dashboard/overview` |
   | `/router` | `routes/ryven/*` | an HTTP client the user aims at their own API |
   | `/settings` | `routes/settings/Page.zig` | `POST /users/profile/settings` (no backend has it) |
   | `/auth/login`, `/auth/callback` | `routes/auth/*` | Google sign-in through KeyStone, as assembler-chat `a320530` |
 
-- **The SQL editor has no route.** `Sqleditorpage.zig` (editor,
-  `SqlPanel` with EXPLAIN, `ResultStore`, history, schema sidebar) was
-  routed at `/sql_editor` up to `5e8ef0e`. The user disabled it in the
-  pre-migration snapshot `0f9391f`, and the commented-out block was
-  removed in `f6dfc18`. Ask before bringing it back.
+- **The SQL editor is `/sql_editor`** (`Sqleditorpage.zig`): the editor,
+  results, a chart, `SqlPanel`'s EXPLAIN, history, and a schema sidebar
+  fetched on mount. The user disabled it in `0f9391f` and re-enabled it on
+  2026-10-21. `tests/browser/pages.mjs` runs a query through it, and
+  explains a `DELETE` that must leave the rows in place.
 - `POST /sql_raw` sends the SQL as the raw body. `DeSe_rializer.zig`
   parses the backend's `{columns, rows}`, and `ResultStore.putTypedValue`
   turns every value kind into a table cell. A timestamp that isn't Unix
@@ -129,8 +130,7 @@ assembler-backend does. `.env.example` lists every setting.
     is the real boundary.
 - `app.zig`: the routes are `GET /`, `GET /sql_schemas`,
   `GET /dashboard/overview`, `POST /sql_raw` (the body is the SQL) and
-  `POST /sql_explain` (the body is the SQL, **without** `EXPLAIN`; the
-  frontend's `SqlPanel` still prepends it, which step 4 fixes). They run
+  `POST /sql_explain` (the body is the SQL, **without** `EXPLAIN`). They run
   on `reverb.Workers` behind `ctx.deferReply()`, one worker per pooled
   connection. `admit` gates every data route:
   - with sign-in on: a KeyStone session whose email is still on

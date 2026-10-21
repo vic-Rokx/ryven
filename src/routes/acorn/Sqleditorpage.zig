@@ -11,8 +11,11 @@ const Stack = Vapor.Stack;
 const Text = Vapor.Text;
 
 const Theme = @import("Overview.zig").Theme;
+const QueryStore = @import("QueryStore.zig");
 const ResultStore = @import("ResultStore.zig");
 const ChartPanel = @import("ChartPanel.zig");
+const SchemaPanel = @import("SchemaPanel.zig");
+const HistoryPanel = @import("HistoryPanel.zig");
 const SqlPanel = @import("SqlPanel.zig");
 const Sidebar = @import("Sidebar.zig");
 
@@ -20,7 +23,29 @@ const Sidebar = @import("Sidebar.zig");
 
 pub var editor: SQLEditor = undefined;
 pub fn init() void {
+    Vapor.Page(.{ .route = "/sql_editor" }, render, null);
+    const allocator = Vapor.arena(.persist);
+
+    editor = SQLEditor.init();
+    editor.on_change = onSqlChange;
+
+    QueryStore.init(allocator);
+    Sidebar.init(allocator);
+    ResultStore.init(allocator);
+    ChartPanel.init(allocator, &ResultStore.rows);
+    SchemaPanel.init(allocator);
+    HistoryPanel.init(allocator);
     _ = Vapor.addGlobalListener(.keydown, submitOnEnter);
+}
+
+/// The schema sidebar's data, fetched when the editor is first shown
+/// rather than on every page.
+fn mount() void {
+    SchemaPanel.fetchSchemas();
+}
+
+fn onSqlChange(_: *Vapor.Event) void {
+    QueryStore.updateCurrentSql(editor.text);
 }
 
 fn submitOnEnter(evt: *Vapor.Event) void {
@@ -83,6 +108,7 @@ fn render() void {
         .width(.percent(100))
         .layout(.x_between)
         .scroll(.none())
+        .onMount(mount, .{})
         .children({
 
         // ── Left sidebar ──

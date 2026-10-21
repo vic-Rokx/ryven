@@ -188,7 +188,32 @@ const pages = [
   ["/router", ["Router"]],
   ["/settings", []],
   ["/auth/login", ["Sign in to Ryven"]],
+  ["/sql_editor", ["Submit ⌘ + Enter"]],
 ];
+
+// Clicks the innermost visible element whose whole text is `text`,
+// waiting up to two seconds for it to render.
+const click = async (text) => {
+  for (let i = 0; i < 20; i++) {
+    const done = await evaluate(`(() => {
+      const all = [...document.querySelectorAll("body *")].filter((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getClientRects().length > 0);
+      const el = all.find((e) => !all.some((o) => o !== e && e.contains(o)));
+      if (!el) return false;
+      el.click();
+      return true;
+    })()`);
+    if (done) return;
+    await sleep(100);
+  }
+  fail(`nothing to click that says "${text}"`);
+};
+
+// Replaces the SQL editor's text, as typing would.
+const typeSql = async (text) => {
+  await evaluate(`(() => { const t = document.querySelector("textarea"); t.focus(); t.select(); })()`);
+  await send("Input.insertText", { text });
+  await sleep(200);
+};
 
 try {
   for (const [path, wanted] of pages) {
@@ -199,6 +224,21 @@ try {
     await expectText(wanted);
     for (const p of [...new Set(problems)]) fail(p);
   }
+
+  // The SQL editor runs a query, and explains a DELETE without deleting.
+  console.log("── /sql_editor, running SQL");
+  problems.length = 0;
+  await typeSql("SELECT label, seen_at, id * 10 AS tenfold FROM ryven_browser ORDER BY id");
+  await click("Submit ⌘ + Enter");
+  // `infinity` is not Unix seconds, so it shows as text.
+  await expectText(["first", "never", "infinity", "20"]);
+  await typeSql("DELETE FROM ryven_browser");
+  await click("Explain");
+  await click("Explain + Analyze");
+  await expectText(["Delete on ryven_browser", "Execution Time"]);
+  const kept = await sql("SELECT count(*) FROM ryven_browser");
+  if (kept.rows[0][0] !== 2) fail(`explaining the DELETE deleted rows: ${JSON.stringify(kept)}`);
+  for (const p of [...new Set(problems)]) fail(p);
 
   // A page from another origin cannot reach the database, even though the
   // backend listens on loopback and needs no sign-in.
