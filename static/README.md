@@ -1,2 +1,0 @@
-# assembler-static-website
-# kyber

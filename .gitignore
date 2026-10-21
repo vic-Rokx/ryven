@@ -2,3 +2,4 @@
 zig-pkg/
 # The native page generator; the wasm beside it stays tracked.
 /zig-out/bin/vapor
+.DS_Store
