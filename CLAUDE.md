@@ -1,0 +1,249 @@
+# ryven
+
+A vapor app: a dashboard for Postgres. It has an overview of the database,
+a table browser with row editing, a SQL editor with EXPLAIN, an error
+dashboard, and an HTTP request tool ("router"). A hosted copy has lived at
+`ryven.kyber.run`; senet.run's docs show it off as the "Ryven SQL Editor".
+
+Written 2026-10-21 from the assembler-backend session, so a session here
+starts informed. Nothing below has been changed yet; it describes what is
+there.
+
+## The goal (from the user)
+
+"Give users the ability to have a self hosted dashboard for their Postgres
+instances": it works in tandem with Senet (the toolbox: vapor, reverb,
+reverb-auth, pg-orm, metal) and with Postgres. Like assembler-chat, it is
+meant to showcase the Senet stack in public GitHub projects. It is not a
+company product, so prefer the simplest thing that is honest and secure
+over multi-tenant machinery. Users run it themselves, against their own
+database.
+
+## Decide first (ask the user)
+
+There are two designs on disk, and they differ a lot:
+
+1. **Self-hosted, single-tenant** (recommended to start). One backend
+   process connects to one Postgres, given by `DATABASE_URL`. You run it
+   beside your app, behind a sign-in. Nothing is stored except what Postgres
+   already holds. This matches the stated goal and needs no credential
+   storage.
+2. **Control plane, multi-tenant** (`../ryven-backend`, from 2026-05). This
+   is Supabase-shaped: users, organizations with plans, projects, per-project
+   connection credentials encrypted with a master key, API keys, and a
+   pool-per-project LRU manager. It is much more to build and secure, and
+   you only need it to host other people's databases.
+
+Option 1 can later grow into multiple connections listed in a config file.
+
+## The frontend (this repo)
+
+- Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`). `zig build` and
+  `zig build check` pass against `../vapor` HEAD (3.1.3) as of 2026-10-21.
+- Dependencies are **path** deps: `../vapor`, `../vaporize` and
+  `../opaque-ui`. assembler-chat pins all three by URL and hash
+  (`zig fetch --save=vapor https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.1.3.tar.gz`,
+  and git URLs at commits for vaporize and opaque-ui), so a lone clone
+  builds. Do the same here before publishing.
+- `src/main.zig` registers the pages and the layout, and calls
+  `KeyStone.init` with a Google client id (`403015953227-ed9i…`, a
+  different client from assembler-chat's). `KeyStone.init` has to come
+  after at least one `Vapor.Page`: it formats into the frame arena, which
+  panics with no route.
+- Pages:
+
+  | Route | File | Backend calls |
+  |---|---|---|
+  | `/` | `routes/acorn/Overview.zig` | static sample data (`traces_data.zig`, `exception_data.zig`) |
+  | `/dashboard` | `routes/acorn/Dashboard.zig` | static sample data, as `/` |
+  | `/database` | `routes/acorn/Database.zig` (+ `SchemaPanel`, `SqlPanel`, `ResultStore`, `SQLEditor`) | `GET /sql_schemas`, `GET /dashboard/overview`, `POST /sql_raw`, `POST /sql_explain` |
+  | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
+  | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/timeseries`, `DELETE /errors/groups/resolved`, `POST /sql_get_callback_args` |
+  | `/router` | `routes/ryven/*` | an HTTP client the user aims at their own API |
+  | `/settings` | `routes/settings/Page.zig` | `POST /users/profile/settings` (no backend has it) |
+  | `/auth/login`, `/auth/callback` | `routes/auth/*` | `/api/users`, `/user`, `/checkout`: leftovers like assembler-chat's old login form, which never signed anyone in |
+
+- Almost every fetch hard-codes `http://localhost:8080`. Only settings and
+  login go through `routes/backend.zig`'s `url()`, which reads
+  `-Dbackend_base_url`. Route them all through it.
+- `POST /sql_raw` sends the editor's SQL as the raw body, and the answer is
+  JSON from the old `CRUD.QueryResult.toJson`. The frontend parses that
+  shape, so keep it, or change both sides together.
+- Clutter to check with the user before deleting:
+  - `src/routes/combined_code.txt` (21k lines, a concatenation);
+  - `web/` and `web_old/` (old JS runtime copies; the template loads
+    `/bundle.min.js`);
+  - `static/`;
+  - `release/` (generated pages, tracked);
+  - tracked `.DS_Store` files;
+  - the commented-out `/sql_editor` route in `Sqleditorpage.zig`.
+- `zig-out/bin/vapor.wasm` is tracked (about 14 MB), the same as in
+  assembler-chat.
+
+## The backend
+
+### What exists
+
+- **`../ryven-backend`** is **not a git repository**. Ask before
+  `git init`. It has a `.env`: never print its values; compare names only.
+  The names are:
+  - `CONTROL_PLANE_DB_*` and `CREDENTIAL_MASTER_KEY`;
+  - `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, `PG_DB`,
+    `PG_TIMEOUT_MS` and `PG_POOL_SIZE`.
+- It **does not build** against current reverb: `src/main.zig:171`,
+  `server.new` takes 2 arguments now. It is a path dep on `../reverb`.
+- `src/pg/` is an old vendored copy of pg-orm. Use pg-orm itself, pinned by
+  URL. Since `0d83ad8` (2026-10-20), its builders map rows back
+  (`RETURNING`, `SELECT *`, renamed columns), `Connection.init` takes an
+  `Io`, and `src/live_test.zig` runs against Postgres when `PG_DB` is set.
+  The old `CRUD.rawQuery` / `toJson` / `PgError` helpers that ryven's JSON
+  shapes come from are in pg-orm's `src/crud.zig`.
+- **Routes:**
+  - `/dashboard/overview` and `/sql_schemas` are catalog queries, against
+    the `public` schema only.
+  - `/sql_raw` runs arbitrary SQL.
+  - `/users`, `/organizations` and `/projects` are control-plane inserts.
+  - `/errors/*` is error tracking.
+  - `projectRawSQL` (per project, through the pool manager) is a stub that
+    returns no rows.
+- `src/db/credentials.zig` "encrypts" with base64 and says so ("NOT
+  SECURE"). The schema expects libsodium secretbox; `std.crypto` has
+  XChaCha20-Poly1305 if that design survives.
+- `control-plane/migrations/001_initial_schema.sql` is the control-plane
+  schema. `docker-compose.yml` runs it as container `control_plane_db`.
+  **The containers on ports 5432 and 5433 on this machine belong to it, or
+  to other projects. Leave them alone.** For your own Postgres, use another
+  port. assembler-backend uses `assembler-pg` on 54329, which has
+  `assembler`, `assembler_test` and `pg_orm_test` databases you may reuse
+  for tests.
+
+### Error tracking (the "in tandem with Senet" part, unfinished)
+
+- The error dashboard reads `error_groups`, `error_reports` and
+  `stack_frames`. The schema is in `../reverb/src/store/queries/*.sql`, and
+  the `errors/` module exists in both ryven-backend and reverb's `src/`.
+  - In reverb it is dead code: it imports `pg/crud.zig`, which moved to
+    pg-orm.
+  - The columns (`is_wasm_trap`, `callback_args`, `element_type`, `route`)
+    describe **vapor app crashes**, posted to `POST /recordError`.
+- **Nothing reports those today.** vapor 3.x has no reporter, and
+  `reverb/src/lib/Tripwire.zig` pushes server errors to a Redis list
+  (`tripwire_error_logs`), not to this endpoint.
+- Wiring a vapor app (and reverb) to report into a ryven backend is real
+  Senet integration work. Design it with the user. Any vapor change follows
+  vapor's rules: a browser test, all four modes, and a release.
+
+### The old code
+
+The original handlers are in reverb's history: `git -C ../reverb show
+dbb7235:src/example.zig`.
+- The routes are at lines ~715-750.
+- `rawSQL` is at ~357, `getDashboardOverview` at ~392, `getSchemas` at ~462,
+  `explainAnalyze` at ~498 and `getErrorCallbackArgs` at ~323.
+- They share a PG-error-to-HTTP mapping: unique → 409, FK / not-null → 422,
+  syntax / undefined table → 400.
+
+Re-derive them against current reverb and pg-orm, rather than copying them.
+
+## Security (a dashboard that runs SQL)
+
+`/sql_raw` is remote code execution against the database by design, so the
+whole backend is only as safe as its gate:
+
+- **Sign-in is required on every route** except `GET /`.
+  - reverb-auth's `KeyStone.install` gives Google sign-in with `HttpOnly`,
+    `SameSite=Lax` cookies. See assembler-backend's `src/app.zig`
+    `registerSignIn`, and its README's notes on hosting.
+  - Add an allow-list of who may sign in (for example
+    `ALLOWED_EMAILS`); otherwise any Google account gets a SQL prompt on
+    your database.
+- **Listen on 127.0.0.1 by default.**
+  - CORS names exactly one origin.
+  - Refuse to start with sign-in off unless the host is loopback.
+- Consider a read-only mode: a role with only `SELECT`, or
+  `SET default_transaction_read_only`, plus `statement_timeout` on every
+  query.
+- **pg.zig calls block.** Run every query on a `reverb.Workers` pool behind
+  `ctx.deferReply()`, as assembler-backend does for builds and sign-in, so
+  one slow query can't stall the event loop for everyone.
+
+## Reuse from assembler-backend (`../assembler-backend`)
+
+It is the reference for a current Senet backend; copy its patterns, not its
+files.
+
+- **Settings:** `src/Settings.zig` gives every environment variable a
+  default, loads a git-ignored `.env` (the real environment wins), and has
+  tests.
+- **Slow work:** `reverb.Workers(Job, run)` with `ctx.deferReply()` and
+  `reply.send` / `reply.sendWithCookies`. A full queue answers 503.
+- **Sign-in and database:**
+  - reverb-auth sign-in with an optional `on_sign_in` hook.
+  - The Postgres pool is built from `DATABASE_URL`.
+  - The DDL comes from `pg_orm.schema.createTableSql`.
+- **Tests:** `src/tests.zig` drives the real routes over a socket. Its
+  `TestDb` probes TCP first and skips, saying so, when no database answers;
+  it uses `TEST_DATABASE_URL`, defaulting to the 54329 container.
+- **Browser tests:** `tests/browser/*.mjs` run headless Chrome over CDP and
+  serve the built site themselves.
+- **CI** (`.github/workflows/ci.yml`) has a `postgres:17` service, an
+  end-to-end job that checks out the frontend repo, and a Docker build. The
+  `Dockerfile` is Debian slim plus the Zig 0.16 tarball, and needs
+  `libssl-dev` and `libc6-dev` for pg.zig.
+- **Pins:** everything is pinned by URL and hash:
+  - reverb `7862f54`;
+  - reverb-auth `83a8e05`;
+  - pg-orm `0d83ad8`;
+  - claude-zig `5396745`.
+
+  To develop against a sibling checkout, switch one to
+  `.{ .path = "../x" }` temporarily, and never commit that.
+
+## A possible plan (agree it with the user first)
+
+1. Pick option 1 or 2 above. Decide where the backend lives: a fresh repo,
+   `git init` in `../ryven-backend`, or a `backend/` folder here.
+2. Backend skeleton on reverb `7862f54` and pg-orm `0d83ad8`:
+   - `Settings.zig`, `GET /`, CORS;
+   - `DATABASE_URL` to one pool;
+   - the catalog routes (`/dashboard/overview`, `/sql_schemas`) on workers;
+   - `zig build test` against the 54329 container.
+3. `/sql_raw` and `/sql_explain` behind sign-in plus an allow-list, with a
+   statement timeout and an optional read-only mode. Tests cover the
+   refusals.
+4. Frontend:
+   - every fetch through `backend.url()`;
+   - pins by URL;
+   - a Google-only login page, as in assembler-chat `a320530`;
+   - drop the dead `/api/users` / `/checkout` calls;
+   - check `zig build check` and the browser.
+5. Error tracking: schema and `/errors/*` on pg-orm, then a reporter (vapor
+   and/or reverb) designed with the user.
+6. README with screenshots, `.env.example`, Dockerfile, a compose file for
+   "Postgres + ryven", CI, MIT license.
+
+## Rules (from the user, carried over)
+
+- **Committing and pushing:**
+  - Commit locally as you go, ending messages with the session's
+    Co-Authored-By line.
+  - **Never push, tag, create remotes, or rename repos without asking.**
+- **Other people's work:**
+  - Ask before writing into a repo with uncommitted user work.
+  - pg-orm's `README.md` has the user's uncommitted edit; leave it.
+  - reverb's untracked `wasm/` is the user's; never touch it.
+- **Secrets:**
+  - Never print `.env` values; compare names or ids only.
+  - Never send the user's email address to a service.
+- **Vapor changes:**
+  - Add a browser test in `../vapor/tests/browser`.
+  - Show it fails without the fix, then run `zig build browser-test` in all
+    four modes (`-Dbrowser-optimize=Debug|ReleaseSmall` ×
+    `-Dbrowser-static=false|true`).
+  - After editing `vapor/js/src`, run `zig build runtime`.
+- **Shell:** the shell is zsh. Never take an exit code through `| tail`;
+  use `${pipestatus[1]}`.
+- **Code:** write like the surrounding code, and leave no dead or
+  commented-out code.
+- **Reporting:** say what was verified and how, and what wasn't. Prove
+  each test by putting the bug back and watching it fail.
