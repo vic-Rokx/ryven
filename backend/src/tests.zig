@@ -116,7 +116,22 @@ const Harness = struct {
     fn get(h: *Harness, path: []const u8, headers: []const u8) !Response {
         const request = try std.fmt.allocPrint(testing.allocator, "GET {s} HTTP/1.1\r\nHost: x\r\n{s}\r\n", .{ path, headers });
         defer testing.allocator.free(request);
+        return h.roundTrip(request);
+    }
 
+    fn post(h: *Harness, path: []const u8, headers: []const u8, body: []const u8) !Response {
+        const request = try std.fmt.allocPrint(
+            testing.allocator,
+            "POST {s} HTTP/1.1\r\nHost: x\r\n{s}Content-Type: text/plain\r\nContent-Length: {d}\r\n\r\n{s}",
+            .{ path, headers, body.len, body },
+        );
+        defer testing.allocator.free(request);
+        return h.roundTrip(request);
+    }
+
+    /// Sends one request and reads one response. Caller frees with
+    /// `Response.deinit`.
+    fn roundTrip(h: *Harness, request: []const u8) !Response {
         const io = testing.io;
         const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(h.port) };
         const stream = try address.connect(io, .{ .mode = .stream });
@@ -520,4 +535,105 @@ test "an open transaction or a COPY does not break the next query" {
         defer ran.deinit();
         try testing.expect(std.mem.indexOf(u8, ran.body, "[[3]]") != null);
     }
+}
+
+test "POST /sql_raw runs the body and answers with its rows" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const response = try h.post("/sql_raw", from_frontend, "SELECT label FROM ryven_probe ORDER BY label DESC LIMIT 1");
+    defer response.deinit();
+    try response.expectStatus("200");
+    try testing.expectEqualStrings(
+        \\{"columns":[{"name":"label","type":"text","oid":25}],"rows":[["c"]],"command":"SELECT 1","truncated":false}
+    , response.body);
+}
+
+test "the SQL routes refuse an empty body, a foreign origin and no session" {
+    const db = try TestDb.open();
+    defer db.close();
+    {
+        var h: Harness = undefined;
+        try h.start(db, open_settings);
+        defer h.stop();
+        for ([_][]const u8{ "/sql_raw", "/sql_explain" }) |path| {
+            const empty = try h.post(path, from_frontend, " \n");
+            defer empty.deinit();
+            try empty.expectStatus("400");
+
+            const foreign = try h.post(path, "Origin: http://evil.test\r\n", "DELETE FROM ryven_probe");
+            defer foreign.deinit();
+            try foreign.expectStatus("403");
+            const anonymous = try h.post(path, "", "DELETE FROM ryven_probe");
+            defer anonymous.deinit();
+            try anonymous.expectStatus("403");
+        }
+    }
+    {
+        var h: Harness = undefined;
+        try h.start(db, sign_in_settings);
+        defer h.stop();
+        for ([_][]const u8{ "/sql_raw", "/sql_explain" }) |path| {
+            const response = try h.post(path, from_frontend, "DELETE FROM ryven_probe");
+            defer response.deinit();
+            try response.expectStatus("401");
+        }
+    }
+    var count = try db.run("SELECT count(*) FROM ryven_probe", quick);
+    defer count.deinit();
+    try testing.expect(std.mem.indexOf(u8, count.body, "[[3]]") != null);
+}
+
+test "POST /sql_explain shows the plan and undoes what it ran" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    {
+        const response = try h.post("/sql_explain", from_frontend, "DELETE FROM ryven_probe");
+        defer response.deinit();
+        try response.expectStatus("200");
+        const parsed = try std.json.parseFromSlice(struct { lines: []const []const u8 }, testing.allocator, response.body, .{});
+        defer parsed.deinit();
+        try testing.expect(parsed.value.lines.len > 1);
+        try testing.expect(std.mem.startsWith(u8, parsed.value.lines[0], "Delete on ryven_probe"));
+        try testing.expect(std.mem.indexOf(u8, response.body, "actual time=") != null);
+    }
+    {
+        const response = try h.post("/sql_explain", from_frontend, "SELEC 1");
+        defer response.deinit();
+        try response.expectStatus("400");
+    }
+    // Both connections, so neither kept the DELETE.
+    for (0..2) |_| {
+        const response = try h.post("/sql_raw", from_frontend, "SELECT count(*) FROM ryven_probe");
+        defer response.deinit();
+        try testing.expect(std.mem.indexOf(u8, response.body, "[[3]]") != null);
+    }
+}
+
+test "read-only mode refuses writes, explained ones too" {
+    const db = try TestDb.open();
+    defer db.close();
+    var settings = open_settings;
+    settings.read_only = true;
+    var h: Harness = undefined;
+    try h.start(db, settings);
+    defer h.stop();
+
+    for ([_][]const u8{ "/sql_raw", "/sql_explain" }) |path| {
+        const response = try h.post(path, from_frontend, "DELETE FROM ryven_probe");
+        defer response.deinit();
+        try response.expectStatus("400");
+        try testing.expect(std.mem.indexOf(u8, response.body, "\"code\":\"25006\"") != null);
+    }
+    const read = try h.post("/sql_raw", from_frontend, "SELECT count(*) FROM ryven_probe");
+    defer read.deinit();
+    try read.expectStatus("200");
+    try testing.expect(std.mem.indexOf(u8, read.body, "[[3]]") != null);
 }

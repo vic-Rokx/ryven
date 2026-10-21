@@ -30,6 +30,7 @@ const Job = struct {
     reply: *reverb.Reply,
     /// Owned by the job; `runQuery` frees it.
     sql: []u8,
+    explain: bool,
 };
 
 /// What the handlers need. Reverb handlers take only a `Context`, so this
@@ -67,6 +68,8 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/", ping, &.{});
     try server.get("/sql_schemas", getSchemas, &.{});
     try server.get("/dashboard/overview", getOverview, &.{});
+    try server.post("/sql_raw", postSql, &.{});
+    try server.post("/sql_explain", postExplain, &.{});
 
     if (settings.signInConfigured()) try registerSignIn(server);
 }
@@ -110,11 +113,29 @@ fn ping(ctx: *Context) !void {
 }
 
 fn getSchemas(ctx: *Context) !void {
-    try deferQuery(ctx, catalog.schemas);
+    try deferQuery(ctx, catalog.schemas, false);
 }
 
 fn getOverview(ctx: *Context) !void {
-    try deferQuery(ctx, catalog.overview);
+    try deferQuery(ctx, catalog.overview, false);
+}
+
+/// The body is the SQL, run as it is.
+fn postSql(ctx: *Context) !void {
+    try deferQuery(ctx, try sqlBody(ctx) orelse return, false);
+}
+
+/// The body is the SQL to explain, without `EXPLAIN`.
+fn postExplain(ctx: *Context) !void {
+    try deferQuery(ctx, try sqlBody(ctx) orelse return, true);
+}
+
+/// The request's SQL, or null once it has answered 400 for an empty body.
+fn sqlBody(ctx: *Context) !?[]const u8 {
+    const sql = std.mem.trim(u8, ctx.body(), " \t\r\n");
+    if (sql.len > 0) return sql;
+    try ctx.ERROR(400, "send the SQL as the request body");
+    return null;
 }
 
 /// Whether the request may reach the database. Answers it when not.
@@ -150,12 +171,12 @@ fn admit(ctx: *Context) !bool {
 }
 
 /// Answers what it can at once, and hands `sql` to a query worker.
-fn deferQuery(ctx: *Context, sql: []const u8) !void {
+fn deferQuery(ctx: *Context, sql: []const u8, explain: bool) !void {
     if (!try admit(ctx)) return;
     const owned = try state.gpa.dupe(u8, sql);
     errdefer state.gpa.free(owned);
     const reply = try ctx.deferReply();
-    state.queries.submit(.{ .reply = reply, .sql = owned }) catch {
+    state.queries.submit(.{ .reply = reply, .sql = owned, .explain = explain }) catch {
         state.gpa.free(owned);
         reply.send(503, "text/plain; charset=utf-8", "too many queries are waiting; try again shortly");
     };
@@ -167,6 +188,8 @@ fn runQuery(job: Job) void {
     defer arena.deinit();
     const answer = query.run(state.db, arena.allocator(), job.sql, .{
         .statement_timeout_ms = state.settings.statement_timeout_ms,
+        .read_only = state.settings.read_only,
+        .explain = job.explain,
     }) catch |err| {
         std.log.err("query: {any}", .{err});
         return job.reply.send(500, "text/plain; charset=utf-8", "the database could not be reached");

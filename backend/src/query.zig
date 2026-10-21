@@ -6,8 +6,9 @@
 //! return binary that pg.zig can decode only for the types it knows.
 //!
 //! A success is `{"columns": [{"name", "type", "oid"}], "rows": [[...]],
-//! "command": "SELECT 2", "truncated": false}`, for the last statement. A
-//! failure is Postgres's error as `{"code", "severity", "message", ...}`.
+//! "command": "SELECT 2", "truncated": false}`, for the last statement, or
+//! for `explain` the plan as `{"lines": ["..."]}`. A failure is Postgres's
+//! error as `{"code", "severity", "message", ...}`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const pg = @import("pg_orm").pg;
@@ -17,6 +18,13 @@ pub const Options = struct {
     statement_timeout_ms: u32,
     /// Rows past this are read and dropped, and `truncated` is set.
     max_rows: usize = 1000,
+    /// Transactions are read-only unless the SQL itself says otherwise. A
+    /// guard against mistakes, not a boundary: the SQL can turn it off.
+    /// Only the role in `DATABASE_URL` can enforce read-only.
+    read_only: bool = false,
+    /// Runs `EXPLAIN (ANALYZE)` on the SQL, in a transaction that is rolled
+    /// back, so explaining a `DELETE` deletes nothing.
+    explain: bool = false,
 };
 
 pub const Answer = struct {
@@ -45,18 +53,30 @@ pub fn run(pool: *pg.Pool, arena: Allocator, sql: []const u8, options: Options) 
     // converts.
     try conn.execIgnoringState(try std.fmt.bufPrint(&session_buf,
         \\SET statement_timeout = {d}; SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD';
-        \\SET IntervalStyle = 'iso_8601'; SET bytea_output = 'hex'
-    , .{options.statement_timeout_ms}));
+        \\SET IntervalStyle = 'iso_8601'; SET bytea_output = 'hex';
+        \\SET default_transaction_read_only = {s}
+    , .{ options.statement_timeout_ms, if (options.read_only) "on" else "off" }));
 
-    try sendQuery(conn, sql);
-    return collect(conn, arena, options.max_rows);
+    if (!options.explain) {
+        try sendQuery(conn, "", sql);
+        const ran = try collect(conn, arena, options.max_rows);
+        return .{ .status = ran.status, .body = try resultJson(arena, ran) };
+    }
+    try conn.execIgnoringState("BEGIN");
+    try sendQuery(conn, "EXPLAIN (ANALYZE) ", sql);
+    const ran = try collect(conn, arena, options.max_rows);
+    // Also ends a transaction the explained statement aborted.
+    try conn.execIgnoringState("ROLLBACK");
+    return .{ .status = ran.status, .body = try linesJson(arena, ran) };
 }
 
-fn sendQuery(conn: *pg.Conn, sql: []const u8) !void {
+/// Sends `prefix` and `sql` as one Query message.
+fn sendQuery(conn: *pg.Conn, prefix: []const u8, sql: []const u8) !void {
     var head: [5]u8 = undefined;
     head[0] = 'Q';
-    std.mem.writeInt(u32, head[1..5], @intCast(4 + sql.len + 1), .big);
+    std.mem.writeInt(u32, head[1..5], @intCast(4 + prefix.len + sql.len + 1), .big);
     try conn.write(&head);
+    try conn.write(prefix);
     try conn.write(sql);
     try conn.write(&.{0});
 }
@@ -73,20 +93,28 @@ const Statement = struct {
     truncated: bool = false,
 };
 
+/// What a query string came to: the last statement, or the error.
+const Ran = struct {
+    status: u16 = 200,
+    /// Set on an error, and then the answer.
+    error_json: ?[]const u8 = null,
+    last: Statement = .{},
+    command: []const u8 = "",
+};
+
 /// Reads every message up to ReadyForQuery, keeping the last statement's
 /// rows, or the error. Postgres stops at an error, so there is at most one.
-fn collect(conn: *pg.Conn, arena: Allocator, max_rows: usize) !Answer {
+fn collect(conn: *pg.Conn, arena: Allocator, max_rows: usize) !Ran {
+    var ran: Ran = .{};
     var current: ?Statement = null;
-    var last: ?Statement = null;
-    var command: []const u8 = "";
-    var failure: ?Answer = null;
 
     while (true) {
         const msg = conn.read() catch |err| switch (err) {
             // Postgres still sends ReadyForQuery after an error.
             error.PG => {
                 const pg_err = conn.err.?;
-                failure = .{ .status = statusFor(pg_err.code), .body = try errorJson(arena, pg_err) };
+                ran.status = statusFor(pg_err.code);
+                ran.error_json = try errorJson(arena, pg_err);
                 continue;
             },
             else => return err,
@@ -102,8 +130,8 @@ fn collect(conn: *pg.Conn, arena: Allocator, max_rows: usize) !Answer {
             },
             // CommandComplete, and an empty query: a statement ended.
             'C', 'I' => {
-                command = if (msg.type == 'C') try arena.dupe(u8, std.mem.sliceTo(msg.data, 0)) else "";
-                last = current;
+                ran.command = if (msg.type == 'C') try arena.dupe(u8, std.mem.sliceTo(msg.data, 0)) else "";
+                ran.last = current orelse .{};
                 current = null;
             },
             // COPY FROM STDIN would wait for data this endpoint has no way
@@ -115,8 +143,7 @@ fn collect(conn: *pg.Conn, arena: Allocator, max_rows: usize) !Answer {
         }
     }
 
-    if (failure) |answer| return answer;
-    return .{ .status = 200, .body = try resultJson(arena, last orelse .{}, command) };
+    return ran;
 }
 
 fn copyFail(conn: *pg.Conn, reason: []const u8) !void {
@@ -261,7 +288,9 @@ fn typeName(oid: i32) []const u8 {
     };
 }
 
-fn resultJson(arena: Allocator, statement: Statement, command: []const u8) ![]const u8 {
+fn resultJson(arena: Allocator, ran: Ran) ![]const u8 {
+    if (ran.error_json) |body| return body;
+    const statement = ran.last;
     var out: std.Io.Writer.Allocating = .init(arena);
     const w = &out.writer;
     try w.writeAll("{\"columns\":[");
@@ -282,9 +311,19 @@ fn resultJson(arena: Allocator, statement: Statement, command: []const u8) ![]co
         try w.writeByte(']');
     }
     try w.writeAll("],\"command\":");
-    try std.json.Stringify.encodeJsonString(command, .{}, w);
+    try std.json.Stringify.encodeJsonString(ran.command, .{}, w);
     try w.print(",\"truncated\":{}}}", .{statement.truncated});
     return out.written();
+}
+
+/// EXPLAIN's one-column rows as `{"lines": [...]}`.
+fn linesJson(arena: Allocator, ran: Ran) ![]const u8 {
+    if (ran.error_json) |body| return body;
+    var lines: std.ArrayList([]const u8) = .empty;
+    for (ran.last.rows.items) |row| {
+        if (row.len > 0) if (row[0]) |line| try lines.append(arena, line);
+    }
+    return std.json.Stringify.valueAlloc(arena, .{ .lines = lines.items }, .{});
 }
 
 /// One value, from Postgres's text form, as the frontend reads it:

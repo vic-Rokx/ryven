@@ -100,8 +100,17 @@ assembler-backend does. `.env.example` lists every setting.
     timeout too).
   - A connection left in a transaction is replaced by the pool. `COPY FROM
     STDIN` is answered with CopyFail.
-- `app.zig`: the routes, on `reverb.Workers` behind `ctx.deferReply()`,
-  with one worker per pooled connection. `admit` gates every data route:
+  - `explain` sends `EXPLAIN (ANALYZE) <sql>` between `BEGIN` and
+    `ROLLBACK`, and answers `{"lines": [...]}`.
+  - `READ_ONLY=1` sets `default_transaction_read_only`. That guards
+    against mistakes, but SQL can turn it off; the role in `DATABASE_URL`
+    is the real boundary.
+- `app.zig`: the routes are `GET /`, `GET /sql_schemas`,
+  `GET /dashboard/overview`, `POST /sql_raw` (the body is the SQL) and
+  `POST /sql_explain` (the body is the SQL, **without** `EXPLAIN`; the
+  frontend's `SqlPanel` still prepends it, which step 4 fixes). They run
+  on `reverb.Workers` behind `ctx.deferReply()`, one worker per pooled
+  connection. `admit` gates every data route:
   - with sign-in on: a KeyStone session whose email is still on
     `ALLOWED_EMAILS`, and a matching `Origin` when one is sent;
   - with sign-in off: `Origin` must equal `ALLOWED_ORIGIN`, because a
@@ -230,9 +239,8 @@ files.
 1. ~~Pick the design and where the backend lives.~~ Done; see "Decided".
 2. ~~Backend skeleton: settings, CORS, one pool, the catalog routes on
    workers, tests against the 54329 container.~~ Done; see "`backend/`".
-3. `/sql_raw` and `/sql_explain` behind sign-in plus an allow-list, with a
-   statement timeout and an optional read-only mode. Tests cover the
-   refusals.
+3. ~~`/sql_raw` and `/sql_explain` behind the gate, with a statement
+   timeout and an optional read-only mode.~~ Done.
 4. Frontend:
    - every fetch through `backend.url()`;
    - pins by URL;

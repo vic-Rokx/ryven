@@ -25,6 +25,10 @@ pool_size: u16 = 4,
 query_queue: u16 = 32,
 /// Postgres cancels any statement that runs longer than this.
 statement_timeout_ms: u32 = 30_000,
+/// Makes transactions read-only by default. This guards against mistakes,
+/// but SQL can turn it off again; to enforce read-only, connect as a role
+/// that may only `SELECT`.
+read_only: bool = false,
 /// Google sign-in is on when the client id, its secret and
 /// `session_secret` are all set (`signInConfigured`). The client is the
 /// one the frontend's KeyStone names.
@@ -64,6 +68,7 @@ pub fn fromEnv(env: *const Environ.Map) !Settings {
     if (env.get("STATEMENT_TIMEOUT_MS")) |ms| {
         settings.statement_timeout_ms = std.fmt.parseInt(u32, ms, 10) catch return error.InvalidStatementTimeout;
     }
+    if (env.get("READ_ONLY")) |flag| settings.read_only = std.mem.eql(u8, flag, "1") or std.mem.eql(u8, flag, "true");
     if (env.get("GOOGLE_CLIENT_ID")) |id| settings.google_client_id = id;
     if (env.get("GOOGLE_CLIENT_SECRET")) |secret| settings.google_client_secret = secret;
     if (env.get("OAUTH_REDIRECT_URI")) |uri| settings.oauth_redirect_uri = uri;
@@ -176,6 +181,7 @@ test "reads overrides from the environment" {
     try env.put("ALLOWED_ORIGIN", "https://ryven.example");
     try env.put("DATABASE_URL", "postgres://u:p@db:5432/app");
     try env.put("STATEMENT_TIMEOUT_MS", "5000");
+    try env.put("READ_ONLY", "1");
 
     const settings = try fromEnv(&env);
     try std.testing.expectEqualStrings("0.0.0.0", settings.host);
@@ -183,6 +189,7 @@ test "reads overrides from the environment" {
     try std.testing.expectEqualStrings("https://ryven.example", settings.allowed_origin);
     try std.testing.expectEqualStrings("postgres://u:p@db:5432/app", settings.database_url.?);
     try std.testing.expectEqual(@as(u32, 5000), settings.statement_timeout_ms);
+    try std.testing.expect(settings.read_only);
 }
 
 test "rejects a port that is not a u16" {
