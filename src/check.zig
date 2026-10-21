@@ -7,7 +7,7 @@ const std = @import("std");
 
 const files = .{
     @import("routes/Page.zig"),
-    @import("routes/acorn/Chartpanel.zig"),
+    @import("routes/acorn/ChartPanel.zig"),
     @import("routes/acorn/Dashboard.zig"),
     @import("routes/acorn/Database.zig"),
     @import("routes/acorn/DeSe_rializer.zig"),
@@ -35,7 +35,7 @@ const files = .{
     @import("routes/error/ReplayStore.zig"),
     @import("routes/profiles/Page.zig"),
     @import("routes/ryven/BoundedArray.zig"),
-    @import("routes/ryven/Headerseditor.zig"),
+    @import("routes/ryven/HeadersEditor.zig"),
     @import("routes/ryven/HistoryPanel.zig"),
     @import("routes/ryven/JsonEditor.zig"),
     @import("routes/ryven/RequestStore.zig"),
