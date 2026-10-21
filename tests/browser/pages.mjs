@@ -240,6 +240,21 @@ try {
   if (kept.rows[0][0] !== 2) fail(`explaining the DELETE deleted rows: ${JSON.stringify(kept)}`);
   for (const p of [...new Set(problems)]) fail(p);
 
+  // /database opens on the table it remembers, or on the first one when
+  // that is gone. It once assumed a `users` table, which most databases
+  // lack.
+  for (const [remembered, wanted] of [["ryven_browser", ["first", "never"]], ["ryven_gone", ["Page 1 of"]]]) {
+    console.log(`── /database, remembering ${remembered}`);
+    problems.length = 0;
+    await evaluate(`localStorage.setItem("ryven.current_selected_table", ${JSON.stringify(remembered)})`);
+    await send("Page.navigate", { url: site + "/database" });
+    await sleep(1500);
+    await expectText(wanted);
+    const text = await pageText();
+    if (text.includes("does not exist")) fail(`/database queried a missing table: ${text.slice(0, 300)}`);
+    for (const p of [...new Set(problems)]) fail(p);
+  }
+
   // A page from another origin cannot reach the database, even though the
   // backend listens on loopback and needs no sign-in.
   console.log("── a foreign page");

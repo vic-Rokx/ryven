@@ -61,7 +61,8 @@ var rows: Vapor.Array(DynamicRow) = undefined;
 var sheet: Sheet = .{ .content = AddRowEditor, .size = 512 };
 var column_editor: Sheet = .{ .content = ColumnEditor, .size = 512 };
 var date_picker: DatePicker = undefined;
-var current_table_name: []const u8 = "users"; // default fallback
+/// Empty until the schema arrives, when there are no tables.
+var current_table_name: []const u8 = "";
 
 var filter_columns: Select([]const u8) = undefined;
 
@@ -124,7 +125,7 @@ pub fn init() void {
 
     editor_arena = std.heap.ArenaAllocator.init(Vapor.arena(.persist));
 
-    current_table_name = Vapor.lib.getStore([]const u8, "ryven.current_selected_table") orelse "users";
+    current_table_name = Vapor.lib.getStore([]const u8, "ryven.current_selected_table") orelse "";
     std.log.info("current_table_name: {s}", .{current_table_name});
 
     search_select_columns = .init("Select Column", &.{});
@@ -684,6 +685,7 @@ fn refresh() void {
 
 var table_fetch: ?*Vapor.Fetch.Request = null;
 fn fetchTable(table_name: []const u8) void {
+    if (table_name.len == 0) return;
     table_fetch = fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
@@ -900,10 +902,15 @@ fn handleSchemaSuccess(resp: Vapor.Fetch.Response) void {
             }
         }
     }
+    // The remembered table may be gone, or belong to another database.
+    if (!sc.contains(current_table_name)) {
+        current_table_name = if (names.items.len > 0) names.items[0] else "";
+    }
     select_table.reset(names.items);
     select_table.default(current_table_name);
 
     schemas = sc;
+    fetchTable(current_table_name);
 }
 
 // ============================================================================
@@ -1093,9 +1100,8 @@ fn onFilterTrigger() void {
     filtering = !filtering;
 }
 
-/// Mount hook — triggers the initial data fetch when the page loads.
+/// Mount hook — fetches the schema, and then the current table's rows.
 fn mount() void {
-    fetchTable(current_table_name);
     fetchSchemas();
 }
 
@@ -1241,7 +1247,6 @@ pub fn render() void {
             table.render();
         }
     });
-    // Vapor.onMount(mount, .{});
     sheet.render();
     column_editor.render();
 }
