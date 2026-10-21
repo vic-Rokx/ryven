@@ -38,15 +38,14 @@ database.
 
 - Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`).
 - Dependencies are pinned by URL and hash: vapor `v3.1.3`, vaporize
-  `42e0db0`, opaque-ui `9141e78`. To develop against a sibling checkout,
+  `42e0db0`, opaque-ui `27703c8`. To develop against a sibling checkout,
   swap one for `.{ .path = "../x" }` for a while, and never commit that.
-  - **opaque-ui `9141e78` panics on every page with a `DynamicTable`**
-    (`/tables`, `/database`, `/profiles`): `allocBindedCols` left the
-    elements undefined. The fix is opaque-ui `27703c8`, committed locally
-    on 2026-10-21 and **not pushed**. Once it is pushed, re-pin with
-    `zig fetch "git+https://github.com/senet-toolbox/opaque#<sha>"` and
-    write the url and hash in by hand. `zig fetch --save` over an
+  - To re-pin, run `zig fetch "git+https://github.com/senet-toolbox/opaque#<sha>"`
+    and write the url and hash in by hand. `zig fetch --save` over an
     existing `.path` dep writes the URL into `.path`.
+  - opaque-ui before `27703c8` panics on every page with a `DynamicTable`
+    (`/tables`, `/database`, `/profiles`): `allocBindedCols` left the
+    elements undefined.
 - Build options:
   - `-Dbackend_base_url` (default `http://localhost:8080`; empty means
     same-origin);
@@ -265,13 +264,12 @@ files.
    timeout and an optional read-only mode.~~ Done.
 4. ~~Frontend: every fetch through `backend.url()`, pins by URL, a
    Google-only login page, the dead `/api/users` / `/checkout` calls
-   dropped, a browser test.~~ Done, except re-pinning opaque-ui once
-   `27703c8` is pushed.
+   dropped, a browser test.~~ Done.
 5. Error tracking: schema and `/errors/*` on pg-orm, then a reporter (vapor
    and/or reverb) designed with the user.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
-   Done, except screenshots (they need the opaque-ui fix pinned) and a
-   first CI run (nothing is pushed). The files:
+   Done, except screenshots and a first CI run (ryven is not pushed).
+   The files:
    - `Dockerfile` builds the frontend (ReleaseSmall, `BACKEND_BASE_URL`
      and `GOOGLE_CLIENT_ID` build args) and serves it with nginx
      (`deploy/nginx.conf`: SPA fallback, `/bundle.min.js` from

@@ -16,8 +16,8 @@
             .hash = "vaporize-0.0.0-EPBNpxwSDQCgMMJFFgfKJlljRdxjxrG7FgxCxvwy4UvG",
         },
         .opaque_ui = .{
-            .url = "git+https://github.com/senet-toolbox/opaque#9141e788044ef351c8c9a2298ffd18f8e19bc17e",
-            .hash = "opaque_ui-0.0.0-UtoLhHKMFwA7yQyYhCF7F8haLwGL7oivVzqs1U6rJU9W",
+            .url = "git+https://github.com/senet-toolbox/opaque#27703c8754f7672d0993d6095a50e350226b00e2",
+            .hash = "opaque_ui-0.0.0-UtoLhASNFwDnSOy8KZn9YWFovYVoRLKIvyk5N39rHm6B",
         },
     },
     .paths = .{
