@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  ZIG_VERSION: 0.16.0
+  TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/ryven_test
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ryven_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      # pg.zig translates OpenSSL's headers.
+      - run: sudo apt-get install -y --no-install-recommends libssl-dev
+      - run: zig fmt --check src build.zig
+      - run: zig build
+      # The routes over a socket, against Postgres.
+      - run: zig build test --summary all
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - run: zig fmt --check build.zig
+      # Every route, including ones no page uses yet.
+      - run: zig build check
+      - run: zig build
+
+  end-to-end:
+    name: End to end (headless Chrome)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ryven_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: sudo apt-get install -y --no-install-recommends libssl-dev
+      - run: zig build
+      - run: zig build
+        working-directory: backend
+      - run: node tests/browser/pages.mjs
+
+  docker:
+    name: Docker (compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose build
+      - name: The stack answers
+        run: |
+          docker compose up -d
+          for i in $(seq 1 60); do curl -fs localhost:8080/ && break; sleep 1; done
+          curl -fs -H 'Origin: http://localhost:5173' --data 'SELECT 1' localhost:8080/sql_raw | grep -q '"rows":\[\[1\]\]'
+          curl -fs localhost:5173/database | grep -q '<title>Ryven</title>'
+          curl -fs -o /dev/null -w '%{content_type}\n' localhost:5173/zig-out/bin/vapor.wasm | grep -q application/wasm
+      - if: failure()
+        run: docker compose logs

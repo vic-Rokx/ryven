@@ -269,8 +269,22 @@ files.
    `27703c8` is pushed.
 5. Error tracking: schema and `/errors/*` on pg-orm, then a reporter (vapor
    and/or reverb) designed with the user.
-6. README with screenshots, `.env.example`, Dockerfile, a compose file for
-   "Postgres + ryven", CI, MIT license.
+6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
+   Done, except screenshots (they need the opaque-ui fix pinned) and a
+   first CI run (nothing is pushed). The files:
+   - `Dockerfile` builds the frontend (ReleaseSmall, `BACKEND_BASE_URL`
+     and `GOOGLE_CLIENT_ID` build args) and serves it with nginx
+     (`deploy/nginx.conf`: SPA fallback, `/bundle.min.js` from
+     `zig-out/bin`);
+   - `backend/Dockerfile` builds the backend (ReleaseSafe);
+   - `compose.yml` runs Postgres 17, the backend and the frontend, with
+     ports on `127.0.0.1` only and sign-in off through
+     `ALLOW_ANY_HOST_WITHOUT_SIGN_IN=1`;
+   - `scripts/serve.mjs` is the dev server on :5173. It serves only
+     `zig-out/bin/`, `assets/` and the shell, never the rest of the repo.
+   - `.github/workflows/ci.yml` has backend tests on a `postgres:17`
+     service, a frontend check, `tests/browser/pages.mjs`, and
+     `docker compose` up with curl checks.
 
 ## Rules (from the user, carried over)
 

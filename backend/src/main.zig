@@ -25,7 +25,7 @@ pub fn main(init: std.process.Init) !void {
         std.log.err("refusing to start: {s}", .{switch (err) {
             error.DatabaseUrlMissing => "set DATABASE_URL to the Postgres to show",
             error.AllowedEmailsMissing => "set ALLOWED_EMAILS, or any Google account could sign in",
-            error.SignInRequiredOffLoopback => "HOST is not loopback, so sign-in must be on (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET)",
+            error.SignInRequiredOffLoopback => "HOST is not loopback, so sign-in must be on (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET), or ALLOW_ANY_HOST_WITHOUT_SIGN_IN=1 where only this machine can reach the port",
         }});
         return err;
     };
@@ -53,7 +53,7 @@ pub fn main(init: std.process.Init) !void {
         settings.host,
         settings.port,
         settings.allowed_origin,
-        if (settings.signInConfigured()) "on" else "off (loopback only)",
+        if (settings.signInConfigured()) "on" else if (settings.allow_any_host_without_sign_in) "off (ALLOW_ANY_HOST_WITHOUT_SIGN_IN)" else "off (loopback only)",
     });
     try server.listen();
 }

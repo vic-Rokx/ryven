@@ -60,6 +60,9 @@ await new Promise((r, j) => server.listen(5173, "localhost", r).on("error", j));
 
 // ── the backend ─────────────────────────────────────────────────────────────
 
+// A backend left running on the port answered in this one's place once
+// (a second one started beside it), so refuse to run with one there.
+if (await fetch(api).then(() => true, () => false)) throw new Error(`something already answers on ${api}; stop it first`);
 const backendExe = join(root, "backend/zig-out/bin/ryven-backend");
 if (!existsSync(backendExe)) throw new Error(`no ${backendExe}; run \`zig build\` in backend/`);
 let backendLog = "";

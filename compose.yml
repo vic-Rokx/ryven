@@ -1,0 +1,41 @@
+# Postgres and ryven, to try the dashboard:
+#
+#   docker compose up --build
+#   open http://localhost:5173
+#
+# Both ports are published on this machine's loopback only: sign-in is
+# off here, so whoever reaches the backend can run SQL. To point ryven at
+# your own database, set DATABASE_URL on `backend` and drop `postgres`.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+    volumes:
+      - postgres:/var/lib/postgresql/data
+
+  backend:
+    build: backend
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres
+      ALLOWED_ORIGIN: http://localhost:5173
+      ALLOW_ANY_HOST_WITHOUT_SIGN_IN: "1"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres:

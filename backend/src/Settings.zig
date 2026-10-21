@@ -10,8 +10,12 @@ const Settings = @This();
 
 /// Loopback by default: the dashboard runs whatever SQL it is sent, so
 /// exposing it is a deliberate choice (`HOST=0.0.0.0`), and one `check`
-/// allows only with sign-in on.
+/// allows only with sign-in on, or with `allow_any_host_without_sign_in`.
 host: []const u8 = "127.0.0.1",
+/// Lets sign-in be off on a host that is not loopback. For a container,
+/// which must listen on 0.0.0.0 to be reached at all, when its port is
+/// published only on the machine's loopback (`127.0.0.1:8080:8080`).
+allow_any_host_without_sign_in: bool = false,
 port: u16 = 8080,
 /// The frontend's origin. Requests carry credentials, so CORS cannot use
 /// `*` and must name the origin exactly. 5173 is metal's dev server.
@@ -58,6 +62,7 @@ cookie_same_site: Cookie.SameSite = .lax,
 pub fn fromEnv(env: *const Environ.Map) !Settings {
     var settings: Settings = .{};
     if (env.get("HOST")) |host| settings.host = host;
+    if (env.get("ALLOW_ANY_HOST_WITHOUT_SIGN_IN")) |flag| settings.allow_any_host_without_sign_in = std.mem.eql(u8, flag, "1") or std.mem.eql(u8, flag, "true");
     if (env.get("PORT")) |port| {
         settings.port = std.fmt.parseInt(u16, port, 10) catch return error.InvalidPort;
     }
@@ -93,7 +98,7 @@ pub fn check(settings: *const Settings) !void {
     if (settings.signInConfigured()) {
         // Otherwise any Google account could sign in.
         if (!settings.anyAllowedEmail()) return error.AllowedEmailsMissing;
-    } else if (!isLoopback(settings.host)) {
+    } else if (!isLoopback(settings.host) and !settings.allow_any_host_without_sign_in) {
         // Without sign-in, whoever reaches the port runs SQL.
         return error.SignInRequiredOffLoopback;
     }
@@ -223,6 +228,9 @@ test "check refuses no database, sign-in for anyone, and an open port without si
 
     settings.host = "0.0.0.0";
     try std.testing.expectError(error.SignInRequiredOffLoopback, settings.check());
+    settings.allow_any_host_without_sign_in = true;
+    try settings.check();
+    settings.allow_any_host_without_sign_in = false;
 
     settings.google_client_id = "id";
     settings.google_client_secret = "secret";
