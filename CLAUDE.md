@@ -72,6 +72,46 @@ database.
 
 ## The backend
 
+### `backend/` (this repo)
+
+A Zig package of its own: `cd backend && zig build test`. It pins reverb
+`7862f54`, reverb-auth `83a8e05` and pg-orm `0d83ad8` by URL, as
+assembler-backend does. `.env.example` lists every setting.
+
+- `Settings.zig`: the environment and `.env`. `check` refuses to start with
+  no `DATABASE_URL`, with sign-in on and no `ALLOWED_EMAILS`, or with
+  sign-in off on a host that is not loopback.
+- `query.zig`: runs SQL text over Postgres's **simple query protocol**
+  (pg.zig's `Conn.write` and `Conn.read`), not prepared statements. The
+  text may hold several statements, and every value arrives as text; the
+  prepared path returns binary that pg.zig decodes only for types it knows.
+  - Before each query: `DISCARD ALL`, then `SET statement_timeout`,
+    `TimeZone = 'UTC'`, `DateStyle = 'ISO, YMD'`, `IntervalStyle =
+    'iso_8601'`. Nothing one query sets reaches the next on a pooled
+    connection. pg.zig has no client-side timeout (its `startFlow` timeout
+    is a stub), so `statement_timeout` is the only one.
+  - The answer is the frontend's shape plus two fields:
+    `{"columns":[{name,type,oid}],"rows":[[...]],"command":"SELECT 2","truncated":false}`.
+    It describes the last statement. Timestamps are Unix seconds in a
+    string, bytea is base64, and NaN/Infinity are strings. Rows past
+    `max_rows` (1000) are dropped and flagged.
+  - Errors are Postgres's fields as JSON. 23505 → 409, other class 23 →
+    422, classes 08/53/58/XX → 500, anything else → 400 (a statement
+    timeout too).
+  - A connection left in a transaction is replaced by the pool. `COPY FROM
+    STDIN` is answered with CopyFail.
+- `app.zig`: the routes, on `reverb.Workers` behind `ctx.deferReply()`,
+  with one worker per pooled connection. `admit` gates every data route:
+  - with sign-in on: a KeyStone session whose email is still on
+    `ALLOWED_EMAILS`, and a matching `Origin` when one is sent;
+  - with sign-in off: `Origin` must equal `ALLOWED_ORIGIN`, because a
+    cross-origin text POST needs no preflight.
+  - `onSignIn` refuses unverified or unlisted Google accounts.
+- `catalog.zig`: the `/sql_schemas` and `/dashboard/overview` SQL.
+- `tests.zig` uses `TEST_DATABASE_URL`, defaulting to the 54329
+  container's `assembler_test`. It creates and drops `ryven_probe` there,
+  and skips when no database answers.
+
 ### The old backend (`../ryven-backend`, reference only)
 
 - It is **not a git repository**; leave it as it is. It has a `.env`: never
@@ -188,11 +228,8 @@ files.
 ## The plan
 
 1. ~~Pick the design and where the backend lives.~~ Done; see "Decided".
-2. Backend skeleton in `backend/` on reverb `7862f54` and pg-orm `0d83ad8`:
-   - `Settings.zig`, `GET /`, CORS;
-   - `DATABASE_URL` to one pool;
-   - the catalog routes (`/dashboard/overview`, `/sql_schemas`) on workers;
-   - `zig build test` against the 54329 container.
+2. ~~Backend skeleton: settings, CORS, one pool, the catalog routes on
+   workers, tests against the 54329 container.~~ Done; see "`backend/`".
 3. `/sql_raw` and `/sql_explain` behind sign-in plus an allow-list, with a
    statement timeout and an optional read-only mode. Tests cover the
    refusals.

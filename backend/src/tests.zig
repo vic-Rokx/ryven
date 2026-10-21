@@ -1,0 +1,523 @@
+//! The real routes on a real server, on an ephemeral port, driven over a
+//! socket, against a real Postgres. Handler logic that needs neither is
+//! tested next to it.
+const std = @import("std");
+const testing = std.testing;
+const app = @import("app.zig");
+const Settings = @import("Settings.zig");
+const query = @import("query.zig");
+const pg = @import("pg_orm").pg;
+const JWT = @import("reverb_auth").JWT;
+const KeyStone = @import("reverb_auth").KeyStone;
+
+const origin = "http://frontend.test";
+
+/// assembler-backend's development container; see CLAUDE.md.
+const default_test_database_url = "postgres://postgres:postgres@127.0.0.1:54329/assembler_test";
+
+/// A pool on `TEST_DATABASE_URL`, with one table of ryven's own in it.
+const TestDb = struct {
+    pool: *pg.Pool,
+
+    fn open() !TestDb {
+        var env = try testing.environ.createMap(testing.allocator);
+        defer env.deinit();
+        const uri = try std.Uri.parse(env.get("TEST_DATABASE_URL") orelse default_test_database_url);
+        // Probed first: pg logs a refused connection as an error, which
+        // fails the test it was meant to skip.
+        var host_buf: [std.Io.net.HostName.max_len]u8 = undefined;
+        const host = try uri.getHost(&host_buf);
+        const address = try std.Io.net.IpAddress.parse(host.bytes, uri.port orelse 5432);
+        const probe = address.connect(testing.io, .{ .mode = .stream }) catch |err| {
+            std.debug.print("skipped: no test database at {s}:{d} ({any}); see CLAUDE.md\n", .{ host.bytes, uri.port orelse 5432, err });
+            return error.SkipZigTest;
+        };
+        probe.close(testing.io);
+        // Two, so a test can hold one connection and query on the other.
+        const pool = try pg.Pool.initUri(testing.io, testing.allocator, uri, .{ .size = 2 });
+        errdefer pool.deinit();
+        _ = try pool.exec("DROP TABLE IF EXISTS ryven_probe", .{});
+        _ = try pool.exec(
+            \\CREATE TABLE ryven_probe (
+            \\  id bigserial PRIMARY KEY,
+            \\  label text NOT NULL UNIQUE,
+            \\  note text
+            \\)
+        , .{});
+        _ = try pool.exec("INSERT INTO ryven_probe (label) VALUES ('a'), ('b'), ('c')", .{});
+        return .{ .pool = pool };
+    }
+
+    fn close(db: TestDb) void {
+        _ = db.pool.exec("DROP TABLE IF EXISTS ryven_probe", .{}) catch {};
+        db.pool.deinit();
+    }
+
+    /// Runs `sql` as the routes do. Caller frees with `Ran.deinit`.
+    fn run(db: TestDb, sql: []const u8, options: query.Options) !Ran {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        errdefer arena.deinit();
+        const answer = try query.run(db.pool, arena.allocator(), sql, options);
+        return .{ .arena = arena, .status = answer.status, .body = answer.body };
+    }
+};
+
+const Ran = struct {
+    arena: std.heap.ArenaAllocator,
+    status: u16,
+    body: []const u8,
+
+    fn deinit(r: *Ran) void {
+        r.arena.deinit();
+    }
+
+    fn json(r: *Ran) !std.json.Value {
+        return std.json.parseFromSliceLeaky(std.json.Value, r.arena.allocator(), r.body, .{});
+    }
+};
+
+const quick: query.Options = .{ .statement_timeout_ms = 5_000 };
+
+const Harness = struct {
+    arena: std.heap.ArenaAllocator,
+    server: app.Server,
+    thread: std.Thread,
+    port: u16,
+
+    /// Binds before the loop starts, so the port is connectable as soon as
+    /// this returns. `h` must not move while the server runs.
+    fn start(h: *Harness, db: TestDb, settings: Settings) !void {
+        h.arena = .init(testing.allocator);
+        errdefer h.arena.deinit();
+        try h.server.new(.{ .port = 0 }, h.arena.allocator());
+        errdefer h.server.deinit();
+        // Leak-checks every reply.
+        h.server.reply_allocator = testing.allocator;
+        try app.register(&h.server, settings, testing.io, testing.allocator, db.pool);
+        errdefer app.deinit();
+        try h.server.bindListener();
+        h.port = try h.server.boundPort();
+        h.thread = try std.Thread.spawn(.{}, serve, .{&h.server});
+    }
+
+    fn serve(server: *app.Server) void {
+        server.listen() catch |err| std.debug.print("test server stopped: {any}\n", .{err});
+    }
+
+    fn stop(h: *Harness) void {
+        h.server.stop();
+        h.thread.join();
+        app.deinit();
+        h.server.deinit();
+        h.arena.deinit();
+    }
+
+    /// `headers` are extra header lines, each ending in CRLF.
+    fn get(h: *Harness, path: []const u8, headers: []const u8) !Response {
+        const request = try std.fmt.allocPrint(testing.allocator, "GET {s} HTTP/1.1\r\nHost: x\r\n{s}\r\n", .{ path, headers });
+        defer testing.allocator.free(request);
+
+        const io = testing.io;
+        const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(h.port) };
+        const stream = try address.connect(io, .{ .mode = .stream });
+        defer stream.close(io);
+        var write_buf: [1024]u8 = undefined;
+        var writer = stream.writer(io, &write_buf);
+        try writer.interface.writeAll(request);
+        try writer.interface.flush();
+        return receive(stream);
+    }
+};
+
+/// Reads one response, framed by its Content-Length. Caller frees with
+/// `Response.deinit`.
+fn receive(stream: std.Io.net.Stream) !Response {
+    var read_buf: [64 * 1024]u8 = undefined;
+    var reader = stream.reader(testing.io, &read_buf);
+    var head: std.ArrayList(u8) = .empty;
+    defer head.deinit(testing.allocator);
+    while (!std.mem.endsWith(u8, head.items, "\r\n\r\n")) {
+        try head.append(testing.allocator, try reader.interface.takeByte());
+    }
+
+    const length_header = "Content-Length: ";
+    const at = std.mem.indexOf(u8, head.items, length_header) orelse return error.NoContentLength;
+    const length_end = std.mem.indexOfPos(u8, head.items, at, "\r\n").?;
+    const length = try std.fmt.parseInt(usize, head.items[at + length_header.len .. length_end], 10);
+    return .{
+        .head = try head.toOwnedSlice(testing.allocator),
+        .body = try reader.interface.readAlloc(testing.allocator, length),
+    };
+}
+
+const Response = struct {
+    head: []u8,
+    body: []u8,
+
+    fn deinit(r: Response) void {
+        testing.allocator.free(r.head);
+        testing.allocator.free(r.body);
+    }
+
+    fn expectStatus(r: Response, comptime status: []const u8) !void {
+        if (!std.mem.startsWith(u8, r.head, "HTTP/1.1 " ++ status)) {
+            std.debug.print("expected {s}, got:\n{s}{s}\n", .{ status, r.head, r.body });
+            return error.UnexpectedStatus;
+        }
+    }
+
+    fn hasHeader(r: Response, comptime line: []const u8) bool {
+        return std.mem.indexOf(u8, r.head, line ++ "\r\n") != null;
+    }
+};
+
+const from_frontend = "Origin: " ++ origin ++ "\r\n";
+const session_secret = "0123456789abcdef0123456789abcdef";
+
+const open_settings: Settings = .{ .allowed_origin = origin, .database_url = "unused" };
+
+/// Sign-in on, for ada only. Nothing here calls Google: the tests mint
+/// sessions themselves.
+const sign_in_settings: Settings = .{
+    .allowed_origin = origin,
+    .database_url = "unused",
+    .google_client_id = "test-client",
+    .google_client_secret = "test-secret",
+    .session_secret = session_secret,
+    .allowed_emails = "ada@example.com",
+};
+
+/// A `Cookie:` header line carrying a session for `email`, signed with
+/// `secret`. Caller frees.
+fn sessionCookie(email: []const u8, secret: []const u8) ![]u8 {
+    const now = std.Io.Timestamp.now(testing.io, .real).toSeconds();
+    const token = try JWT.encode(testing.allocator, .{ .alg = .HS256, .typ = "JWT" }, .{
+        .sub = "1",
+        .email = email,
+        .name = "Someone",
+        .iat = now,
+        .exp = now + 3600,
+    }, .{ .secret = secret });
+    defer testing.allocator.free(token);
+    return std.fmt.allocPrint(testing.allocator, "Cookie: keystone_session_token={s}\r\n", .{token});
+}
+
+/// The names in a `{"columns": [...]}` answer's rows whose first column is
+/// `table`; for checking a catalog answer mentions ryven_probe.
+fn rowsFor(arena: std.mem.Allocator, body: []const u8, table: []const u8) ![]const std.json.Value {
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{});
+    var found: std.ArrayList(std.json.Value) = .empty;
+    for (parsed.object.get("rows").?.array.items) |row| {
+        if (std.mem.eql(u8, row.array.items[0].string, table)) try found.append(arena, row);
+    }
+    return found.items;
+}
+
+test "GET / answers SUCCESS with credentialed CORS for the configured origin" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const response = try h.get("/", from_frontend);
+    defer response.deinit();
+
+    try response.expectStatus("200");
+    try testing.expectEqualStrings("SUCCESS", response.body);
+    try testing.expect(response.hasHeader("Access-Control-Allow-Origin: " ++ origin));
+    try testing.expect(response.hasHeader("Access-Control-Allow-Credentials: true"));
+}
+
+test "the schema lists each column of each public table, in order" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const response = try h.get("/sql_schemas", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+    try testing.expect(response.hasHeader("Content-Type: application/json"));
+
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const rows = try rowsFor(arena.allocator(), response.body, "ryven_probe");
+    try testing.expectEqual(@as(usize, 3), rows.len);
+    const expected = [_][4][]const u8{
+        .{ "id", "bigint", "NO", "nextval('ryven_probe_id_seq'::regclass)" },
+        .{ "label", "text", "NO", "" },
+        .{ "note", "text", "YES", "" },
+    };
+    for (rows, expected) |row, want| {
+        try testing.expectEqualStrings(want[0], row.array.items[1].string);
+        try testing.expectEqualStrings(want[1], row.array.items[2].string);
+        try testing.expectEqualStrings(want[2], row.array.items[3].string);
+        switch (row.array.items[4]) {
+            .null => try testing.expectEqualStrings("", want[3]),
+            else => |default| try testing.expectEqualStrings(want[3], default.string),
+        }
+    }
+}
+
+test "the overview counts a table's columns, nullable columns and indexes" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const response = try h.get("/dashboard/overview", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const rows = try rowsFor(arena.allocator(), response.body, "ryven_probe");
+    try testing.expectEqual(@as(usize, 1), rows.len);
+    const row = rows[0].array.items;
+    // table_name, estimated_row_count, total_size, table_size, index_size,
+    // column_count, nullable_columns, index_count, fk_count
+    try testing.expectEqual(@as(i64, 3), row[5].integer);
+    try testing.expectEqual(@as(i64, 1), row[6].integer);
+    // The primary key's and the unique constraint's.
+    try testing.expectEqual(@as(i64, 2), row[7].integer);
+    try testing.expectEqual(std.json.Value.null, row[8]);
+    try testing.expect(row[2].integer > 0);
+}
+
+test "without sign-in, only the frontend's origin reaches the database" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    for ([_][]const u8{ "", "Origin: http://evil.test\r\n", "Origin: " ++ origin ++ ".evil.test\r\n" }) |headers| {
+        const response = try h.get("/sql_schemas", headers);
+        defer response.deinit();
+        try response.expectStatus("403");
+    }
+}
+
+test "with sign-in, the database takes a session for an address on the allow-list" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, sign_in_settings);
+    defer h.stop();
+
+    {
+        const response = try h.get("/sql_schemas", from_frontend);
+        defer response.deinit();
+        try response.expectStatus("401");
+    }
+    const ada = try sessionCookie("ada@example.com", session_secret);
+    defer testing.allocator.free(ada);
+    {
+        const headers = try std.mem.concat(testing.allocator, u8, &.{ from_frontend, ada });
+        defer testing.allocator.free(headers);
+        const response = try h.get("/sql_schemas", headers);
+        defer response.deinit();
+        try response.expectStatus("200");
+    }
+    {
+        // A same-origin GET carries no Origin.
+        const response = try h.get("/sql_schemas", ada);
+        defer response.deinit();
+        try response.expectStatus("200");
+    }
+    {
+        const headers = try std.mem.concat(testing.allocator, u8, &.{ "Origin: http://evil.test\r\n", ada });
+        defer testing.allocator.free(headers);
+        const response = try h.get("/sql_schemas", headers);
+        defer response.deinit();
+        try response.expectStatus("403");
+    }
+    {
+        // Signed by us, but for an address no longer on the list.
+        const eve = try sessionCookie("eve@example.com", session_secret);
+        defer testing.allocator.free(eve);
+        const response = try h.get("/sql_schemas", eve);
+        defer response.deinit();
+        try response.expectStatus("403");
+    }
+    {
+        const forged = try sessionCookie("ada@example.com", "not-the-session-secret-not-it-at-all");
+        defer testing.allocator.free(forged);
+        const response = try h.get("/sql_schemas", forged);
+        defer response.deinit();
+        try response.expectStatus("401");
+    }
+}
+
+test "the allow-list refuses a sign-in" {
+    // `onSignIn` reads the registered settings.
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, sign_in_settings);
+    defer h.stop();
+    const user: KeyStone.SignedIn = .{ .provider = .google, .subject = "42", .email = "ada@example.com", .email_verified = true };
+
+    const id = try app.onSignIn(testing.allocator, user);
+    defer testing.allocator.free(id);
+    try testing.expectEqualStrings("42", id);
+
+    var eve = user;
+    eve.email = "eve@example.com";
+    try testing.expectError(error.NotAllowed, app.onSignIn(testing.allocator, eve));
+    var unverified = user;
+    unverified.email_verified = false;
+    try testing.expectError(error.NotAllowed, app.onSignIn(testing.allocator, unverified));
+}
+
+test "values of every common type come back as the frontend reads them" {
+    const db = try TestDb.open();
+    defer db.close();
+    var ran = try db.run(
+        \\SELECT 1::int2 AS a, 2::int4, 3::int8, 1.5::float8, 'NaN'::float4, 12.50::numeric,
+        \\  true, NULL::text, 'say "hi"'::text, '{"k": [1]}'::jsonb,
+        \\  '1970-01-01 00:01:00+00'::timestamptz, '1970-01-02 00:00:00'::timestamp,
+        \\  '2026-10-21'::date, '1 day 2 hours'::interval, '\x48656c6c6f'::bytea,
+        \\  'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid, ARRAY[1, 2]
+    , quick);
+    defer ran.deinit();
+    try testing.expectEqual(@as(u16, 200), ran.status);
+    try testing.expect(std.mem.startsWith(u8, ran.body, "{\"columns\":[{\"name\":\"a\",\"type\":\"smallint\",\"oid\":21},"));
+    const row_start = std.mem.indexOf(u8, ran.body, "\"rows\":").?;
+    try testing.expectEqualStrings(
+        \\"rows":[[1,2,3,1.5,"NaN","12.50",true,null,"say \"hi\"",{"k": [1]},"60","86400","2026-10-21","P1DT2H","SGVsbG8=","a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11","{1,2}"]],"command":"SELECT 1","truncated":false}
+    , ran.body[row_start..]);
+}
+
+test "several statements answer with the last one" {
+    const db = try TestDb.open();
+    defer db.close();
+    {
+        var ran = try db.run("SELECT 1; UPDATE ryven_probe SET note = 'n' WHERE label = 'a'", quick);
+        defer ran.deinit();
+        try testing.expectEqualStrings(
+            \\{"columns":[],"rows":[],"command":"UPDATE 1","truncated":false}
+        , ran.body);
+    }
+    {
+        var ran = try db.run("UPDATE ryven_probe SET note = NULL; SELECT label FROM ryven_probe ORDER BY label", quick);
+        defer ran.deinit();
+        try testing.expectEqualStrings(
+            \\{"columns":[{"name":"label","type":"text","oid":25}],"rows":[["a"],["b"],["c"]],"command":"SELECT 3","truncated":false}
+        , ran.body);
+    }
+    {
+        var ran = try db.run("  ", quick);
+        defer ran.deinit();
+        try testing.expectEqualStrings(
+            \\{"columns":[],"rows":[],"command":"","truncated":false}
+        , ran.body);
+    }
+}
+
+test "a Postgres error answers with its fields and a status for its class" {
+    const db = try TestDb.open();
+    defer db.close();
+    {
+        var ran = try db.run("INSERT INTO ryven_probe (label) VALUES ('a')", quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 409), ran.status);
+        const err = (try ran.json()).object;
+        try testing.expectEqualStrings("23505", err.get("code").?.string);
+        try testing.expectEqualStrings("ERROR", err.get("severity").?.string);
+        try testing.expectEqualStrings("ryven_probe_label_key", err.get("constraint").?.string);
+    }
+    {
+        var ran = try db.run("INSERT INTO ryven_probe (note) VALUES ('x')", quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 422), ran.status);
+    }
+    {
+        var ran = try db.run("SELECT * FROM no_such_table", quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 400), ran.status);
+        const err = (try ran.json()).object;
+        try testing.expectEqualStrings("42P01", err.get("code").?.string);
+        try testing.expectEqualStrings("15", err.get("position").?.string);
+    }
+    {
+        // Postgres stops at the first error; the statement after it never runs.
+        var ran = try db.run("SELECT 1/0; DELETE FROM ryven_probe", quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 400), ran.status);
+        var count = try db.run("SELECT count(*) FROM ryven_probe", quick);
+        defer count.deinit();
+        try testing.expect(std.mem.indexOf(u8, count.body, "[[3]]") != null);
+    }
+    {
+        var ran = try db.run("SELECT 1\x00; DELETE FROM ryven_probe", quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 400), ran.status);
+    }
+}
+
+test "a statement over the timeout is cancelled" {
+    const db = try TestDb.open();
+    defer db.close();
+    var ran = try db.run("SELECT pg_sleep(5)", .{ .statement_timeout_ms = 100 });
+    defer ran.deinit();
+    try testing.expectEqual(@as(u16, 400), ran.status);
+    try testing.expectEqualStrings("57014", (try ran.json()).object.get("code").?.string);
+}
+
+test "rows past the limit are dropped and the answer says so" {
+    const db = try TestDb.open();
+    defer db.close();
+    var ran = try db.run("SELECT generate_series(1, 5)", .{ .statement_timeout_ms = 5_000, .max_rows = 2 });
+    defer ran.deinit();
+    try testing.expectEqualStrings(
+        \\{"columns":[{"name":"generate_series","type":"integer","oid":23}],"rows":[[1],[2]],"command":"SELECT 5","truncated":true}
+    , ran.body);
+}
+
+test "nothing a query sets on a pooled connection outlives it" {
+    const db = try TestDb.open();
+    defer db.close();
+    // The pool has two connections; four rounds reuse both.
+    for (0..4) |_| {
+        var ran = try db.run(
+            \\SET statement_timeout = 0; SET search_path = nowhere;
+            \\CREATE TEMP TABLE IF NOT EXISTS ryven_leak (x int); PREPARE ryven_leak AS SELECT 1
+        , quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 200), ran.status);
+
+        var check = try db.run("SHOW statement_timeout; SELECT current_setting('search_path')", quick);
+        defer check.deinit();
+        try testing.expect(std.mem.indexOf(u8, check.body, "[[\"\\\"$user\\\", public\"]]") != null);
+    }
+    for (0..4) |_| {
+        var ran = try db.run("SHOW statement_timeout", quick);
+        defer ran.deinit();
+        try testing.expect(std.mem.indexOf(u8, ran.body, "[[\"5s\"]]") != null);
+    }
+}
+
+test "an open transaction or a COPY does not break the next query" {
+    const db = try TestDb.open();
+    defer db.close();
+    {
+        var ran = try db.run("BEGIN; DELETE FROM ryven_probe", quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 200), ran.status);
+    }
+    {
+        var ran = try db.run("COPY ryven_probe (label) FROM STDIN", quick);
+        defer ran.deinit();
+        try testing.expectEqual(@as(u16, 400), ran.status);
+    }
+    for (0..3) |_| {
+        // The DELETE was never committed.
+        var ran = try db.run("SELECT count(*) FROM ryven_probe", quick);
+        defer ran.deinit();
+        try testing.expect(std.mem.indexOf(u8, ran.body, "[[3]]") != null);
+    }
+}

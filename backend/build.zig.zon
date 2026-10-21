@@ -1,0 +1,27 @@
+.{
+    .name = .ryven_backend,
+    .version = "0.0.0",
+    .fingerprint = 0x4748ceff474ce6b2, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .reverb = .{
+            .url = "git+https://github.com/senet-toolbox/reverb#7862f54f46acbefaaaee1fdcf71575a232c6fc55",
+            .hash = "reverb-0.0.0-Gtb4yRORDACUQO0xSc_6TUx5UtImaH1BZgV2o03hf6hB",
+        },
+        // Google sign-in and sessions. Pins the same reverb as above.
+        .reverb_auth = .{
+            .url = "git+https://github.com/senet-toolbox/reverb-auth#83a8e057cf2365d8772c67ec3c6c8c2d3b0ebcd3",
+            .hash = "reverb_auth-0.0.0-OWxcT5VcAQAKst7OvC_IaKbSE19enOiNsI1VD2XfhCkc",
+        },
+        // Its `pg` is the Postgres client.
+        .pg_orm = .{
+            .url = "git+https://github.com/senet-toolbox/pg-orm#0d83ad8c4f71e68fbb149f3e4ee1a6a8342b7e1a",
+            .hash = "pg_orm-0.0.0-DZids0duBABE4knJfJilUOXe1pr6cHNODYGNwgnzRVq1",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}
