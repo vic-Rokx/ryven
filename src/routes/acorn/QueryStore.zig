@@ -110,7 +110,8 @@ fn loadFromStorage(allocator: std.mem.Allocator) void {
         current_index = 0;
         SQLEditor.editor.text = "";
     }
-    SQLEditor.editor.parse();
+    // This runs at startup on every page, not only the editor's.
+    SQLEditor.editor.highlight();
 }
 
 // ── Mutations ────────────────────────────────────────────────────────

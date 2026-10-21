@@ -166,9 +166,16 @@ fn onChange(self: *SQLEditor, evt: *Vapor.Event) void {
 }
 
 pub fn parse(self: *SQLEditor) void {
+    self.highlight();
+    Vapor.onLayout(updateHeight, .{self});
+}
+
+/// Parses the text for highlighting without resizing the text area, for
+/// when the editor may not be on the page; the text area sizes itself
+/// when it mounts.
+pub fn highlight(self: *SQLEditor) void {
     self.highlighter.parse(self.text) catch unreachable;
     self.highlighter.validateSQL() catch unreachable;
-    Vapor.onLayout(updateHeight, .{self});
 }
 
 pub fn recompile(self: *SQLEditor) void {
