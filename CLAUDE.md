@@ -101,8 +101,20 @@ database.
 ### `backend/` (this repo)
 
 A Zig package of its own: `cd backend && zig build test`. It pins reverb
-`7862f54`, reverb-auth `83a8e05` and pg-orm `0d83ad8` by URL, as
-assembler-backend does. `.env.example` lists every setting.
+`7862f54`, reverb-auth `83a8e05` and pg-orm `ab43c54` by URL.
+`.env.example` lists every setting.
+
+- **pg-orm `ab43c54` (2026-10-22) moved pg.zig to `2e08f98`.** Before it,
+  `Pool.initUri` freed the URL's host, user, password and database as it
+  returned. Every connection the pool opened later (replacing one a query
+  left in a transaction, or reconnecting) read freed memory. Linux CI
+  segfaulted; macOS happened to pass. `2e08f98` is the last pg.zig commit
+  before upstream moved to Zig 0.17. assembler-backend still pins pg-orm
+  `0d83ad8` and calls `initUri`, so it has the same bug until re-pinned.
+- To run the backend tests on Linux from macOS: `docker build --target
+  build -t ryven-backend-build backend`, then run `zig build test` in it
+  with the repo mounted. `TEST_DATABASE_URL` needs an IP, not a host
+  name; `getent ahostsv4 host.docker.internal` gives one.
 
 - `Settings.zig`: the environment and `.env`. `check` refuses to start with
   no `DATABASE_URL`, with sign-in on and no `ALLOWED_EMAILS`, or with
@@ -272,7 +284,7 @@ files.
 5. Error tracking: schema and `/errors/*` on pg-orm, then a reporter (vapor
    and/or reverb) designed with the user.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
-   Done, except a first CI run (ryven is not pushed). The README's
+   Done; ryven is pushed to `vic-Rokx/ryven` and CI runs on it. The README's
    screenshots (`docs/`) are of `compose.yml` with a small seeded shop
    schema (customers, products, orders). The files:
    - `Dockerfile` builds the frontend (ReleaseSmall, `BACKEND_BASE_URL`
