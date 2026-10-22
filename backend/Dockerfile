@@ -33,7 +33,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends libssl3 ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 app
-COPY --from=build /src/zig-out/bin/ryven-backend /usr/local/bin/ryven-backend
+# ryven-seed-errors fills the error tables with sample reports:
+#   docker compose exec backend ryven-seed-errors
+COPY --from=build /src/zig-out/bin/ryven-backend /src/zig-out/bin/ryven-seed-errors /usr/local/bin/
 USER app
 WORKDIR /home/app
 ENV HOST=0.0.0.0 PORT=8080

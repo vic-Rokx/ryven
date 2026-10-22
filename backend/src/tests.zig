@@ -7,6 +7,7 @@ const app = @import("app.zig");
 const Settings = @import("Settings.zig");
 const query = @import("query.zig");
 const pg = @import("pg_orm").pg;
+const errors = @import("reverb_errors");
 const JWT = @import("reverb_auth").JWT;
 const KeyStone = @import("reverb_auth").KeyStone;
 
@@ -50,6 +51,7 @@ const TestDb = struct {
 
     fn close(db: TestDb) void {
         _ = db.pool.exec("DROP TABLE IF EXISTS ryven_probe", .{}) catch {};
+        _ = db.pool.exec("DROP TABLE IF EXISTS trace_events, stack_frames, error_reports, error_groups", .{}) catch {};
         db.pool.deinit();
     }
 
@@ -115,6 +117,12 @@ const Harness = struct {
     /// `headers` are extra header lines, each ending in CRLF.
     fn get(h: *Harness, path: []const u8, headers: []const u8) !Response {
         const request = try std.fmt.allocPrint(testing.allocator, "GET {s} HTTP/1.1\r\nHost: x\r\n{s}\r\n", .{ path, headers });
+        defer testing.allocator.free(request);
+        return h.roundTrip(request);
+    }
+
+    fn delete(h: *Harness, path: []const u8, headers: []const u8) !Response {
+        const request = try std.fmt.allocPrint(testing.allocator, "DELETE {s} HTTP/1.1\r\nHost: x\r\n{s}Content-Length: 0\r\n\r\n", .{ path, headers });
         defer testing.allocator.free(request);
         return h.roundTrip(request);
     }
@@ -636,4 +644,201 @@ test "read-only mode refuses writes, explained ones too" {
     defer read.deinit();
     try read.expectStatus("200");
     try testing.expect(std.mem.indexOf(u8, read.body, "[[3]]") != null);
+}
+
+/// reverb-errors' tables, with two groups as an app's backend records them:
+/// a trap in `main.save` and a JS error. Returns the trap's group id.
+fn seedErrors(db: TestDb) ![36]u8 {
+    _ = try db.pool.exec("DROP TABLE IF EXISTS trace_events, stack_frames, error_reports, error_groups", .{});
+    try errors.migrate(db.pool);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const trap = try errors.record(db.pool, arena.allocator(), .{
+        .args = "{\"draft\":7}",
+        .wasmError = .{
+            .type = "RuntimeError",
+            .message = "unreachable",
+            .is_wasm_trap = true,
+            .crash_site = .{ .function = "main.save", .file = "src/main.zig", .line = 41, .frame_type = "wasm" },
+            .user_stack = &.{.{ .function = "main.save", .file = "src/main.zig", .line = 41, .frame_type = "wasm" }},
+        },
+        .events = &.{.{ .timestamp = 1_771_446_261_000_000, .event_type = "click", .element_id = "save" }},
+        .timestamp = 1_771_446_261_500_000,
+        .route = "/drafts",
+    });
+    _ = try errors.record(db.pool, arena.allocator(), .{
+        .wasmError = .{ .type = "TypeError", .message = "x is not a function" },
+        .timestamp = 1_771_446_262_000_000,
+    });
+    return trap.group_id;
+}
+
+/// `/errors/groups/<id><suffix>`, in `buf`.
+fn groupPath(buf: *[128]u8, id: *const [36]u8, suffix: []const u8) []const u8 {
+    return std.fmt.bufPrint(buf, "/errors/groups/{s}{s}", .{ id, suffix }) catch unreachable;
+}
+
+fn bodyHas(r: Response, needle: []const u8) !void {
+    if (std.mem.indexOf(u8, r.body, needle) == null) {
+        std.debug.print("expected {s} in: {s}\n", .{ needle, r.body });
+        return error.TestExpectedEqual;
+    }
+}
+
+test "the /errors routes read reverb-errors' tables" {
+    const db = try TestDb.open();
+    defer db.close();
+    const id = try seedErrors(db);
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const groups = try h.get("/errors/groups", from_frontend);
+    defer groups.deinit();
+    try groups.expectStatus("200");
+    var buf: [128]u8 = undefined;
+    try bodyHas(groups, try std.fmt.bufPrint(&buf, "\"id\":\"{s}\"", .{&id}));
+    try bodyHas(groups, "\"crash_function\":\"main.save\"");
+    try bodyHas(groups, "\"error_type\":\"TypeError\"");
+
+    const frames = try h.get(groupPath(&buf, &id, "/frames"), from_frontend);
+    defer frames.deinit();
+    try frames.expectStatus("200");
+    try bodyHas(frames, "\"function_name\":\"main.save\"");
+
+    const events = try h.get(groupPath(&buf, &id, "/events"), from_frontend);
+    defer events.deinit();
+    try events.expectStatus("200");
+    try bodyHas(events, "\"event_type\":\"click\"");
+
+    const args = try h.get(groupPath(&buf, &id, "/args"), from_frontend);
+    defer args.deinit();
+    try args.expectStatus("200");
+    try testing.expectEqualStrings("{\"draft\": 7}", args.body);
+
+    const series = try h.get("/errors/timeseries", from_frontend);
+    defer series.deinit();
+    try series.expectStatus("200");
+    try bodyHas(series, "\"hour_epoch\"");
+
+    for ([_][]const u8{ "/errors/groups/nope/frames", "/errors/groups/" ++ ("x" ** 36) ++ "/events" }) |path| {
+        const bad = try h.get(path, from_frontend);
+        defer bad.deinit();
+        try bad.expectStatus("400");
+    }
+}
+
+test "the /errors routes resolve, ignore and delete groups" {
+    const db = try TestDb.open();
+    defer db.close();
+    const id = try seedErrors(db);
+    var buf: [128]u8 = undefined;
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const ignored = try h.post(groupPath(&buf, &id, "/status?status=ignored"), from_frontend, "");
+    defer ignored.deinit();
+    try ignored.expectStatus("200");
+    const bad_status = try h.post(groupPath(&buf, &id, "/status?status=fixed"), from_frontend, "");
+    defer bad_status.deinit();
+    try bad_status.expectStatus("400");
+    const unknown = try h.post("/errors/groups/00000000-0000-0000-0000-000000000000/status?status=resolved", from_frontend, "");
+    defer unknown.deinit();
+    try unknown.expectStatus("404");
+
+    const resolved = try h.post(groupPath(&buf, &id, "/status?status=resolved"), from_frontend, "");
+    defer resolved.deinit();
+    try resolved.expectStatus("200");
+    // Not a group id: the static route, not `/errors/groups/:id`.
+    const cleared = try h.delete("/errors/groups/resolved", from_frontend);
+    defer cleared.deinit();
+    try cleared.expectStatus("200");
+    try testing.expectEqualStrings("{\"deleted\":1}", cleared.body);
+
+    var row = (try db.pool.row("SELECT id::text FROM error_groups", .{})).?;
+    const left = try testing.allocator.dupe(u8, try row.get([]const u8, 0));
+    defer testing.allocator.free(left);
+    try row.deinit();
+    const path = try std.fmt.allocPrint(testing.allocator, "/errors/groups/{s}", .{left});
+    defer testing.allocator.free(path);
+    const deleted = try h.delete(path, from_frontend);
+    defer deleted.deinit();
+    try deleted.expectStatus("200");
+    const again = try h.delete(path, from_frontend);
+    defer again.deinit();
+    try again.expectStatus("404");
+    var count = (try db.pool.row("SELECT count(*) FROM error_reports", .{})).?;
+    defer count.deinit() catch {};
+    try testing.expectEqual(0, try count.get(i64, 0));
+}
+
+test "the /errors routes are behind the gate, and read-only mode keeps them read-only" {
+    const db = try TestDb.open();
+    defer db.close();
+    const id = try seedErrors(db);
+    var buf: [128]u8 = undefined;
+    {
+        var h: Harness = undefined;
+        try h.start(db, open_settings);
+        defer h.stop();
+        const foreign = try h.get("/errors/groups", "Origin: http://evil.test\r\n");
+        defer foreign.deinit();
+        try foreign.expectStatus("403");
+        const foreign_delete = try h.delete("/errors/groups/resolved", "Origin: http://evil.test\r\n");
+        defer foreign_delete.deinit();
+        try foreign_delete.expectStatus("403");
+    }
+    {
+        var settings = open_settings;
+        settings.read_only = true;
+        var h: Harness = undefined;
+        try h.start(db, settings);
+        defer h.stop();
+        const write = try h.post(groupPath(&buf, &id, "/status?status=resolved"), from_frontend, "");
+        defer write.deinit();
+        try write.expectStatus("403");
+        const delete_all = try h.delete("/errors/groups/resolved", from_frontend);
+        defer delete_all.deinit();
+        try delete_all.expectStatus("403");
+        const read = try h.get("/errors/groups", from_frontend);
+        defer read.deinit();
+        try read.expectStatus("200");
+        try bodyHas(read, "\"status\":\"unresolved\"");
+    }
+}
+
+test "the /errors routes read the tables whatever an earlier query set" {
+    const db = try TestDb.open();
+    defer db.close();
+    _ = try seedErrors(db);
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    // A setting outlives the query that made it until the next reset; on
+    // both pooled connections.
+    for (0..2) |_| {
+        const poison = try h.post("/sql_raw", from_frontend, "SET search_path TO pg_catalog");
+        defer poison.deinit();
+        try poison.expectStatus("200");
+    }
+    for (0..2) |_| {
+        const groups = try h.get("/errors/groups", from_frontend);
+        defer groups.deinit();
+        try groups.expectStatus("200");
+        try bodyHas(groups, "main.save");
+    }
+}
+
+test "the /errors routes answer empty lists before the app has recorded anything" {
+    const db = try TestDb.open();
+    defer db.close();
+    _ = try db.pool.exec("DROP TABLE IF EXISTS trace_events, stack_frames, error_reports, error_groups", .{});
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    const groups = try h.get("/errors/groups", from_frontend);
+    defer groups.deinit();
+    try groups.expectStatus("200");
+    try testing.expectEqualStrings("[]", groups.body);
 }

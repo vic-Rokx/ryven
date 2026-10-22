@@ -4,11 +4,15 @@
 //
 //   zig build && (cd backend && zig build) && node tests/browser/pages.mjs
 //
+// The error dashboard's reports come from backend/'s `ryven-seed-errors`,
+// written as an app's backend writes them (reverb-errors).
+//
 // The frontend is built for http://localhost:8080 (the default
 // -Dbackend_base_url), so the backend runs there and the site on
 // http://localhost:5173, its default ALLOWED_ORIGIN. Both ports must be
 // free. The database is TEST_DATABASE_URL, as for `zig build test` in
-// backend/; this creates and drops a `ryven_browser` table in it.
+// backend/; this creates and drops a `ryven_browser` table in it, and
+// reverb-errors' tables.
 //
 // Node >= 22, Chrome.
 import { spawn } from "node:child_process";
@@ -22,9 +26,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:54329/assembler_test";
 const site = "http://localhost:5173";
 const api = "http://localhost:8080";
-
-// The error dashboard's routes are not in the backend yet (CLAUDE.md, step 5).
-const knownErrors = [/ErrorStore fetch failed/, /Timeseries fetch failed/];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
@@ -88,6 +89,15 @@ for (let i = 0; ; i++) {
   await sleep(100);
 }
 
+const dropErrorTables = "DROP TABLE IF EXISTS trace_events, stack_frames, error_reports, error_groups";
+await sql(dropErrorTables);
+const seeder = spawn(join(root, "backend/zig-out/bin/ryven-seed-errors"), [], {
+  env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl },
+  stdio: ["ignore", "ignore", "inherit"],
+});
+const seeded = await new Promise((r) => seeder.on("exit", r));
+if (seeded !== 0) throw new Error(`ryven-seed-errors exited with ${seeded}`);
+
 await sql(`DROP TABLE IF EXISTS ryven_browser;
   CREATE TABLE ryven_browser (id bigserial PRIMARY KEY, label text NOT NULL, seen_at timestamptz);
   INSERT INTO ryven_browser (label, seen_at) VALUES ('first', '2026-10-21 12:00:00+00'), ('never', 'infinity')`);
@@ -149,7 +159,7 @@ ws.onmessage = (ev) => {
     // render cycle".
     const text = msg.params.args.map((a) => a.value ?? a.description).join(" ").replace(/%c/g, "");
     const bad = msg.params.type === "error" || msg.params.type === "warning" || /\[(ERROR|WARN)\]|render cycle/.test(text);
-    if (bad && !knownErrors.some((k) => k.test(text))) problems.push(`console.${msg.params.type}: ${text.split("\n").slice(0, 6).join(" | ")}`);
+    if (bad) problems.push(`console.${msg.params.type}: ${text.split("\n").slice(0, 6).join(" | ")}`);
   }
 };
 const send = (method, params = {}) => new Promise((res, rej) => {
@@ -179,12 +189,14 @@ async function expectText(wanted) {
 const pages = [
   ["/", ["Overview"]],
   ["/dashboard", []],
-  // The schema, from GET /sql_schemas.
-  ["/tables", ["ryven_browser", "seen_at", "timestamp with time zone"]],
+  // The schema, from GET /sql_schemas: the first table, alphabetically.
+  ["/tables", ["error_groups", "fingerprint", "timestamp with time zone", "gen_random_uuid()"]],
   // The first table's rows, from POST /sql_raw.
   ["/database", ["Page 1 of"]],
   ["/profiles", []],
-  ["/errors", ["Errors"]],
+  // The seeded reports, from GET /errors/groups; the latest group's stack,
+  // from /errors/groups/:id/frames.
+  ["/errors", ["RuntimeError in drafts.save", "2 events", "TypeError in exporter.download", "drafts.onSaveClick"]],
   ["/router", ["Router"]],
   ["/settings", []],
   ["/auth/login", ["Sign in to Ryven"]],
@@ -255,6 +267,23 @@ try {
     for (const p of [...new Set(problems)]) fail(p);
   }
 
+  // The error dashboard shows a group's callback arguments, and resolves it.
+  console.log("── /errors, a group");
+  problems.length = 0;
+  await send("Page.navigate", { url: site + "/errors" });
+  await sleep(1500);
+  await click("TypeError in exporter.download");
+  await click("{metadata}");
+  await expectText(['"format": "csv"']);
+  await click("Resolve");
+  let groupStatus;
+  for (let i = 0; i < 20 && groupStatus !== "resolved"; i++) {
+    await sleep(100);
+    groupStatus = (await sql("SELECT status FROM error_groups WHERE error_type = 'TypeError'")).rows[0][0];
+  }
+  if (groupStatus !== "resolved") fail(`resolving left the group ${groupStatus}`);
+  for (const p of [...new Set(problems)]) fail(p);
+
   // A page from another origin cannot reach the database, even though the
   // backend listens on loopback and needs no sign-in.
   console.log("── a foreign page");
@@ -271,6 +300,7 @@ try {
   if (left?.rows?.[0]?.[0] !== 2) fail(`a foreign page changed the database: ${JSON.stringify(left)}`);
 } finally {
   await sql("DROP TABLE IF EXISTS ryven_browser").catch(() => {});
+  await sql(dropErrorTables).catch(() => {});
   ws.close();
   chrome.kill();
   backend.kill();

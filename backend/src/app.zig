@@ -9,6 +9,7 @@ const reverb = @import("reverb");
 const Context = reverb.Context;
 const KeyStone = @import("reverb_auth").KeyStone;
 const pg = @import("pg_orm").pg;
+const errors = @import("reverb_errors");
 const Settings = @import("Settings.zig");
 const catalog = @import("catalog.zig");
 const query = @import("query.zig");
@@ -28,9 +29,27 @@ const json_type = "application/json";
 
 const Job = struct {
     reply: *reverb.Reply,
-    /// Owned by the job; `runQuery` frees it.
-    sql: []u8,
-    explain: bool,
+    work: union(enum) {
+        /// Owned by the job; `runJob` frees it.
+        sql: struct { text: []u8, explain: bool },
+        errors: ErrorsCall,
+    },
+};
+
+/// One of the `/errors` routes: reverb-errors' tables, written by the app
+/// being watched.
+const ErrorsCall = struct {
+    what: enum { groups, frames, events, args, timeseries, set_status, delete_group, delete_resolved },
+    /// A group's id, from the path.
+    id: [36]u8 = @splat(0),
+    status: errors.read.Status = .unresolved,
+
+    fn writes(call: ErrorsCall) bool {
+        return switch (call.what) {
+            .set_status, .delete_group, .delete_resolved => true,
+            else => false,
+        };
+    }
 };
 
 /// What the handlers need. Reverb handlers take only a `Context`, so this
@@ -42,7 +61,7 @@ const State = struct {
     /// worker.
     gpa: Allocator,
     db: *pg.Pool,
-    queries: reverb.Workers(Job, runQuery),
+    queries: reverb.Workers(Job, runJob),
 };
 var state: State = undefined;
 
@@ -70,6 +89,14 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/dashboard/overview", getOverview, &.{});
     try server.post("/sql_raw", postSql, &.{});
     try server.post("/sql_explain", postExplain, &.{});
+    try server.get("/errors/groups", getErrorGroups, &.{});
+    try server.get("/errors/groups/:id/frames", getErrorFrames, &.{});
+    try server.get("/errors/groups/:id/events", getErrorEvents, &.{});
+    try server.get("/errors/groups/:id/args", getErrorArgs, &.{});
+    try server.get("/errors/timeseries", getErrorTimeseries, &.{});
+    try server.post("/errors/groups/:id/status", postErrorStatus, &.{});
+    try server.delete("/errors/groups/resolved", deleteResolvedErrors, &.{});
+    try server.delete("/errors/groups/:id", deleteErrorGroup, &.{});
 
     if (settings.signInConfigured()) try registerSignIn(server);
 }
@@ -176,23 +203,122 @@ fn deferQuery(ctx: *Context, sql: []const u8, explain: bool) !void {
     const owned = try state.gpa.dupe(u8, sql);
     errdefer state.gpa.free(owned);
     const reply = try ctx.deferReply();
-    state.queries.submit(.{ .reply = reply, .sql = owned, .explain = explain }) catch {
+    state.queries.submit(.{ .reply = reply, .work = .{ .sql = .{ .text = owned, .explain = explain } } }) catch {
         state.gpa.free(owned);
         reply.send(503, "text/plain; charset=utf-8", "too many queries are waiting; try again shortly");
     };
 }
 
-fn runQuery(job: Job) void {
-    defer state.gpa.free(job.sql);
+fn getErrorGroups(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .groups });
+}
+
+fn getErrorFrames(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .frames });
+}
+
+fn getErrorEvents(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .events });
+}
+
+fn getErrorArgs(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .args });
+}
+
+fn getErrorTimeseries(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .timeseries });
+}
+
+/// `?status=unresolved|resolved|ignored`.
+fn postErrorStatus(ctx: *Context) !void {
+    // Reverb files a query string's pairs with the path's parameters.
+    const value = if (ctx.param("status")) |p| p.value else "";
+    const status = std.meta.stringToEnum(errors.read.Status, value) orelse {
+        return ctx.ERROR(400, "status must be unresolved, resolved or ignored");
+    };
+    try deferErrors(ctx, .{ .what = .set_status, .status = status });
+}
+
+fn deleteErrorGroup(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .delete_group });
+}
+
+fn deleteResolvedErrors(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .delete_resolved });
+}
+
+/// As `deferQuery`, for an `/errors` route; takes the group's id from the
+/// path when the route has one.
+fn deferErrors(ctx: *Context, call: ErrorsCall) !void {
+    if (!try admit(ctx)) return;
+    if (call.writes() and state.settings.read_only) {
+        return ctx.ERROR(403, "the dashboard is read-only (READ_ONLY=1)");
+    }
+    var c = call;
+    if (ctx.param("id")) |id| {
+        if (id.value.len != c.id.len) return ctx.ERROR(400, "not an error group's id");
+        @memcpy(&c.id, id.value);
+    }
+    const reply = try ctx.deferReply();
+    state.queries.submit(.{ .reply = reply, .work = .{ .errors = c } }) catch {
+        reply.send(503, "text/plain; charset=utf-8", "too many queries are waiting; try again shortly");
+    };
+}
+
+fn runJob(job: Job) void {
     var arena: std.heap.ArenaAllocator = .init(state.gpa);
     defer arena.deinit();
-    const answer = query.run(state.db, arena.allocator(), job.sql, .{
+    switch (job.work) {
+        .sql => |sql| {
+            defer state.gpa.free(sql.text);
+            const answer = query.run(state.db, arena.allocator(), sql.text, .{
+                .statement_timeout_ms = state.settings.statement_timeout_ms,
+                .read_only = state.settings.read_only,
+                .explain = sql.explain,
+            }) catch |err| {
+                std.log.err("query: {any}", .{err});
+                return job.reply.send(500, "text/plain; charset=utf-8", "the database could not be reached");
+            };
+            job.reply.send(answer.status, json_type, answer.body);
+        },
+        .errors => |call| {
+            const body = runErrors(arena.allocator(), call) catch |err| return switch (err) {
+                error.InvalidId => job.reply.send(400, "text/plain; charset=utf-8", "not an error group's id"),
+                error.NotFound => job.reply.send(404, "text/plain; charset=utf-8", "no such error group"),
+                else => {
+                    std.log.err("errors: {any}", .{err});
+                    job.reply.send(500, "text/plain; charset=utf-8", "the error tables could not be read");
+                },
+            };
+            job.reply.send(200, json_type, body);
+        },
+    }
+}
+
+/// On a connection reset as for a query, so nothing an earlier query set
+/// (a `search_path`, say) changes what is read.
+fn runErrors(arena: Allocator, call: ErrorsCall) ![]const u8 {
+    const conn = try state.db.acquire();
+    defer state.db.release(conn);
+    try query.reset(conn, .{
         .statement_timeout_ms = state.settings.statement_timeout_ms,
         .read_only = state.settings.read_only,
-        .explain = job.explain,
-    }) catch |err| {
-        std.log.err("query: {any}", .{err});
-        return job.reply.send(500, "text/plain; charset=utf-8", "the database could not be reached");
+    });
+    const id: []const u8 = &call.id;
+    return switch (call.what) {
+        .groups => errors.read.groups(conn, arena),
+        .frames => errors.read.frames(conn, arena, id),
+        .events => errors.read.events(conn, arena, id),
+        .args => errors.read.args(conn, arena, id),
+        .timeseries => errors.read.timeseries(conn, arena),
+        .set_status => {
+            try errors.read.setStatus(conn, id, call.status);
+            return "{}";
+        },
+        .delete_group => {
+            try errors.read.deleteGroup(conn, id);
+            return "{}";
+        },
+        .delete_resolved => std.fmt.allocPrint(arena, "{{\"deleted\":{d}}}", .{try errors.read.deleteResolved(conn)}),
     };
-    job.reply.send(answer.status, json_type, answer.body);
 }

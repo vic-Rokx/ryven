@@ -67,7 +67,7 @@ database.
   | `/dashboard` | `routes/acorn/Dashboard.zig` | static sample data, as `/` |
   | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser |
   | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
-  | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/timeseries`, `DELETE /errors/groups/resolved`, `POST /sql_get_callback_args`: none exist yet (step 5) |
+  | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/groups/:id/{frames,events,args}`, `/errors/timeseries`, `POST /errors/groups/:id/status?status=`, `DELETE /errors/groups/:id`, `DELETE /errors/groups/resolved` |
   | `/sql_editor` | `routes/acorn/Sqleditorpage.zig` (+ `SqlPanel`, `ResultStore`, `SchemaPanel`, `HistoryPanel`, `ChartPanel`) | `POST /sql_raw`, `POST /sql_explain`, `GET /sql_schemas`, `GET /dashboard/overview` |
   | `/router` | `routes/ryven/*` | an HTTP client the user aims at their own API |
   | `/settings` | `routes/settings/Page.zig` | `POST /users/profile/settings` (no backend has it) |
@@ -84,10 +84,11 @@ database.
   seconds (`infinity`) stays text.
 - `tests/browser/pages.mjs` (Node 22, Chrome) starts the built backend on
   :8080 against `TEST_DATABASE_URL`, serves the site on :5173, and visits
-  every page. It fails on a panic, an exception or a vapor `[ERROR]`/`[WARN]`
-  (except the `/errors` fetches, until step 5). It checks the schema and
-  rows that are shown, and that a page on another origin cannot change
-  the database. Run `zig build && (cd backend && zig build) && node
+  every page. It fails on a panic, an exception or a vapor `[ERROR]`/`[WARN]`.
+  It checks the schema and rows that are shown, and that a page on
+  another origin cannot change the database. It fills the error tables
+  with `backend/`'s `ryven-seed-errors`, then checks `/errors` shows the
+  groups, a stack and a group's callback args, and that Resolve resolves. Run `zig build && (cd backend && zig build) && node
   tests/browser/pages.mjs`.
   - Run it against `-Doptimize=ReleaseSmall` too, as CI does: that is
     what the Dockerfile ships. The SQL editor once worked only in Debug
@@ -101,8 +102,16 @@ database.
 ### `backend/` (this repo)
 
 A Zig package of its own: `cd backend && zig build test`. It pins reverb
-`7862f54`, reverb-auth `83a8e05` and pg-orm `ab43c54` by URL.
-`.env.example` lists every setting.
+`7862f54`, reverb-auth `83a8e05`, pg-orm `34d5d2f` and reverb-errors
+`8a4890b` by URL. `.env.example` lists every setting.
+
+- **Not published yet (2026-10-22):** pg-orm `38ff7b7` and `34d5d2f` are
+  local commits, and `senet-toolbox/reverb-errors` does not exist on
+  GitHub yet (it is `../reverb-errors`). Their hashes were taken from
+  `git archive` of those commits, which give the hash a fetch from
+  GitHub gives (checked on pg-orm `ab43c54`). So everything builds here
+  from Zig's package cache, but **CI cannot fetch them until they are
+  pushed** (step 5.5).
 
 - **pg-orm `ab43c54` (2026-10-22) moved pg.zig to `2e08f98`.** Before it,
   `Pool.initUri` freed the URL's host, user, password and database as it
@@ -144,15 +153,23 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
     against mistakes, but SQL can turn it off; the role in `DATABASE_URL`
     is the real boundary.
 - `app.zig`: the routes are `GET /`, `GET /sql_schemas`,
-  `GET /dashboard/overview`, `POST /sql_raw` (the body is the SQL) and
-  `POST /sql_explain` (the body is the SQL, **without** `EXPLAIN`). They run
-  on `reverb.Workers` behind `ctx.deferReply()`, one worker per pooled
-  connection. `admit` gates every data route:
+  `GET /dashboard/overview`, `POST /sql_raw` (the body is the SQL),
+  `POST /sql_explain` (the body is the SQL, **without** `EXPLAIN`), and
+  the `/errors` routes in the pages table. They run on `reverb.Workers`
+  behind `ctx.deferReply()`, one worker per pooled connection. `admit`
+  gates every data route:
   - with sign-in on: a KeyStone session whose email is still on
     `ALLOWED_EMAILS`, and a matching `Origin` when one is sent;
   - with sign-in off: `Origin` must equal `ALLOWED_ORIGIN`, because a
     cross-origin text POST needs no preflight.
   - `onSignIn` refuses unverified or unlisted Google accounts.
+  - The `/errors` routes call `reverb_errors.read` on a connection
+    `query.reset` set up first, so a `search_path` an earlier query set
+    is not used. Under `READ_ONLY=1` the ones that write answer 403.
+  - Reverb puts a query string's pairs in `ctx.param()`, with the path's
+    parameters; `ctx.queryParam()` sees only path parameters.
+- `seed_errors.zig` (`zig build seed-errors`, `ryven-seed-errors` in the
+  image): fills `DATABASE_URL`'s error tables with sample reports.
 - `catalog.zig`: the `/sql_schemas` and `/dashboard/overview` SQL.
 - `tests.zig` uses `TEST_DATABASE_URL`, defaulting to the 54329
   container's `assembler_test`. It creates and drops `ryven_probe` there,
@@ -310,8 +327,19 @@ files.
      4. vapor: a reporter that posts a crash to a URL the app configures.
         It needs a browser test, all four modes, and a release.
      5. Create the GitHub repo, pin it everywhere, and run CI.
+   - Progress:
+     - 5.1 done: pg-orm `38ff7b7` (`.references`, `.on_delete`,
+       `orm.indexes`, `createIndexesSql`) and `34d5d2f` (DDL for models
+       of 20+ fields). Local, not pushed.
+     - 5.2 done: `../reverb-errors` `8a4890b`, 16 tests (8 mutations
+       checked), on macOS and Linux. Its reads take a `*pg.Conn`.
+     - 5.3 done: ryven's routes, `seed-errors`, and the browser test; the
+       args fetch is `GET /errors/groups/:id/args` now, not SQL posted to
+       `/sql_get_callback_args`.
+     - Next: 5.4 (vapor's reporter), then 5.5 (needs the user's OK to
+       push pg-orm and create and push reverb-errors).
    - pg-orm's `crud.zig:666` (`updateErrorGroupStatus`'s error path)
-     acquires a connection it never releases. It goes away with this step.
+     acquires a connection it never releases. Nothing here uses it now.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
    Done; ryven is pushed to `vic-Rokx/ryven` and CI runs on it. The README's
    screenshots (`docs/`) are of `compose.yml` with a small seeded shop

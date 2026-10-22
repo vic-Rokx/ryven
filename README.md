@@ -1,8 +1,9 @@
 # Ryven
 
 A self-hosted dashboard for your Postgres: a schema and table browser, a
-table overview with sizes and counts, SQL with `EXPLAIN ANALYZE`, and an
-HTTP request tool. You run it beside your app, against your own database.
+table overview with sizes and counts, SQL with `EXPLAIN ANALYZE`, the
+crashes your vapor app reports, and an HTTP request tool. You run it
+beside your app, against your own database.
 
 ![The SQL editor, with a query's results](docs/sql-editor.png)
 
@@ -16,7 +17,9 @@ stack:
 - [opaque](https://github.com/senet-toolbox/opaque), its components;
 - [reverb](https://github.com/senet-toolbox/reverb), the HTTP server;
 - [reverb-auth](https://github.com/senet-toolbox/reverb-auth), Google sign-in;
-- [pg-orm](https://github.com/senet-toolbox/pg-orm), for its Postgres client.
+- [pg-orm](https://github.com/senet-toolbox/pg-orm), for its Postgres client;
+- [reverb-errors](https://github.com/senet-toolbox/reverb-errors), the
+  crash reports' tables.
 
 | Path | What |
 |---|---|
@@ -60,6 +63,28 @@ This runs Postgres 17, the backend and the frontend. Both ports are
 published on `127.0.0.1` only, and sign-in is off. To show your own
 database instead, set `DATABASE_URL` on the `backend` service.
 
+The errors page is empty until an app reports a crash. To see it with
+sample reports: `docker compose exec backend ryven-seed-errors`.
+
+## Errors from your app
+
+ryven shows the crashes your vapor app reports, but never receives them
+itself: your app's own reverb backend does, with
+[reverb-errors](https://github.com/senet-toolbox/reverb-errors), and
+writes them into your Postgres. ryven reads those tables (`error_groups`,
+`error_reports`, `stack_frames`, `trace_events`), so it stays private, and
+nothing about your users' crashes leaves your database.
+
+```zig
+// In your app's backend, after opening its pool:
+try reverb_errors.migrate(pool);
+try reverb_errors.install(&server, pool, .{ .allowed_origin = "https://your.app" }, gpa, io);
+```
+
+From the errors page you can resolve, ignore and delete groups; a
+resolved group that crashes again comes back as regressed. With
+`READ_ONLY=1` the page only reads.
+
 ## Run it from source
 
 You need Zig 0.16 and Node 18 or newer. The backend also needs OpenSSL's
@@ -74,6 +99,9 @@ zig build run
 # the frontend, on http://localhost:5173
 zig build
 node scripts/serve.mjs
+
+# optional: sample crash reports for the errors page
+cd backend && DATABASE_URL=postgres://... zig build seed-errors
 ```
 
 The frontend is built for a backend at `http://localhost:8080`. Pass

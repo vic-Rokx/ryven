@@ -33,6 +33,21 @@ pub const Answer = struct {
     body: []const u8,
 };
 
+/// Sets a pooled connection up for a query: whatever an earlier query set
+/// on it (settings, temporary tables, prepared statements, a role, a
+/// `search_path`) goes first, then this backend's session settings.
+pub fn reset(conn: *pg.Conn, options: Options) !void {
+    try conn.execIgnoringState("DISCARD ALL");
+    var session_buf: [256]u8 = undefined;
+    // ISO dates in UTC and ISO 8601 intervals are the forms `writeValue`
+    // converts.
+    try conn.execIgnoringState(try std.fmt.bufPrint(&session_buf,
+        \\SET statement_timeout = {d}; SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD';
+        \\SET IntervalStyle = 'iso_8601'; SET bytea_output = 'hex';
+        \\SET default_transaction_read_only = {s}
+    , .{ options.statement_timeout_ms, if (options.read_only) "on" else "off" }));
+}
+
 /// Runs `sql` on a connection from `pool`. Blocks until Postgres answers,
 /// so call it from a worker, never the event loop.
 pub fn run(pool: *pg.Pool, arena: Allocator, sql: []const u8, options: Options) !Answer {
@@ -44,18 +59,7 @@ pub fn run(pool: *pg.Pool, arena: Allocator, sql: []const u8, options: Options) 
     // A connection left mid-transaction or broken is not idle; the pool
     // replaces it rather than reuse it.
     defer pool.release(conn);
-
-    // Whatever an earlier query set on this pooled connection (settings,
-    // temporary tables, prepared statements, a role) goes first.
-    try conn.execIgnoringState("DISCARD ALL");
-    var session_buf: [256]u8 = undefined;
-    // ISO dates in UTC and ISO 8601 intervals are the forms `writeValue`
-    // converts.
-    try conn.execIgnoringState(try std.fmt.bufPrint(&session_buf,
-        \\SET statement_timeout = {d}; SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD';
-        \\SET IntervalStyle = 'iso_8601'; SET bytea_output = 'hex';
-        \\SET default_transaction_read_only = {s}
-    , .{ options.statement_timeout_ms, if (options.read_only) "on" else "off" }));
+    try reset(conn, options);
 
     if (!options.explain) {
         try sendQuery(conn, "", sql);

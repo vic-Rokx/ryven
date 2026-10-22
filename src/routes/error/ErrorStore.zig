@@ -494,17 +494,11 @@ fn handleEventsResponse(response: Vapor.Fetch.Result) void {
     }
 }
 
+/// The latest report's callback arguments, as JSON.
 fn fetchCallbackArgs(err: *ErrorEvent) void {
-    const id = err.id;
-    const query = Vapor.fmtln(
-        "select callback_args from error_reports where group_id = '{s}'",
-        .{id},
-    );
-    Vapor.fetch(backend.url("/sql_get_callback_args"), .{
-        .method = .POST,
-        .credentials = "include",
-        .body = query,
-    }).handle(handleCallbackArgs, .{});
+    const args_url = Vapor.fmtArena("/errors/groups/{s}/args", .{err.id}, .frame);
+    fetch(backend.url(args_url), .{ .method = .GET, .use_credentials = true })
+        .handle(handleCallbackArgs, .{});
 }
 
 fn handleCallbackArgs(response: Vapor.Fetch.Result) void {

@@ -17,10 +17,15 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const reverb_errors = b.dependency("reverb_errors", .{
+        .target = target,
+        .optimize = optimize,
+    });
     const imports: []const std.Build.Module.Import = &.{
         .{ .name = "reverb", .module = reverb.module("reverb") },
         .{ .name = "reverb_auth", .module = reverb_auth.module("reverb_auth") },
         .{ .name = "pg_orm", .module = pg_orm.module("pg_orm") },
+        .{ .name = "reverb_errors", .module = reverb_errors.module("reverb_errors") },
     };
 
     const exe_mod = b.createModule(.{
@@ -41,6 +46,21 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| run_cmd.addArgs(args);
     const run_step = b.step("run", "Run the backend");
     run_step.dependOn(&run_cmd.step);
+
+    // Sample reports for the `/errors` page; see src/seed_errors.zig.
+    const seed = b.addExecutable(.{
+        .name = "ryven-seed-errors",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/seed_errors.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = imports,
+        }),
+    });
+    b.installArtifact(seed);
+    const run_seed = b.addRunArtifact(seed);
+    const seed_step = b.step("seed-errors", "Fill DATABASE_URL's error tables with sample reports");
+    seed_step.dependOn(&run_seed.step);
 
     const tests = b.addTest(.{ .root_module = exe_mod });
     const run_tests = b.addRunArtifact(tests);
