@@ -105,13 +105,10 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
 `7862f54`, reverb-auth `83a8e05`, pg-orm `34d5d2f` and reverb-errors
 `cbe52c8` by URL. `.env.example` lists every setting.
 
-- **Not published yet (2026-10-22):** pg-orm `38ff7b7` and `34d5d2f` are
-  local commits, and `senet-toolbox/reverb-errors` does not exist on
-  GitHub yet (it is `../reverb-errors`). Their hashes were taken from
-  `git archive` of those commits, which give the hash a fetch from
-  GitHub gives (checked on pg-orm `ab43c54`). So everything builds here
-  from Zig's package cache, but **CI cannot fetch them until they are
-  pushed** (step 5.5).
+- To pin a commit before it is pushed, take its hash from `git archive`
+  of the commit into a folder and `zig fetch <folder>`: it is the hash a
+  fetch from GitHub gives (checked on pg-orm `ab43c54` and `34d5d2f`, and
+  reverb-errors `cbe52c8`). CI cannot fetch it until it is pushed.
 
 - **pg-orm `ab43c54` (2026-10-22) moved pg.zig to `2e08f98`.** Before it,
   `Pool.initUri` freed the URL's host, user, password and database as it
@@ -298,7 +295,8 @@ files.
 4. ~~Frontend: every fetch through `backend.url()`, pins by URL, a
    Google-only login page, the dead `/api/users` / `/checkout` calls
    dropped, a browser test.~~ Done.
-5. Error tracking. Designed with the user on 2026-10-22:
+5. ~~Error tracking.~~ Done and published 2026-10-22. Designed with the
+   user that day:
    - **The app's own backend writes reports.** A vapor app reports its
      crashes to its own reverb backend, which writes them into `error_*`
      tables in its Postgres. ryven only reads those tables: no public
@@ -345,10 +343,14 @@ files.
        panic messages included). Browser test `/crash` in all four modes.
        It is `[Unreleased]` in vapor's CHANGELOG (3.2.0, a minor: one
        addition, and the `recordState` export removed).
-     - Next, 5.5, needs the user's OK: push pg-orm (`38ff7b7`,
-       `34d5d2f`); create `senet-toolbox/reverb-errors` (public) and push
-       it; release vapor 3.2.0 (commit, tag, push); push ryven, and check
-       CI and the backend's Docker build, which fetch them.
+     - 5.5 done: pg-orm `34d5d2f` pushed; `senet-toolbox/reverb-errors`
+       created (public, CI green); vapor 3.2.0 released (`5f5e35d`, tag
+       `v3.2.0`); ryven pushed, CI green, and the backend image builds
+       from the published packages.
+     - vapor's CI has failed on Linux since at least 3.1.0, before this
+       work: the `build` job (unit test "per-element tables drop elements
+       that left the page" aborts) and both static-page browser jobs
+       (abort). The other browser jobs pass. Not investigated yet.
    - pg-orm's `crud.zig:666` (`updateErrorGroupStatus`'s error path)
      acquires a connection it never releases. Nothing here uses it now.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
