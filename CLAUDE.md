@@ -347,10 +347,11 @@ files.
        created (public, CI green); vapor 3.2.0 released (`5f5e35d`, tag
        `v3.2.0`); ryven pushed, CI green, and the backend image builds
        from the published packages.
-     - vapor's CI has failed on Linux since at least 3.1.0, before this
-       work: the `build` job (unit test "per-element tables drop elements
-       that left the page" aborts) and both static-page browser jobs
-       (abort). The other browser jobs pass. Not investigated yet.
+     - vapor's CI had failed on x86_64 Linux since at least 3.1.0. Fixed
+       2026-10-22 in vapor `0f8258a` (memory read before it was set: the
+       static generator's hover position, a unit test's `undefined`
+       `Element`s) and `98468ed` (the browser runner lets Chrome pick its
+       DevTools port). Green since `98468ed`; not released (after 3.2.0).
    - pg-orm's `crud.zig:666` (`updateErrorGroupStatus`'s error path)
      acquires a connection it never releases. Nothing here uses it now.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
