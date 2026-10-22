@@ -103,7 +103,7 @@ database.
 
 A Zig package of its own: `cd backend && zig build test`. It pins reverb
 `7862f54`, reverb-auth `83a8e05`, pg-orm `34d5d2f` and reverb-errors
-`8a4890b` by URL. `.env.example` lists every setting.
+`cbe52c8` by URL. `.env.example` lists every setting.
 
 - **Not published yet (2026-10-22):** pg-orm `38ff7b7` and `34d5d2f` are
   local commits, and `senet-toolbox/reverb-errors` does not exist on
@@ -331,13 +331,24 @@ files.
      - 5.1 done: pg-orm `38ff7b7` (`.references`, `.on_delete`,
        `orm.indexes`, `createIndexesSql`) and `34d5d2f` (DDL for models
        of 20+ fields). Local, not pushed.
-     - 5.2 done: `../reverb-errors` `8a4890b`, 16 tests (8 mutations
-       checked), on macOS and Linux. Its reads take a `*pg.Conn`.
+     - 5.2 done: `../reverb-errors` `cbe52c8`, 17 tests (8 mutations
+       checked), on macOS and Linux. Its reads take a `*pg.Conn`. One test
+       records a report captured from vapor's browser test, so the two
+       agree on the JSON.
      - 5.3 done: ryven's routes, `seed-errors`, and the browser test; the
        args fetch is `GET /errors/groups/:id/args` now, not SQL posted to
        `/sql_get_callback_args`.
-     - Next: 5.4 (vapor's reporter), then 5.5 (needs the user's OK to
-       push pg-orm and create and push reverb-errors).
+     - 5.4 done, not released: vapor `a808882`, `Vapor.reportErrors(.{
+       .url, .release, .environment })`. The JS runtime builds and posts
+       the report (never the crashed wasm), once per crash, at most 10 per
+       page. WASI `fd_write` now logs stdout/stderr (it dropped them,
+       panic messages included). Browser test `/crash` in all four modes.
+       It is `[Unreleased]` in vapor's CHANGELOG (3.2.0, a minor: one
+       addition, and the `recordState` export removed).
+     - Next, 5.5, needs the user's OK: push pg-orm (`38ff7b7`,
+       `34d5d2f`); create `senet-toolbox/reverb-errors` (public) and push
+       it; release vapor 3.2.0 (commit, tag, push); push ryven, and check
+       CI and the backend's Docker build, which fetch them.
    - pg-orm's `crud.zig:666` (`updateErrorGroupStatus`'s error path)
      acquires a connection it never releases. Nothing here uses it now.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~

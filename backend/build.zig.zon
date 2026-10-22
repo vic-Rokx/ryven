@@ -20,8 +20,8 @@
         },
         // The error tables an app's backend writes, and their reads.
         .reverb_errors = .{
-            .url = "git+https://github.com/senet-toolbox/reverb-errors#8a4890b48e57522c47bd3e03d54c872665369533",
-            .hash = "reverb_errors-0.0.0-Noj7uJoOAQDcMyGP4AeUGbWUfLi0CklZ0l9QYpni8Ffq",
+            .url = "git+https://github.com/senet-toolbox/reverb-errors#cbe52c8e66b07365f9d718dbadffb37c9adc3eef",
+            .hash = "reverb_errors-0.0.0-Noj7uGAfAQDIEpz5yDmUHbZR440z1kTnE_Bg0yM1W1R-",
         },
     },
     .paths = .{
