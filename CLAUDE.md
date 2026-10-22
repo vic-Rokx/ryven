@@ -281,8 +281,37 @@ files.
 4. ~~Frontend: every fetch through `backend.url()`, pins by URL, a
    Google-only login page, the dead `/api/users` / `/checkout` calls
    dropped, a browser test.~~ Done.
-5. Error tracking: schema and `/errors/*` on pg-orm, then a reporter (vapor
-   and/or reverb) designed with the user.
+5. Error tracking. Designed with the user on 2026-10-22:
+   - **The app's own backend writes reports.** A vapor app reports its
+     crashes to its own reverb backend, which writes them into `error_*`
+     tables in its Postgres. ryven only reads those tables: no public
+     endpoint and no ingest keys, and the backend stays behind its gate.
+   - **vapor crashes come first** (wasm traps and panics: the stack, route,
+     element and callback args). reverb's own handler errors come later.
+   - **The schema is reverb's `src/store/queries/001` + `002`**, unchanged,
+     as pg-orm models with their DDL from `createTableSql`.
+   - **The writer is a new package, `senet-toolbox/reverb-errors`
+     (public)**, like reverb-auth. It depends on reverb and pg-orm, and
+     holds the models, a migration, the fingerprint, `record` and the POST
+     route vapor reports to, plus the read queries ryven's `/errors/*` use.
+     Apps and ryven's backend pin it by URL. It is developed in
+     `../reverb-errors`, and its GitHub repo is created once ryven is ready
+     to pin it.
+   - The steps:
+     1. pg-orm: foreign keys (`ON DELETE CASCADE`) and indexes in its DDL.
+     2. reverb-errors: the models and migration, the fingerprint (from
+        reverb's `src/errors/fingerprint.zig`), `record` in one
+        transaction, and the POST route on workers. Tests against the
+        54329 container.
+     3. ryven's backend: the `/errors/*` routes the frontend calls (listed
+        in the pages table), behind `admit`, and returning empty lists
+        when the tables don't exist. The browser test seeds a report
+        through `record`.
+     4. vapor: a reporter that posts a crash to a URL the app configures.
+        It needs a browser test, all four modes, and a release.
+     5. Create the GitHub repo, pin it everywhere, and run CI.
+   - pg-orm's `crud.zig:666` (`updateErrorGroupStatus`'s error path)
+     acquires a connection it never releases. It goes away with this step.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
    Done; ryven is pushed to `vic-Rokx/ryven` and CI runs on it. The README's
    screenshots (`docs/`) are of `compose.yml` with a small seeded shop
