@@ -351,7 +351,7 @@ files.
        2026-10-22 in vapor `0f8258a` (memory read before it was set: the
        static generator's hover position, a unit test's `undefined`
        `Element`s) and `98468ed` (the browser runner lets Chrome pick its
-       DevTools port). Green since `98468ed`; not released (after 3.2.0).
+       DevTools port). Green since `98468ed`; released as vapor 3.2.1 (`94007ed`, tag `v3.2.1`).
    - pg-orm's `crud.zig:666` (`updateErrorGroupStatus`'s error path)
      acquires a connection it never releases. Nothing here uses it now.
 6. ~~README, `.env.example`, Dockerfiles, compose, CI, MIT license.~~
