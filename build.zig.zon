@@ -8,8 +8,8 @@
         // sibling checkout, swap one for `.{ .path = "../x" }` for a while;
         // don't commit that form.
         .vapor = .{
-            .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.1.3.tar.gz",
-            .hash = "vapor-3.1.3-VGoNdcr9EwB6qCS806K8fs4Om9gDUQB63QG4FVIF3Z8C",
+            .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.2.1.tar.gz",
+            .hash = "vapor-3.2.1-VGoNdfgSFAAVCA-8uVYek48d0rNwGphnAMHMZDb7wDmj",
         },
         .vaporize = .{
             .url = "git+https://github.com/senet-toolbox/vaporize#42e0db07ed55917de05e48097fcc4a5a647f20d2",

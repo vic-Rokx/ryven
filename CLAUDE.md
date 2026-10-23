@@ -37,7 +37,7 @@ database.
 ## The frontend (this repo)
 
 - Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`).
-- Dependencies are pinned by URL and hash: vapor `v3.1.3`, vaporize
+- Dependencies are pinned by URL and hash: vapor `v3.2.1`, vaporize
   `42e0db0`, opaque-ui `27703c8`. To develop against a sibling checkout,
   swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch "git+https://github.com/senet-toolbox/opaque#<sha>"`
