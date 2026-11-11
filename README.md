@@ -63,6 +63,11 @@ your own database, set `DATABASE_URL` on the `ryven` service. The errors
 page is empty until an app reports a crash; to see it with sample
 reports, run `docker compose exec ryven ryven-seed-errors`.
 
+**Or try it on a sandbox**: `scripts/sandbox.sh` starts Postgres 17 in
+Docker on `127.0.0.1:54330`, with `pg_stat_statements` on, a small shop
+in it and some traffic, and prints the URL to give ryven.
+`scripts/sandbox.sh down` removes it.
+
 **TLS to Postgres is not supported yet**: ryven connects without it, which
 suits a database on the same machine or network. For one that requires
 TLS, such as most hosted Postgres, reach it through an SSH tunnel.

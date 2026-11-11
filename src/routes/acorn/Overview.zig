@@ -366,7 +366,9 @@ fn Sessions(answer: Answer) void {
 
 fn TableUpkeep(answer: Answer) void {
     Grid(
-        &.{ "Table", "Rows", "Dead rows", "Seq scans", "Index scans", "Size", "Vacuumed", "Analyzed" },
+        // Postgres's counts, kept as it works, not counted: exact counts
+        // would read every table on each refresh.
+        &.{ "Table", "Rows (est.)", "Dead rows", "Seq scans", "Index scans", "Size", "Vacuumed", "Analyzed" },
         &.{ 0, 90, 90, 90, 90, 90, 110, 110 },
         answer,
         struct {
