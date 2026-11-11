@@ -8,16 +8,16 @@
         // sibling checkout, swap one for `.{ .path = "../x" }` for a while;
         // don't commit that form.
         .vapor = .{
-            .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.11.0.tar.gz",
-            .hash = "vapor-3.11.0-VGoNdT5RFQBn_Cs733kibtdYtnwg-_p2hYp4UXQYNPRh",
+            .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.12.0.tar.gz",
+            .hash = "vapor-3.12.0-VGoNdYtTFQD5mf6FL5bGOlQAcbSJLPCJhw5sdlAxDM-E",
         },
         .vaporize = .{
             .url = "https://github.com/senet-toolbox/vaporize/archive/refs/tags/v1.1.3.tar.gz",
             .hash = "vaporize-0.0.0-EPBNp4oTDQDpayzvJVIDwUBG_3t0orQ8lj77t09Ywzax",
         },
         .opaque_ui = .{
-            .url = "https://github.com/senet-toolbox/opaque/archive/refs/tags/v0.1.24.tar.gz",
-            .hash = "opaque_ui-0.0.0-UtoLhEIeGQCOPOkxs-B1R7r6ea5iWCSNcil_IkK2axxE",
+            .url = "https://github.com/senet-toolbox/opaque/archive/refs/tags/v0.1.25.tar.gz",
+            .hash = "opaque_ui-0.0.0-UtoLhL4gGQBF4GvRGaujvG1FwTh6CjFrxgZdwdccDrKt",
         },
     },
     .paths = .{
