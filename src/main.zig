@@ -35,6 +35,7 @@ fn layout(page: *const fn () void) void {
         Acorn.renderNavigation();
         Stack()
             .pl(60)
+            .responsive(.mobile, .{ .padding = .all(0) })
             .width(.grow)
             .height(.percent(100))
             .children({

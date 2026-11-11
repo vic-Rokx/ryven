@@ -868,6 +868,13 @@ pub fn render(self: *JsonEditor) void {
                     TextArea()
                         .onMount(onMount, .{self})
                         .ref(&self.text_area)
+                        .ariaLabel("JSON")
+                        // Code, not prose: no spelling marks, capitals or
+                        // corrections from the browser or the keyboard.
+                        .attribute("spellcheck", "false")
+                        .attribute("autocapitalize", "off")
+                        .attribute("autocomplete", "off")
+                        .attribute("autocorrect", "off")
                         .background(.transparent)
                         .val(&self.text)
                         .width(.percent(100))

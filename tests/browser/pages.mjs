@@ -220,6 +220,28 @@ const click = async (text) => {
   fail(`nothing to click that says "${text}"`);
 };
 
+// Presses a key, as the keyboard would.
+const press = async (key, code, keyCode) => {
+  const text = key === "Enter" ? "\r" : undefined;
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, text });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+  await sleep(100);
+};
+
+// Waits up to two seconds for `expression` to be true.
+const waitFor = async (expression, what) => {
+  for (let i = 0; i < 20; i++) {
+    if (await evaluate(expression)) return true;
+    await sleep(100);
+  }
+  fail(what);
+  return false;
+};
+
+const rail = `document.getElementById("nav-rail")`;
+const shown = (el) => `(!!${el} && ${el}.getClientRects().length > 0)`;
+const menuButton = `document.getElementById("nav-menu-button")`;
+
 // Replaces the SQL editor's text, as typing would.
 const typeSql = async (text) => {
   await evaluate(`(() => { const t = document.querySelector("textarea"); t.focus(); t.select(); })()`);
@@ -240,6 +262,9 @@ try {
   // The SQL editor runs a query, and explains a DELETE without deleting.
   console.log("── /sql_editor, running SQL");
   problems.length = 0;
+  // Code, not prose: no spelling marks or corrections.
+  const editor = await evaluate(`(() => { const t = document.querySelector("textarea"); return [t.getAttribute("aria-label"), t.spellcheck, t.getAttribute("autocapitalize"), t.getAttribute("autocorrect")].join(" "); })()`);
+  if (editor !== "SQL false off off") fail(`the SQL editor's attributes: ${editor}`);
   await typeSql("SELECT label, seen_at, id * 10 AS tenfold FROM ryven_browser ORDER BY id");
   await click("Submit ⌘ + Enter");
   // `infinity` is not Unix seconds, so it shows as text.
@@ -282,6 +307,51 @@ try {
     groupStatus = (await sql("SELECT status FROM error_groups WHERE error_type = 'TypeError'")).rows[0][0];
   }
   if (groupStatus !== "resolved") fail(`resolving left the group ${groupStatus}`);
+  for (const p of [...new Set(problems)]) fail(p);
+
+  // The rail's items are buttons the keyboard reaches, each named, with the
+  // current page marked; Tab shows the focus ring and Enter navigates.
+  console.log("── the navigation, by keyboard");
+  problems.length = 0;
+  await send("Page.navigate", { url: site + "/database" });
+  await sleep(1500);
+  const items = await evaluate(`[...${rail}.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent.trim(), b.getAttribute("aria-current")].join(":")).join(" ")`);
+  const wantItems = "Overview:false Errors:false Database:page Router:false Sql Editor:false Profiles:false Tables:false Insights:false Settings:false";
+  if (items !== wantItems) fail(`the rail's items: ${items}`);
+  await press("Tab", "Tab", 9);
+  await press("Tab", "Tab", 9);
+  const focused = await evaluate(`[document.activeElement.getAttribute("aria-label"), getComputedStyle(document.activeElement).outlineStyle].join(" ")`);
+  if (focused !== "Errors solid") fail(`two Tabs: the focus is on "${focused}", not on Errors with its ring`);
+  await press("Enter", "Enter", 13);
+  await waitFor(`location.pathname === "/errors"`, "Enter on Errors did not open /errors");
+  for (const p of [...new Set(problems)]) fail(p);
+
+  // On a phone the rail hides behind the header's menu button. The menu
+  // takes the focus, Escape closes it and gives the focus back, and
+  // choosing a page closes it.
+  console.log("── the navigation, on a phone");
+  problems.length = 0;
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  try {
+    await send("Page.navigate", { url: site + "/database" });
+    await sleep(1500);
+    if (await evaluate(shown(rail))) fail("the rail shows on a phone with its menu closed");
+    if (!(await evaluate(shown(menuButton)))) fail("no menu button on a phone");
+    const wide = await evaluate(`document.documentElement.scrollWidth`);
+    if (wide > 390) fail(`the page is ${wide}px wide on a 390px phone`);
+    await evaluate(`${menuButton}.focus()`);
+    await press("Enter", "Enter", 13);
+    await waitFor(`${shown(rail)} && document.activeElement === ${rail}`, "the menu did not open with the focus in it");
+    if ((await evaluate(`${menuButton}.getAttribute("aria-expanded")`)) !== "true") fail("the open menu's button is not aria-expanded");
+    await press("Escape", "Escape", 27);
+    await waitFor(`!${shown(rail)} && document.activeElement === ${menuButton}`, "Escape did not close the menu and give the focus back");
+    await evaluate(`${menuButton}.click()`);
+    await waitFor(shown(rail), "the menu did not open again");
+    await click("Sql Editor");
+    await waitFor(`location.pathname === "/sql_editor" && !${shown(rail)}`, "choosing Sql Editor did not open it and close the menu");
+  } finally {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  }
   for (const p of [...new Set(problems)]) fail(p);
 
   // A page from another origin cannot reach the database, even though the

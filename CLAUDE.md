@@ -88,7 +88,11 @@ database.
   It checks the schema and rows that are shown, and that a page on
   another origin cannot change the database. It fills the error tables
   with `backend/`'s `ryven-seed-errors`, then checks `/errors` shows the
-  groups, a stack and a group's callback args, and that Resolve resolves. Run `zig build && (cd backend && zig build) && node
+  groups, a stack and a group's callback args, and that Resolve resolves.
+  It also walks the nav by keyboard (the rail's items are named buttons
+  with `aria-current`; Tab shows the ring from `template.html`'s
+  `:focus-visible`), and on a 390px phone, where the rail hides behind the
+  header's menu button (`phone_menu_open` in `Dashboard.zig`). Run `zig build && (cd backend && zig build) && node
   tests/browser/pages.mjs`.
   - Run it against `-Doptimize=ReleaseSmall` too, as CI does: that is
     what the Dockerfile ships. The SQL editor once worked only in Debug
