@@ -340,6 +340,28 @@ try {
     for (const p of [...new Set(problems)]) fail(p);
   }
 
+  // /database reads a table 1,000 rows at a time; past the first batch,
+  // the next is a click away. It once showed the first 1,000 and no more.
+  console.log("── /database, a table of 2,500 rows");
+  problems.length = 0;
+  await sql(`DROP TABLE IF EXISTS ryven_many; CREATE TABLE ryven_many AS SELECT g AS n FROM generate_series(1, 2500) g`);
+  try {
+    await evaluate(`localStorage.setItem("ryven.current_selected_table", "ryven_many")`);
+    await send("Page.navigate", { url: site + "/database" });
+    await sleep(1500);
+    await expectText(["Rows 1–1000; more follow", "Next 1,000"]);
+    await click("Next 1,000");
+    await expectText(["Rows 1001–2000; more follow", "Previous 1,000"]);
+    await click("Next 1,000");
+    await expectText(["Rows 2001–2500"]);
+    if ((await pageText()).includes("Next 1,000")) fail("the last batch offers a next one");
+    await click("Previous 1,000");
+    await expectText(["Rows 1001–2000; more follow"]);
+  } finally {
+    await sql("DROP TABLE IF EXISTS ryven_many");
+  }
+  for (const p of [...new Set(problems)]) fail(p);
+
   // The error dashboard shows a group's callback arguments, and resolves it.
   console.log("── /errors, a group");
   problems.length = 0;

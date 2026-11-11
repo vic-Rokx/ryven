@@ -676,6 +676,7 @@ fn handleInsertResponse(response: Vapor.Fetch.Result) void {
 fn onSelectTable(_: *Opaque.StringSelect, item: *Opaque.StringSelect.Item) void {
     current_table_name = item.value; // ← NEW: remember which table
     Vapor.lib.store("ryven.current_selected_table", current_table_name);
+    row_offset = 0;
     fetchTable(item.value);
 }
 
@@ -683,13 +684,33 @@ fn refresh() void {
     fetchTable(current_table_name);
 }
 
+/// The table is read a batch at a time: the backend answers at most this
+/// many rows, and the table pages through them here.
+const batch_rows = 1000;
+/// Where the batch shown starts.
+var row_offset: usize = 0;
+/// Whether rows follow the batch shown.
+var more_rows = false;
+
+fn nextBatch() void {
+    row_offset += batch_rows;
+    fetchTable(current_table_name);
+}
+
+fn previousBatch() void {
+    row_offset -|= batch_rows;
+    fetchTable(current_table_name);
+}
+
 var table_fetch: ?*Vapor.Fetch.Request = null;
+/// The batch at `row_offset`, in the order Postgres reads the table. One
+/// row past the batch is asked for, so the answer says whether more follow.
 fn fetchTable(table_name: []const u8) void {
     if (table_name.len == 0) return;
     table_fetch = fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
-        .body = Vapor.fmtln("select * from {s}", .{table_name}),
+        .body = Vapor.fmtln("select * from {s} limit {d} offset {d}", .{ table_name, batch_rows + 1, row_offset }),
     });
     table_fetch.?.handle(handleResponse, .{});
 }
@@ -737,6 +758,9 @@ fn handleError(resp: Vapor.Fetch.ErrorResponse) void {
 /// the table widget.
 fn handleSuccess(resp: Vapor.Fetch.Response) void {
     const allocator = Vapor.arena(.persist);
+    // The backend drops the row past the batch, and says it did.
+    const Truncated = struct { truncated: bool = false };
+    more_rows = if (std.json.parseFromSliceLeaky(Truncated, Vapor.arena(.frame), resp.body, .{ .ignore_unknown_fields = true })) |t| t.truncated else |_| false;
 
     var result = Deserializer.QueryResult.fromJson(allocator, resp.body) catch |err| {
         std.log.err("Failed to parse result: {any} {s}", .{ err, resp.body });
@@ -747,6 +771,12 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
     // Free previous result data before populating new data.
     freeResultData(allocator);
 
+    // Rows went since this batch was chosen: back to the first.
+    if (result.rows.len == 0 and row_offset > 0) {
+        row_offset = 0;
+        fetchTable(current_table_name);
+        return;
+    }
     if (result.rows.len == 0) {
         for (result.columns) |col| {
             new_columns.append(.{
@@ -1108,6 +1138,39 @@ fn mount() void {
 // ============================================================================
 // COMPONENTS
 // ============================================================================
+/// Which 1,000 rows are shown, and the way to the others.
+fn Batches() void {
+    Row()
+        .width(.percent(100))
+        .layout(.left_center)
+        .spacing(12)
+        .children({
+        Vapor.TextFmt("Rows {d}–{d}{s}", .{ row_offset + 1, row_offset + rows.items.len, if (more_rows) "; more follow" else "" })
+            .font(14, 300, .palette(.text_color))
+            .end();
+        if (row_offset > 0) {
+            Button(previousBatch, .{})
+                .padding(.xy(10, 4))
+                .border(.thin(.palette(.text_color)))
+                .background(.transparent)
+                .pointer()
+                .children({
+                Text("Previous 1,000").font(14, 300, .palette(.text_color)).end();
+            });
+        }
+        if (more_rows) {
+            Button(nextBatch, .{})
+                .padding(.xy(10, 4))
+                .border(.thin(.palette(.text_color)))
+                .background(.transparent)
+                .pointer()
+                .children({
+                Text("Next 1,000").font(14, 300, .palette(.text_color)).end();
+            });
+        }
+    });
+}
+
 pub fn render() void {
     Stack()
         .onMount(mount, .{})
@@ -1245,6 +1308,7 @@ pub fn render() void {
             });
         } else {
             table.render();
+            if (row_offset > 0 or more_rows) Batches();
         }
     });
     sheet.render();

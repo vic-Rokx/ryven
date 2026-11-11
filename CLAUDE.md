@@ -72,7 +72,7 @@ database.
   | Route | File | Backend calls |
   |---|---|---|
   | `/` | `routes/acorn/Overview.zig` | `GET /stats/{database,activity,tables,queries,history}`, every 5 s while open; `/stats/connection` once |
-  | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser |
+  | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser, 1,000 rows at a time (`LIMIT 1001 OFFSET n`; the backend's `truncated` says more follow) |
   | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
   | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/groups/:id/{frames,events,args}`, `/errors/timeseries`, `POST /errors/groups/:id/status?status=`, `DELETE /errors/groups/:id`, `DELETE /errors/groups/resolved` |
   | `/sql_editor` | `routes/acorn/Sqleditorpage.zig` (+ `SqlPanel`, `ResultStore`, `SchemaPanel`, `HistoryPanel`, `ChartPanel`) | `POST /sql_raw`, `POST /sql_explain`, `GET /sql_schemas`, `GET /dashboard/overview` |
