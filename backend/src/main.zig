@@ -88,5 +88,6 @@ fn listen(server: *app.Server) void {
 test {
     _ = Settings;
     _ = @import("query.zig");
+    _ = @import("history.zig");
     _ = @import("tests.zig");
 }

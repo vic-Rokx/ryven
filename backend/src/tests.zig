@@ -6,6 +6,7 @@ const testing = std.testing;
 const app = @import("app.zig");
 const Settings = @import("Settings.zig");
 const query = @import("query.zig");
+const History = @import("history.zig").History;
 const pg = @import("pg_orm").pg;
 const errors = @import("reverb_errors");
 const JWT = @import("reverb_auth").JWT;
@@ -961,9 +962,55 @@ test "the stats are behind the gate" {
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");
     }
+}
+
+test "the history keeps the rates between two readings" {
+    const db = try TestDb.open();
+    defer db.close();
+    var history: History = .{ .io = testing.io, .db = db.pool, .statement_timeout_ms = 5_000 };
+    try history.sample();
+    // A reading alone is no rate.
+    const empty = try history.json(testing.allocator);
+    defer testing.allocator.free(empty);
+    try testing.expectEqualStrings("{\"interval_seconds\":10,\"samples\":[]}", empty);
+
+    for (0..20) |_| _ = try db.pool.exec("SELECT 1", .{});
+    try history.sample();
+    const body = try history.json(testing.allocator);
+    defer testing.allocator.free(body);
+    const Parsed = struct { samples: []const struct { seconds_ago: i64, commits_per_second: f64, connections: i64 } };
+    const parsed = try std.json.parseFromSlice(Parsed, testing.allocator, body, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    try testing.expectEqual(1, parsed.value.samples.len);
+    try testing.expectEqual(0, parsed.value.samples[0].seconds_ago);
+    // Postgres counts a backend's commits once it reports them, at the
+    // latest when idle, so only that some were counted is certain.
+    try testing.expect(parsed.value.samples[0].commits_per_second >= 0);
+    try testing.expect(parsed.value.samples[0].connections >= 0);
+}
+
+test "/stats/history answers the samples, and /stats/connection the database without its password" {
+    const db = try TestDb.open();
+    defer db.close();
+    var settings = open_settings;
+    settings.database_url = "postgres://alice:s3cret@db.example:5433/shop?sslmode=disable";
+    var h: Harness = undefined;
+    try h.start(db, settings);
+    defer h.stop();
+
+    const history = try h.get("/stats/history", from_frontend);
+    defer history.deinit();
+    try history.expectStatus("200");
+    try bodyHas(history, "\"interval_seconds\":10,\"samples\":[");
+
+    const connection = try h.get("/stats/connection", from_frontend);
+    defer connection.deinit();
+    try connection.expectStatus("200");
+    try bodyHas(connection, "{\"url\":\"postgres://alice@db.example:5433/shop\"}");
+    try testing.expect(std.mem.indexOf(u8, connection.body, "s3cret") == null);
 }

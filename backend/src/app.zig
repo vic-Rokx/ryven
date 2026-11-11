@@ -13,6 +13,7 @@ const errors = @import("reverb_errors");
 const Settings = @import("Settings.zig");
 const catalog = @import("catalog.zig");
 const query = @import("query.zig");
+const History = @import("history.zig").History;
 /// The built frontend, when this binary carries it (`-Dsite`).
 const site = @import("site");
 
@@ -80,6 +81,10 @@ const State = struct {
     gpa: Allocator,
     db: *pg.Pool,
     queries: reverb.Workers(Job, runJob),
+    history: History,
+    /// `DATABASE_URL` without its password or parameters, for the
+    /// overview to show.
+    connection: []const u8,
 };
 var state: State = undefined;
 
@@ -93,9 +98,14 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
         .gpa = gpa,
         .db = db,
         .queries = undefined,
+        .history = .{ .io = io, .db = db, .statement_timeout_ms = settings.statement_timeout_ms },
+        .connection = try connectionLabel(gpa, settings.database_url.?),
     };
+    errdefer gpa.free(state.connection);
     try state.queries.init(gpa, io, .{ .threads = settings.pool_size, .queue = settings.query_queue });
     errdefer state.queries.deinit();
+    try state.history.start();
+    errdefer state.history.deinit();
 
     try server.useCors(.{ .cors_headers = .{
         .origin = .{ .override = settings.allowed_origin },
@@ -114,6 +124,8 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/stats/activity", getStatsActivity, &.{});
     try server.get("/stats/tables", getStatsTables, &.{});
     try server.get("/stats/queries", getStatsQueries, &.{});
+    try server.get("/stats/history", getStatsHistory, &.{});
+    try server.get("/stats/connection", getStatsConnection, &.{});
     try server.post("/sql_raw", postSql, &.{});
     try server.post("/sql_explain", postExplain, &.{});
     try server.get("/errors/groups", getErrorGroups, &.{});
@@ -158,7 +170,9 @@ pub fn onSignIn(allocator: Allocator, user: KeyStone.SignedIn) anyerror![]const 
 /// Stops the workers. Queries already queued still run and send their
 /// replies, so this waits for them.
 pub fn deinit() void {
+    state.history.deinit();
     state.queries.deinit();
+    state.gpa.free(state.connection);
     if (state.settings.signInConfigured()) KeyStone.deinit();
 }
 
@@ -208,6 +222,31 @@ fn getStatsTables(ctx: *Context) !void {
 
 fn getStatsQueries(ctx: *Context) !void {
     try deferQuery(ctx, catalog.stats_queries, false);
+}
+
+/// Kept in memory, so answered on the loop: no query waits behind it.
+fn getStatsHistory(ctx: *Context) !void {
+    if (!try admit(ctx)) return;
+    const body = try state.history.json(ctx.requestAllocator());
+    try ctx.SEND(200, json_type, body);
+}
+
+/// `{"url": "postgres://user@host:5432/db"}`: the database shown, without
+/// the password.
+fn getStatsConnection(ctx: *Context) !void {
+    if (!try admit(ctx)) return;
+    var out: std.Io.Writer.Allocating = .init(ctx.requestAllocator());
+    try std.json.Stringify.value(.{ .url = state.connection }, .{}, &out.writer);
+    try ctx.SEND(200, json_type, out.written());
+}
+
+/// `url` without its password, query and fragment.
+pub fn connectionLabel(allocator: Allocator, url: []const u8) ![]u8 {
+    var uri = std.Uri.parse(url) catch return allocator.dupe(u8, "");
+    uri.password = null;
+    uri.query = null;
+    uri.fragment = null;
+    return std.fmt.allocPrint(allocator, "{f}", .{uri.fmt(.all)});
 }
 
 /// The body is the SQL, run as it is.
