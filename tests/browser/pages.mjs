@@ -31,7 +31,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:54329/assembler_test";
 const single = process.env.RYVEN ? resolve(process.env.RYVEN) : null;
 const api = "http://localhost:8080";
-const site = single ? api : "http://localhost:5173";
+// SITE_PORT moves the site off 5173, when something else has it.
+const sitePort = Number(process.env.SITE_PORT ?? 5173);
+const site = single ? api : `http://localhost:${sitePort}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
@@ -65,7 +67,7 @@ const server = createServer((req, res) => {
   res.writeHead(200, { "content-type": mime[".html"] });
   res.end(readFileSync(join(root, "template.html")));
 });
-if (!single) await new Promise((r, j) => server.listen(5173, "localhost", r).on("error", j));
+if (!single) await new Promise((r, j) => server.listen(sitePort, "localhost", r).on("error", j));
 
 // ── the backend ─────────────────────────────────────────────────────────────
 
@@ -287,6 +289,40 @@ try {
   await expectText(["Delete on ryven_browser", "Execution Time"]);
   const kept = await sql("SELECT count(*) FROM ryven_browser");
   if (kept.rows[0][0] !== 2) fail(`explaining the DELETE deleted rows: ${JSON.stringify(kept)}`);
+  for (const p of [...new Set(problems)]) fail(p);
+
+  // The overview's charts draw the backend's samples, the first of which
+  // comes 10 seconds after it starts; the connection shows without its
+  // password; and the project's name is kept in this browser.
+  console.log("── /, the charts and the name");
+  problems.length = 0;
+  await send("Page.navigate", { url: site + "/" });
+  await sleep(1500);
+  const u = new URL(databaseUrl);
+  await expectText([`${u.protocol}//${u.username}@${u.host}${u.pathname}`]);
+  if ((await pageText()).includes(`${u.username}:${u.password}@`)) fail("the overview shows the database's password");
+  let charted = false;
+  for (let i = 0; i < 60 && !charted; i++) {
+    charted = !(await pageText()).includes("Collecting samples") && (await evaluate(`document.querySelectorAll("g.chart").length`)) === 9;
+    if (!charted) await sleep(500);
+  }
+  if (!charted) fail(`the charts did not draw the samples: ${await evaluate(`document.querySelectorAll("g.chart").length`)} charts; ${(await pageText()).slice(0, 300)}`);
+  await evaluate(`document.querySelector('[aria-label="Rename this project"]').click()`);
+  await waitFor(`!!document.querySelector('input[aria-label="Project name"]')`, "no field to rename the project");
+  await evaluate(`(() => { const t = document.querySelector('input[aria-label="Project name"]'); t.focus(); t.select(); })()`);
+  await send("Input.insertText", { text: "Shop floor" });
+  await press("Enter", "Enter", 13);
+  await expectText(["Shop floor"]);
+  await send("Page.navigate", { url: site + "/" });
+  await sleep(1500);
+  await expectText(["Shop floor"]);
+  // An empty name goes back to the database's.
+  await evaluate(`document.querySelector('[aria-label="Rename this project"]').click()`);
+  await waitFor(`!!document.querySelector('input[aria-label="Project name"]')`, "no field to rename the project again");
+  await evaluate(`(() => { const t = document.querySelector('input[aria-label="Project name"]'); t.focus(); t.select(); })()`);
+  await press("Delete", "Delete", 46);
+  await press("Enter", "Enter", 13);
+  await waitFor(`!document.body.innerText.includes("Shop floor")`, "clearing the name kept it");
   for (const p of [...new Set(problems)]) fail(p);
 
   // /database opens on the table it remembers, or on the first one when

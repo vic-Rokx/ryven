@@ -2,8 +2,8 @@
 
 A dashboard for your Postgres that you run yourself: one binary, pointed
 at your database, in your browser. It shows the database at a glance
-(size, connections, cache hits, what is running now, each table's upkeep,
-the slowest statements), browses schemas and rows, runs SQL with
+(size, connections, cache hits, the last hour of its activity in charts,
+what is running now, each table's upkeep, the slowest statements), browses schemas and rows, runs SQL with
 `EXPLAIN ANALYZE`, shows the crashes your vapor app reports, and has an
 HTTP request tool.
 
@@ -195,7 +195,8 @@ same origin.
 # the backend's routes over a socket, against a real Postgres
 cd backend && TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/ryven_test zig build test
 
-# every page in headless Chrome, against the real backend (ports 8080 and 5173)
+# every page in headless Chrome, against the real backend (ports 8080 and 5173;
+# SITE_PORT=5174 if something else has 5173)
 zig build && (cd backend && zig build) && node tests/browser/pages.mjs
 
 # the same against the one binary (port 8080)

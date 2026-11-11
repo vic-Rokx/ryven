@@ -71,7 +71,7 @@ database.
 
   | Route | File | Backend calls |
   |---|---|---|
-  | `/` | `routes/acorn/Overview.zig` | `GET /stats/{database,activity,tables,queries}`, every 5 s while open |
+  | `/` | `routes/acorn/Overview.zig` | `GET /stats/{database,activity,tables,queries,history}`, every 5 s while open; `/stats/connection` once |
   | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser |
   | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
   | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/groups/:id/{frames,events,args}`, `/errors/timeseries`, `POST /errors/groups/:id/status?status=`, `DELETE /errors/groups/:id`, `DELETE /errors/groups/resolved` |
@@ -203,6 +203,13 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   `application_name = 'ryven'`, so the stats leave the dashboard's own
   sessions out. Ages are seconds (`seconds_since_vacuum`), not
   timestamps.
+- `history.zig`: a thread reads `pg_stat_database`'s totals every 10 s
+  and keeps an hour of rates, for the overview's charts.
+  `GET /stats/history` and `GET /stats/connection` (`DATABASE_URL`
+  without its password) answer on the loop, from memory, behind
+  `admit`. The history starts empty at each start of the backend.
+- The overview's project name is the browser's (`localStorage`
+  `ryven.project_name`); empty is the database's name.
 - `tests.zig` uses `TEST_DATABASE_URL`, defaulting to the 54329
   container's `assembler_test`. It creates and drops `ryven_probe` there,
   and skips when no database answers.
