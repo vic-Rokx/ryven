@@ -1,4 +1,5 @@
-# The ryven backend.
+# The ryven backend alone: the API, for a frontend served elsewhere. For
+# all of ryven in one image, use the Dockerfile at the repository's root.
 #
 #   docker build -t ryven-backend backend
 #   docker run -p 127.0.0.1:8080:8080 --env-file backend/.env ryven-backend
@@ -9,11 +10,9 @@
 FROM debian:bookworm-slim AS build
 
 ARG ZIG_VERSION=0.16.0
-# libssl-dev and libc6-dev: pg.zig translates OpenSSL's headers, which
-# include the C library's.
 ARG TARGETARCH
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl xz-utils libssl-dev libc6-dev \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && case "$TARGETARCH" in \
       amd64|"") arch=x86_64 ;; \
@@ -26,11 +25,14 @@ RUN apt-get update \
 WORKDIR /src
 COPY build.zig build.zig.zon ./
 COPY src src
+COPY tools tools
+# Fetched first, and again on a dropped connection; see ../Dockerfile.
+RUN for i in 1 2 3 4 5; do zig build --fetch=all && break; sleep 5; done
 RUN zig build -Doptimize=ReleaseSafe
 
 FROM debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libssl3 ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 app
 # ryven-seed-errors fills the error tables with sample reports:

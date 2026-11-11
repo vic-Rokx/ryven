@@ -14,9 +14,14 @@
 // backend/; this creates and drops a `ryven_browser` table in it, and
 // reverb-errors' tables.
 //
+// With RYVEN set to a binary from `zig build ryven`, it tests that instead:
+// the site and the API from one process, on http://localhost:8080.
+//
+//   zig build ryven && (cd backend && zig build) && RYVEN=zig-out/bin/ryven node tests/browser/pages.mjs
+//
 // Node >= 22, Chrome.
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize, resolve } from "node:path";
@@ -24,8 +29,9 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:54329/assembler_test";
-const site = "http://localhost:5173";
+const single = process.env.RYVEN ? resolve(process.env.RYVEN) : null;
 const api = "http://localhost:8080";
+const site = single ? api : "http://localhost:5173";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
@@ -41,6 +47,8 @@ const mime = {
   ".js": "text/javascript",
   ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
+  ".css": "text/css",
+  ".woff2": "font/woff2",
 };
 
 const server = createServer((req, res) => {
@@ -57,20 +65,23 @@ const server = createServer((req, res) => {
   res.writeHead(200, { "content-type": mime[".html"] });
   res.end(readFileSync(join(root, "template.html")));
 });
-await new Promise((r, j) => server.listen(5173, "localhost", r).on("error", j));
+if (!single) await new Promise((r, j) => server.listen(5173, "localhost", r).on("error", j));
 
 // ── the backend ─────────────────────────────────────────────────────────────
 
 // A backend left running on the port answered in this one's place once
 // (a second one started beside it), so refuse to run with one there.
 if (await fetch(api).then(() => true, () => false)) throw new Error(`something already answers on ${api}; stop it first`);
-const backendExe = join(root, "backend/zig-out/bin/ryven-backend");
+const backendExe = single ?? join(root, "backend/zig-out/bin/ryven-backend");
 if (!existsSync(backendExe)) throw new Error(`no ${backendExe}; run \`zig build\` in backend/`);
 let backendLog = "";
-const backend = spawn(backendExe, [], {
-  cwd: tmpdir(), // so no backend/.env is read
-  env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl, ALLOWED_ORIGIN: site, PORT: "8080" },
-});
+const backend = single
+  ? // As someone would run it: the database as its argument, nothing else.
+    spawn(backendExe, [databaseUrl], { cwd: tmpdir(), env: { PATH: process.env.PATH } })
+  : spawn(backendExe, [], {
+      cwd: tmpdir(), // so no backend/.env is read
+      env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl, ALLOWED_ORIGIN: site, PORT: "8080" },
+    });
 backend.stdout.on("data", (d) => (backendLog += d));
 backend.stderr.on("data", (d) => (backendLog += d));
 
@@ -369,13 +380,39 @@ try {
   await sleep(300);
   const left = await sql("SELECT count(*) FROM ryven_browser").catch((e) => e.message);
   if (left?.rows?.[0]?.[0] !== 2) fail(`a foreign page changed the database: ${JSON.stringify(left)}`);
+
+  // DNS rebinding: a hostile page can reach this address and port under its
+  // own name, which then arrives as the Host. Its same-origin GET carries
+  // no Origin, as the dashboard's own does, so only the Host tells them
+  // apart.
+  if (single) {
+    console.log("── another name for this address");
+    const status = (host, method, headers = {}) =>
+      new Promise((res, rej) => {
+        const req = httpRequest({ host: "127.0.0.1", port: 8080, path: "/stats/database", method, headers: { Host: host, ...headers } }, (r) => {
+          r.resume();
+          res(r.statusCode);
+        });
+        req.on("error", rej);
+        req.end();
+      });
+    for (const [host, method, headers, want] of [
+      ["localhost:8080", "GET", {}, 200],
+      ["evil.test:8080", "GET", {}, 403],
+      ["evil.test:8080", "GET", { Origin: "http://evil.test:8080" }, 403],
+      ["localhost:8080", "GET", { Origin: "http://localhost:3000" }, 403],
+    ]) {
+      const got = await status(host, method, headers);
+      if (got !== want) fail(`${method} with Host ${host} ${JSON.stringify(headers)}: ${got}, not ${want}`);
+    }
+  }
 } finally {
   await sql("DROP TABLE IF EXISTS ryven_browser").catch(() => {});
   await sql(dropErrorTables).catch(() => {});
   ws.close();
   chrome.kill();
   backend.kill();
-  server.close();
+  if (!single) server.close();
   try { rmSync(profile, { recursive: true, force: true }); } catch {}
 }
 

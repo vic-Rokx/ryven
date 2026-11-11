@@ -6,6 +6,13 @@ const pg = @import("pg_orm").pg;
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const arena = init.arena.allocator();
+    // `ryven postgres://...`: the database to show, as DATABASE_URL would.
+    const args = try init.minimal.args.toSlice(arena);
+    if (args.len > 2 or (args.len == 2 and std.mem.startsWith(u8, args[1], "-"))) {
+        std.log.err("usage: {s} [DATABASE_URL]; every other setting is an environment variable (see .env.example)", .{std.fs.path.basename(args[0])});
+        std.process.exit(2);
+    }
+    if (args.len == 2) try init.environ_map.put("DATABASE_URL", args[1]);
     // Development keeps secrets in a git-ignored `.env`; the real
     // environment wins over it.
     if (std.Io.Dir.cwd().readFileAlloc(io, ".env", arena, .limited(64 * 1024))) |dotenv| {
@@ -33,7 +40,11 @@ pub fn main(init: std.process.Init) !void {
     const uri = std.Uri.parse(settings.database_url.?) catch return error.InvalidDatabaseUrl;
     const db = pg.Pool.initUri(io, init.gpa, uri, .{ .size = settings.pool_size }) catch |err| {
         // Not the URL: it carries the password.
-        std.log.err("could not open the database: {any}", .{err});
+        if (err == error.OpenSSLNotConfigured) {
+            std.log.err("could not open the database: ryven connects without TLS, so drop sslmode from DATABASE_URL; for a database that requires TLS, reach it through an SSH tunnel", .{});
+        } else {
+            std.log.err("could not open the database: {any}", .{err});
+        }
         return err;
     };
     defer db.deinit();
@@ -49,13 +60,29 @@ pub fn main(init: std.process.Init) !void {
     // Before `server.deinit`: queries still queued send their replies.
     defer app.deinit();
 
+    // In a container (HOST=0.0.0.0) the address is wherever its port is
+    // published, which only the host knows.
+    if (app.serves_site and Settings.isLoopback(settings.host)) {
+        std.log.info("ryven is at http://localhost:{d}", .{settings.port});
+    }
     std.log.info("listening on {s}:{d}, CORS origin {s}, sign-in {s}", .{
         settings.host,
         settings.port,
         settings.allowed_origin,
         if (settings.signInConfigured()) "on" else if (settings.allow_any_host_without_sign_in) "off (ALLOW_ANY_HOST_WITHOUT_SIGN_IN)" else "off (loopback only)",
     });
-    try server.listen();
+    // On a thread with room for reverb's receive buffers; see `app.Config`.
+    const loop = try std.Thread.spawn(.{ .stack_size = app.loop_stack_size }, listen, .{&server});
+    loop.join();
+    if (listen_error) |err| return err;
+}
+
+var listen_error: ?anyerror = null;
+
+fn listen(server: *app.Server) void {
+    server.listen() catch |err| {
+        listen_error = err;
+    };
 }
 
 test {

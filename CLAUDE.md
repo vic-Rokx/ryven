@@ -52,9 +52,17 @@ database.
   - `-Dgoogle_client_id` (defaults to the author's client,
     `403015953227-ed9i…`; self-hosters need their own, the same one as
     the backend's `GOOGLE_CLIENT_ID`).
+  - `zig build ryven` builds it ReleaseSmall for the same origin and
+    gives the backend (a lazy path dependency) the site, for one binary,
+    `zig-out/bin/ryven`; `-Dryven-target` cross-compiles it (static musl
+    on Linux), `-Dryven-optimize` sets the server's mode (ReleaseSafe).
   Every backend fetch goes through `routes/backend.zig`'s `url()`. The
   router tool and error replay keep `localhost:8080` as the default host
   for *relative* URLs; those aim at the user's own API, not this backend.
+- `routes/acorn/Shell.zig` is the layout's nav rail and header, and the
+  `Theme` palette the pages share. The sample pages and data it grew out
+  of (`Dashboard.zig`, `/dashboard`, `/insights`) were removed in
+  `0539f21`.
 - `src/main.zig` registers the pages and the layout, and calls
   `KeyStone.init`. `KeyStone.init` has to come after at least one
   `Vapor.Page`: it formats into the frame arena, which panics with no
@@ -63,8 +71,7 @@ database.
 
   | Route | File | Backend calls |
   |---|---|---|
-  | `/` | `routes/acorn/Overview.zig` | static sample data (`traces_data.zig`, `exception_data.zig`) |
-  | `/dashboard` | `routes/acorn/Dashboard.zig` | static sample data, as `/` |
+  | `/` | `routes/acorn/Overview.zig` | `GET /stats/{database,activity,tables,queries}`, every 5 s while open |
   | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser |
   | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
   | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/groups/:id/{frames,events,args}`, `/errors/timeseries`, `POST /errors/groups/:id/status?status=`, `DELETE /errors/groups/:id`, `DELETE /errors/groups/resolved` |
@@ -153,8 +160,28 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   - `READ_ONLY=1` sets `default_transaction_read_only`. That guards
     against mistakes, but SQL can turn it off; the role in `DATABASE_URL`
     is the real boundary.
+- `main.zig` takes `DATABASE_URL` as its one argument too, and runs the
+  event loop on a thread of `app.loop_stack_size` (64 MB): the reverb
+  pinned here keeps two receive buffers of `max_body_size` (8 MB, since
+  the wasm is a response that size bounds) on the loop's stack. Reverb
+  `5211e50` moved them to the heap; pinning it means re-pinning
+  reverb-auth and reverb-errors too (they share reverb's `Context`), and
+  then the thread can go.
+- `-Dsite=<dir>` (from the root's `zig build ryven`) builds the frontend
+  into the binary: `tools/embed_site.zig` writes a `site` module that
+  `@embedFile`s every file. `app.zig` then serves each file, answers the
+  pages in `app.pages` with `template.html` (a page added to the frontend
+  needs its route there), and `GET /` is the overview instead of the
+  ping. `fromDashboard` lets in, from a loopback `Host` only (DNS
+  rebinding arrives under the attacker's name), the page's own `Origin`,
+  or a GET with no `Origin`, which is how browsers send a same-origin
+  GET; the GET routes only read.
+- pg.zig is built without OpenSSL (pg-orm passes no `openssl` option), so
+  no TLS to Postgres: `sslmode=require` fails with
+  `OpenSSLNotConfigured`, which `main` explains. It is also why the
+  binary links no C library but the system's.
 - `app.zig`: the routes are `GET /`, `GET /sql_schemas`,
-  `GET /dashboard/overview`, `POST /sql_raw` (the body is the SQL),
+  `GET /dashboard/overview`, `GET /stats/*`, `POST /sql_raw` (the body is the SQL),
   `POST /sql_explain` (the body is the SQL, **without** `EXPLAIN`), and
   the `/errors` routes in the pages table. They run on `reverb.Workers`
   behind `ctx.deferReply()`, one worker per pooled connection. `admit`
@@ -171,7 +198,11 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
     parameters; `ctx.queryParam()` sees only path parameters.
 - `seed_errors.zig` (`zig build seed-errors`, `ryven-seed-errors` in the
   image): fills `DATABASE_URL`'s error tables with sample reports.
-- `catalog.zig`: the `/sql_schemas` and `/dashboard/overview` SQL.
+- `catalog.zig`: the `/sql_schemas`, `/dashboard/overview` and
+  `/stats/*` SQL. `query.reset` names every pooled connection
+  `application_name = 'ryven'`, so the stats leave the dashboard's own
+  sessions out. Ages are seconds (`seconds_since_vacuum`), not
+  timestamps.
 - `tests.zig` uses `TEST_DATABASE_URL`, defaulting to the 54329
   container's `assembler_test`. It creates and drops `ryven_probe` there,
   and skips when no database answers.
@@ -362,19 +393,27 @@ files.
    Done; ryven is pushed to `vic-Rokx/ryven` and CI runs on it. The README's
    screenshots (`docs/`) are of `compose.yml` with a small seeded shop
    schema (customers, products, orders). The files:
-   - `Dockerfile` builds the frontend (ReleaseSmall, `BACKEND_BASE_URL`
-     and `GOOGLE_CLIENT_ID` build args) and serves it with nginx
-     (`deploy/nginx.conf`: SPA fallback, `/bundle.min.js` from
-     `zig-out/bin`);
-   - `backend/Dockerfile` builds the backend (ReleaseSafe);
-   - `compose.yml` runs Postgres 17, the backend and the frontend, with
-     ports on `127.0.0.1` only and sign-in off through
-     `ALLOW_ANY_HOST_WITHOUT_SIGN_IN=1`;
+   - `Dockerfile` builds `zig build ryven` for `<arch>-linux-musl` and
+     ships it (and `ryven-seed-errors`) on Alpine; `GOOGLE_CLIENT_ID` is
+     a build arg. It fetches with retries first: Docker Desktop's network
+     here drops some of the dozen parallel fetches. (Until `0539f21`+ it
+     was an nginx frontend image beside `backend/Dockerfile`.)
+   - `backend/Dockerfile` builds the API alone (ReleaseSafe);
+   - `compose.yml` runs Postgres 17 and ryven on `127.0.0.1:8080`, with
+     sign-in off through `ALLOW_ANY_HOST_WITHOUT_SIGN_IN=1`;
    - `scripts/serve.mjs` is the dev server on :5173. It serves only
      `zig-out/bin/`, `assets/` and the shell, never the rest of the repo.
    - `.github/workflows/ci.yml` has backend tests on a `postgres:17`
-     service, a frontend check, `tests/browser/pages.mjs`, and
+     service, a frontend check, `tests/browser/pages.mjs` (Debug,
+     ReleaseSmall, and the one binary with `RYVEN=`), and
      `docker compose` up with curl checks.
+   - `.github/workflows/release.yml`: a `v*` tag builds the binary for
+     x86_64/aarch64 Linux (musl) and macOS from one Ubuntu runner and
+     publishes them as the tag's release. Tag only when the user asks.
+7. ~~Download and run.~~ Done 2026-11-11: `zig build ryven`, the overview
+   on real `pg_stat_*` numbers, the fake header controls gone. Not done:
+   TLS to Postgres (needs pg.zig's OpenSSL, which costs the static
+   builds), macOS signing, and the page layouts on phones.
 
 ## Rules (from the user, carried over)
 

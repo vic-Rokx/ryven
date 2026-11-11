@@ -3,6 +3,10 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // The built frontend, served by the backend itself: one binary for the
+    // dashboard and its API. The root build.zig's `ryven` step passes it.
+    // Without it, the backend is the API alone.
+    const site_dir = b.option(std.Build.LazyPath, "site", "A built frontend to serve: template.html, assets/, bundle.min.js and zig-out/bin/vapor.wasm");
 
     const reverb = b.dependency("reverb", .{
         .target = target,
@@ -21,7 +25,27 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const site = if (site_dir) |dir| blk: {
+        const embed = b.addRunArtifact(b.addExecutable(.{
+            .name = "embed_site",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/embed_site.zig"),
+                .target = b.graph.host,
+            }),
+        }));
+        embed.addDirectoryArg(dir);
+        const out = embed.addOutputDirectoryArg("site");
+        break :blk b.createModule(.{ .root_source_file = out.path(b, "site.zig") });
+    } else b.createModule(.{
+        .root_source_file = b.addWriteFiles().add("site.zig",
+            \\pub const File = struct { path: []const u8, content_type: []const u8, body: []const u8 };
+            \\pub const files = [_]File{};
+            \\
+        ),
+    });
+
     const imports: []const std.Build.Module.Import = &.{
+        .{ .name = "site", .module = site },
         .{ .name = "reverb", .module = reverb.module("reverb") },
         .{ .name = "reverb_auth", .module = reverb_auth.module("reverb_auth") },
         .{ .name = "pg_orm", .module = pg_orm.module("pg_orm") },
@@ -36,7 +60,8 @@ pub fn build(b: *std.Build) void {
     });
 
     const exe = b.addExecutable(.{
-        .name = "ryven-backend",
+        // With the site in it, it is all of ryven.
+        .name = if (site_dir != null) "ryven" else "ryven-backend",
         .root_module = exe_mod,
     });
     b.installArtifact(exe);

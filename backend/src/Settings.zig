@@ -149,7 +149,7 @@ fn anyAllowedEmail(settings: *const Settings) bool {
     return std.mem.trim(u8, settings.allowed_emails, " \t,").len > 0;
 }
 
-fn isLoopback(host: []const u8) bool {
+pub fn isLoopback(host: []const u8) bool {
     return std.mem.eql(u8, host, "localhost") or
         std.mem.eql(u8, host, "::1") or
         std.mem.startsWith(u8, host, "127.");

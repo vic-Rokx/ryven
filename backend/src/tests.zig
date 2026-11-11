@@ -99,7 +99,7 @@ const Harness = struct {
         errdefer app.deinit();
         try h.server.bindListener();
         h.port = try h.server.boundPort();
-        h.thread = try std.Thread.spawn(.{}, serve, .{&h.server});
+        h.thread = try std.Thread.spawn(.{ .stack_size = app.loop_stack_size }, serve, .{&h.server});
     }
 
     fn serve(server: *app.Server) void {

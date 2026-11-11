@@ -1,9 +1,11 @@
 # Ryven
 
-A self-hosted dashboard for your Postgres: a schema and table browser, a
-table overview with sizes and counts, SQL with `EXPLAIN ANALYZE`, the
-crashes your vapor app reports, and an HTTP request tool. You run it
-beside your app, against your own database.
+A dashboard for your Postgres that you run yourself: one binary, pointed
+at your database, in your browser. It shows the database at a glance
+(size, connections, cache hits, what is running now, each table's upkeep,
+the slowest statements), browses schemas and rows, runs SQL with
+`EXPLAIN ANALYZE`, shows the crashes your vapor app reports, and has an
+HTTP request tool.
 
 ![The SQL editor, with a query's results](docs/sql-editor.png)
 
@@ -21,25 +23,74 @@ stack:
 - [reverb-errors](https://github.com/senet-toolbox/reverb-errors), the
   crash reports' tables.
 
-| Path | What |
-|---|---|
-| `src/`, `template.html`, `assets/` | the frontend, a vapor app |
-| `backend/` | the backend, a reverb server for one Postgres |
-| `tests/browser/` | headless-Chrome tests of both together |
+## Run it
+
+```sh
+./ryven postgres://user:password@localhost:5432/mydb
+# ryven is at http://localhost:8080
+```
+
+That is all: the dashboard and its API are one process, listening on this
+machine only. Settings beyond the database are environment variables (see
+[Configuration](#configuration)).
+
+**Download** a binary for Linux or macOS from the
+[releases](https://github.com/vic-Rokx/ryven/releases), and unpack it:
+
+```sh
+tar -xzf ryven-*.tar.gz
+# macOS marks downloads as quarantined, and the binary is not signed:
+xattr -d com.apple.quarantine ryven
+```
+
+**Or build it** with [Zig 0.16](https://ziglang.org/download/):
+
+```sh
+git clone https://github.com/vic-Rokx/ryven && cd ryven
+zig build ryven                 # zig-out/bin/ryven
+zig build ryven -Dryven-target=x86_64-linux-musl   # or for another machine
+```
+
+**Or try it in Docker**, with a Postgres of its own:
+
+```sh
+docker compose up --build
+open http://localhost:8080
+```
+
+The port is published on `127.0.0.1` only, and sign-in is off. To show
+your own database, set `DATABASE_URL` on the `ryven` service. The errors
+page is empty until an app reports a crash; to see it with sample
+reports, run `docker compose exec ryven ryven-seed-errors`.
+
+**TLS to Postgres is not supported yet**: ryven connects without it, which
+suits a database on the same machine or network. For one that requires
+TLS, such as most hosted Postgres, reach it through an SSH tunnel.
+
+The slowest statements come from
+[`pg_stat_statements`](https://www.postgresql.org/docs/current/pgstatstatements.html).
+Without it the overview says how to turn it on: add it to
+`shared_preload_libraries`, restart Postgres, and run
+`CREATE EXTENSION pg_stat_statements`.
 
 ## Security, first
 
-The dashboard runs whatever SQL it is sent, so it is as safe as the
-backend's gate.
+The dashboard runs whatever SQL it is sent, so it is as safe as its gate.
 
+- **Without sign-in**, ryven listens on loopback only, and refuses to
+  start on any other host. Any web page you open could still send it
+  requests, so it answers only its own page:
+  - a request whose `Origin` is the dashboard's;
+  - or a GET with no `Origin`, which is how a browser sends a same-origin
+    GET. The GET routes only read, and a page elsewhere cannot read their
+    answers.
+  - Either way, only under a loopback name (`localhost`, `127.0.0.1`). A
+    page that reaches the port by DNS rebinding arrives under its own
+    name, and is refused.
 - **Sign-in.** With `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and
   `SESSION_SECRET` set, every data route needs a session. Sessions go only
   to the Google accounts in `ALLOWED_EMAILS`, which is required. The list
   is checked again on every request.
-- **Without sign-in**, the backend listens on loopback only, and refuses
-  to start on any other host. On loopback, any web page you open can
-  still send requests to it, so it also answers only requests whose
-  `Origin` is the frontend's (`ALLOWED_ORIGIN`).
 - **Use a role with only the rights the dashboard needs.**
   - `READ_ONLY=1` makes transactions read-only by default. That stops
     mistakes, but SQL can turn it back off.
@@ -51,20 +102,6 @@ backend's gate.
   query never reach the next.
 - **`EXPLAIN ANALYZE` runs the statement in a transaction that is rolled
   back**, so explaining a `DELETE` deletes nothing.
-
-## Try it
-
-```sh
-docker compose up --build
-open http://localhost:5173
-```
-
-This runs Postgres 17, the backend and the frontend. Both ports are
-published on `127.0.0.1` only, and sign-in is off. To show your own
-database instead, set `DATABASE_URL` on the `backend` service.
-
-The errors page is empty until an app reports a crash. To see it with
-sample reports: `docker compose exec backend ryven-seed-errors`.
 
 ## Errors from your app
 
@@ -85,10 +122,48 @@ From the errors page you can resolve, ignore and delete groups; a
 resolved group that crashes again comes back as regressed. With
 `READ_ONLY=1` the page only reads.
 
-## Run it from source
+## Configuration
 
-You need Zig 0.16 and Node 18 or newer. The backend also needs OpenSSL's
-headers (`libssl-dev`).
+ryven reads its environment, and a `.env` file in its working directory.
+The real environment wins, and a database given as the argument wins over
+both. `backend/.env.example` lists every setting.
+
+| Variable | Default | |
+|---|---|---|
+| `DATABASE_URL` | (required) | `postgres://user:pass@host:5432/db`, or the first argument. |
+| `HOST`, `PORT` | `127.0.0.1`, `8080` | Any host other than loopback needs sign-in. |
+| `POOL_SIZE` | `4` | Connections, and so the most queries at once. |
+| `QUERY_QUEUE` | `32` | Queries that may wait for a connection. Past this, a query answers 503. |
+| `STATEMENT_TIMEOUT_MS` | `30000` | |
+| `READ_ONLY` | off | `1` makes transactions read-only by default. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | | Your OAuth client. |
+| `SESSION_SECRET` | | 32+ random bytes (`openssl rand -hex 32`). |
+| `ALLOWED_EMAILS` | | Comma-separated. Required with sign-in. |
+| `OAUTH_REDIRECT_URI` | `http://localhost:5173/auth/callback` | The dashboard's `/auth/callback`; must be listed on the OAuth client. |
+| `SECURE_COOKIES`, `COOKIE_SAMESITE` | off, `lax` | Turn on `SECURE_COOKIES` behind HTTPS. `none` needs it. |
+| `ALLOWED_ORIGIN` | `http://localhost:5173` | A frontend served from somewhere else, such as the dev server below. |
+| `ALLOW_ANY_HOST_WITHOUT_SIGN_IN` | off | For a container published on `127.0.0.1` only, as in `compose.yml`. |
+
+### Google sign-in
+
+1. In Google Cloud, create an OAuth client of the "Web application" type.
+   List the dashboard's `/auth/callback` as a redirect URI.
+2. Give ryven the client id and secret, a `SESSION_SECRET`, your
+   `ALLOWED_EMAILS`, and that `OAUTH_REDIRECT_URI`.
+3. Build it with the same client:
+   `zig build ryven -Dgoogle_client_id=<id>`, or the `GOOGLE_CLIENT_ID`
+   build argument of the `Dockerfile`.
+
+## Working on it
+
+| Path | What |
+|---|---|
+| `src/`, `template.html`, `assets/` | the frontend, a vapor app |
+| `backend/` | the server: the API for one Postgres, and with `-Dsite` the frontend too |
+| `tests/browser/` | headless-Chrome tests of both together |
+
+While working on the frontend, run the two halves apart, so a change to
+the frontend needs no backend build. You need Node 18 or newer.
 
 ```sh
 # the backend, on http://localhost:8080
@@ -104,41 +179,10 @@ node scripts/serve.mjs
 cd backend && DATABASE_URL=postgres://... zig build seed-errors
 ```
 
-The frontend is built for a backend at `http://localhost:8080`. Pass
-`-Dbackend_base_url=https://api.example.com` for another one, or leave it
-empty for the same origin.
-
-## Configuration
-
-The backend reads its environment, and a `.env` file in its working
-directory. The real environment wins. `backend/.env.example` lists every
-setting.
-
-| Variable | Default | |
-|---|---|---|
-| `DATABASE_URL` | (required) | `postgres://user:pass@host:5432/db`. Add `?sslmode=require` for TLS. |
-| `HOST`, `PORT` | `127.0.0.1`, `8080` | Any host other than loopback needs sign-in. |
-| `ALLOWED_ORIGIN` | `http://localhost:5173` | The frontend's origin, exactly. |
-| `POOL_SIZE` | `4` | Connections, and so the most queries at once. |
-| `QUERY_QUEUE` | `32` | Queries that may wait for a connection. Past this, a query answers 503. |
-| `STATEMENT_TIMEOUT_MS` | `30000` | |
-| `READ_ONLY` | off | `1` makes transactions read-only by default. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | | Your OAuth client. |
-| `SESSION_SECRET` | | 32+ random bytes (`openssl rand -hex 32`). |
-| `ALLOWED_EMAILS` | | Comma-separated. Required with sign-in. |
-| `OAUTH_REDIRECT_URI` | `http://localhost:5173/auth/callback` | Must be listed on the OAuth client. |
-| `SECURE_COOKIES`, `COOKIE_SAMESITE` | off, `lax` | Turn on `SECURE_COOKIES` behind HTTPS. `none` needs it. |
-| `ALLOW_ANY_HOST_WITHOUT_SIGN_IN` | off | For a container published on `127.0.0.1` only, as in `compose.yml`. |
-
-### Google sign-in
-
-1. In Google Cloud, create an OAuth client of the "Web application" type.
-   List your frontend's `/auth/callback` as a redirect URI.
-2. Give the backend the client id and secret, a `SESSION_SECRET` and your
-   `ALLOWED_EMAILS`.
-3. Build the frontend with the same client:
-   `zig build -Dgoogle_client_id=<id>`, or the `GOOGLE_CLIENT_ID` build
-   argument of the `Dockerfile`.
+Built this way, the frontend calls a backend at `http://localhost:8080`;
+pass `-Dbackend_base_url=https://api.example.com` for another one, or
+leave it empty for the same origin. `zig build ryven` builds it for the
+same origin.
 
 ## Tests
 
@@ -148,6 +192,9 @@ cd backend && TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/ryve
 
 # every page in headless Chrome, against the real backend (ports 8080 and 5173)
 zig build && (cd backend && zig build) && node tests/browser/pages.mjs
+
+# the same against the one binary (port 8080)
+zig build ryven && (cd backend && zig build) && RYVEN=zig-out/bin/ryven node tests/browser/pages.mjs
 ```
 
 The backend's tests skip, and say so, when no database answers.

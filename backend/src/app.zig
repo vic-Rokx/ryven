@@ -13,15 +13,33 @@ const errors = @import("reverb_errors");
 const Settings = @import("Settings.zig");
 const catalog = @import("catalog.zig");
 const query = @import("query.zig");
+/// The built frontend, when this binary carries it (`-Dsite`).
+const site = @import("site");
+
+/// Whether this backend serves the dashboard itself, rather than the API
+/// alone beside a frontend served elsewhere.
+pub const serves_site = site.files.len > 0;
+
+/// The dashboard's pages. Each answers with the app's shell,
+/// `template.html`, and the app shows the page for the path. A page added
+/// to the frontend needs its route here too.
+pub const pages = [_][]const u8{ "/", "/database", "/sql_editor", "/router", "/errors", "/tables", "/profiles", "/settings", "/auth/login", "/auth/callback" };
 
 pub const Config = struct {
     host: []const u8 = "127.0.0.1",
     port: u16 = 8080,
     max: usize = 256,
-    /// Reverb puts a receive buffer of this size on the stack, so it stays
-    /// well under the 8 MB main-thread stack. SQL is a few KB.
-    max_body_size: usize = 1024 * 1024,
+    /// The largest request, and also the largest response: the dashboard's
+    /// wasm (a few MB) is one. SQL is a few KB. The reverb pinned here
+    /// keeps two receive buffers of this size on the event loop's stack,
+    /// so the loop runs on a thread of `loop_stack_size`. Reverb 5211e50
+    /// moved them off the stack; with it pinned, that thread can go.
+    max_body_size: usize = 8 * 1024 * 1024,
 };
+
+/// The event loop's stack: room for two `max_body_size` buffers and the
+/// handlers below them.
+pub const loop_stack_size = 64 * 1024 * 1024;
 
 pub const Server = reverb.Server(Config);
 
@@ -84,7 +102,12 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
         .credentials = .{ .override = "true" },
     } });
 
-    try server.get("/", ping, &.{});
+    if (serves_site) {
+        for (site.files) |file| try server.get(file.path, serveFile, &.{});
+        for (pages) |page| try server.get(page, servePage, &.{});
+    } else {
+        try server.get("/", ping, &.{});
+    }
     try server.get("/sql_schemas", getSchemas, &.{});
     try server.get("/dashboard/overview", getOverview, &.{});
     try server.get("/stats/database", getStatsDatabase, &.{});
@@ -143,6 +166,26 @@ fn ping(ctx: *Context) !void {
     try ctx.STRING("SUCCESS");
 }
 
+/// One of the frontend's files, as it was built in.
+fn serveFile(ctx: *Context) !void {
+    for (site.files) |file| {
+        if (std.mem.eql(u8, file.path, ctx.route)) return send(ctx, file);
+    }
+    try ctx.ERROR(404, "");
+}
+
+/// A page: the app's shell, which shows the page for the path.
+fn servePage(ctx: *Context) !void {
+    for (site.files) |file| {
+        if (std.mem.eql(u8, file.path, "/template.html")) return send(ctx, file);
+    }
+    try ctx.ERROR(404, "");
+}
+
+fn send(ctx: *Context, file: site.File) !void {
+    try ctx.SEND(200, file.content_type, file.body);
+}
+
 fn getSchemas(ctx: *Context) !void {
     try deferQuery(ctx, catalog.schemas, false);
 }
@@ -198,11 +241,11 @@ fn admit(ctx: *Context) !bool {
     const settings = &state.settings;
     const origin = ctx.http_header.origin;
     if (!settings.signInConfigured()) {
-        if (std.mem.eql(u8, origin, settings.allowed_origin)) return true;
+        if (fromDashboard(ctx)) return true;
         try ctx.ERROR(403, "requests must come from the dashboard's origin");
         return false;
     }
-    if (origin.len > 0 and !std.mem.eql(u8, origin, settings.allowed_origin)) {
+    if (origin.len > 0 and !fromDashboard(ctx)) {
         try ctx.ERROR(403, "requests must come from the dashboard's origin");
         return false;
     }
@@ -215,6 +258,39 @@ fn admit(ctx: *Context) !bool {
     if (settings.emailAllowed(session.email)) return true;
     try ctx.ERROR(403, "this account may not use the dashboard");
     return false;
+}
+
+/// Whether the request comes from the dashboard's page: `ALLOWED_ORIGIN`,
+/// or, where this backend serves the dashboard itself, its own origin.
+///
+/// A page this backend served makes same-origin requests, and a browser
+/// sends no `Origin` with a same-origin GET. So a GET without one is let
+/// in, which is safe because the GET routes only read: a page elsewhere
+/// can send one too, but cannot read the answer. Writes are POST and
+/// DELETE, which always carry `Origin`.
+///
+/// Only from a loopback address: DNS rebinding can give a hostile page
+/// this backend's address and port under the page's own name, which is
+/// then its `Host`, and so refused.
+fn fromDashboard(ctx: *Context) bool {
+    const origin = ctx.http_header.origin;
+    if (std.mem.eql(u8, origin, state.settings.allowed_origin)) return true;
+    if (!serves_site) return false;
+    const host = ctx.http_header.host;
+    if (!Settings.isLoopback(hostName(host))) return false;
+    if (origin.len == 0) return std.mem.eql(u8, ctx.http_header.method, "GET");
+    return std.mem.startsWith(u8, origin, "http://") and std.mem.eql(u8, origin["http://".len..], host);
+}
+
+/// A `Host` header's name: without its port, and an IPv6 address without
+/// its brackets.
+fn hostName(host: []const u8) []const u8 {
+    if (std.mem.startsWith(u8, host, "[")) {
+        const end = std.mem.indexOfScalar(u8, host, ']') orelse return host;
+        return host[1..end];
+    }
+    const colon = std.mem.lastIndexOfScalar(u8, host, ':') orelse return host;
+    return host[0..colon];
 }
 
 /// Answers what it can at once, and hands `sql` to a query worker.

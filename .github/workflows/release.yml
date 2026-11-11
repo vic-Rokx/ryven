@@ -1,0 +1,36 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds ryven for Linux and macOS and
+# publishes the binaries as that tag's GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  ZIG_VERSION: 0.16.0
+
+jobs:
+  binaries:
+    name: Binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      # Every target from this one machine: Zig cross-compiles, and ryven
+      # links no C library but the system's (static musl on Linux).
+      - name: Build
+        run: |
+          for target in x86_64-linux-musl aarch64-linux-musl x86_64-macos aarch64-macos; do
+            zig build ryven -Dryven-target="$target" --prefix "out/$target"
+            tar -czf "ryven-$GITHUB_REF_NAME-$target.tar.gz" -C "out/$target/bin" ryven
+          done
+          sha256sum ryven-*.tar.gz > SHA256SUMS
+      - name: Publish
+        run: gh release create "$GITHUB_REF_NAME" ryven-*.tar.gz SHA256SUMS --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

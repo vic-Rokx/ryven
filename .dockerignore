@@ -2,5 +2,9 @@
 .zig-cache
 zig-pkg
 zig-out
-backend
 tests
+# The backend's sources go in; its builds and secrets do not.
+backend/.zig-cache
+backend/zig-pkg
+backend/zig-out
+backend/.env
