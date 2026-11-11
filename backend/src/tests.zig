@@ -877,8 +877,7 @@ test "the database stats name the database and count what is in it" {
     try testing.expect(row.get("max_connections").?.integer > 0);
     // ryven_probe at least.
     try testing.expect(row.get("tables").?.integer >= 1);
-    // Unix seconds, as every timestamp is sent.
-    _ = try std.fmt.parseInt(i64, row.get("started_at").?.string, 10);
+    try testing.expect(row.get("uptime_seconds").?.integer >= 0);
 }
 
 test "the activity stats show another session and leave the dashboard's own out" {
@@ -933,7 +932,8 @@ test "the table stats count a table's rows and scans" {
         try testing.expectEqualStrings("public", row.get("schema").?.string);
         try testing.expectEqual(@as(i64, 3), row.get("live_rows").?.integer);
         try testing.expect(row.get("total_size").?.integer > 0);
-        _ = try std.fmt.parseInt(i64, row.get("last_analyze").?.string, 10);
+        try testing.expect(row.get("seconds_since_analyze").?.integer >= 0);
+        try testing.expectEqual(std.json.Value.null, row.get("seconds_since_vacuum").?);
         return;
     }
     return error.ProbeTableMissing;

@@ -50,6 +50,7 @@ pub const overview =
 ;
 
 /// `GET /stats/database`: one row about the database and its server.
+/// Times are ages in seconds, so the page needs no clock of its own.
 /// Connections count this database's sessions, the dashboard's own
 /// (`application_name = 'ryven'`) left out.
 pub const stats_database =
@@ -57,7 +58,7 @@ pub const stats_database =
     \\  current_database() AS database,
     \\  current_setting('server_version') AS version,
     \\  pg_database_size(current_database()) AS size_bytes,
-    \\  pg_postmaster_start_time() AS started_at,
+    \\  extract(epoch FROM now() - pg_postmaster_start_time())::bigint AS uptime_seconds,
     \\  a.connections,
     \\  a.active,
     \\  a.idle_in_transaction,
@@ -69,7 +70,7 @@ pub const stats_database =
     \\  d.temp_bytes,
     \\  (SELECT count(*) FROM pg_locks l WHERE NOT l.granted) AS waiting_locks,
     \\  (SELECT count(*) FROM pg_stat_user_tables) AS tables,
-    \\  d.stats_reset
+    \\  extract(epoch FROM now() - d.stats_reset)::bigint AS seconds_since_stats_reset
     \\FROM pg_stat_database d,
     \\  (SELECT count(*) AS connections,
     \\          count(*) FILTER (WHERE state = 'active') AS active,
@@ -101,7 +102,8 @@ pub const stats_activity =
 
 /// `GET /stats/tables`: each user table's upkeep: rows live and dead,
 /// sequential and index scans, and when it was last vacuumed and
-/// analyzed, by hand or by autovacuum; the largest first.
+/// analyzed, by hand or by autovacuum (seconds ago, null for never); the
+/// largest first.
 pub const stats_tables =
     \\SELECT
     \\  schemaname AS schema,
@@ -111,8 +113,8 @@ pub const stats_tables =
     \\  seq_scan,
     \\  idx_scan,
     \\  pg_total_relation_size(relid) AS total_size,
-    \\  greatest(last_vacuum, last_autovacuum) AS last_vacuum,
-    \\  greatest(last_analyze, last_autoanalyze) AS last_analyze
+    \\  extract(epoch FROM now() - greatest(last_vacuum, last_autovacuum))::bigint AS seconds_since_vacuum,
+    \\  extract(epoch FROM now() - greatest(last_analyze, last_autoanalyze))::bigint AS seconds_since_analyze
     \\FROM pg_stat_user_tables
     \\ORDER BY pg_total_relation_size(relid) DESC, relname
     \\LIMIT 100
