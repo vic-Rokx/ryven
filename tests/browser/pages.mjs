@@ -187,8 +187,9 @@ async function expectText(wanted) {
 // ── the pages ───────────────────────────────────────────────────────────────
 
 const pages = [
-  ["/", ["Overview"]],
-  ["/dashboard", []],
+  // Postgres's own statistics, from GET /stats/*: the table this test
+  // made, and pg_stat_statements, which the test database lacks.
+  ["/", ["PostgreSQL", "Connections", "Cache hits", "public.ryven_browser", "pg_stat_statements is not installed"]],
   // The schema, from GET /sql_schemas: the first table, alphabetically.
   ["/tables", ["error_groups", "fingerprint", "timestamp with time zone", "gen_random_uuid()"]],
   // The first table's rows, from POST /sql_raw.
@@ -316,7 +317,7 @@ try {
   await send("Page.navigate", { url: site + "/database" });
   await sleep(1500);
   const items = await evaluate(`[...${rail}.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent.trim(), b.getAttribute("aria-current")].join(":")).join(" ")`);
-  const wantItems = "Overview:false Errors:false Database:page Router:false Sql Editor:false Profiles:false Tables:false Insights:false Settings:false";
+  const wantItems = "Overview:false Errors:false Database:page Router:false Sql Editor:false Profiles:false Tables:false Settings:false";
   if (items !== wantItems) fail(`the rail's items: ${items}`);
   await press("Tab", "Tab", 9);
   await press("Tab", "Tab", 9);

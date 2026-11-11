@@ -6,7 +6,7 @@ const Text = Vapor.Text;
 const TextFmt = Vapor.TextFmt;
 const TextField = Vapor.TextField;
 const Heading = Vapor.Heading;
-const Acorn = @import("routes/acorn/Dashboard.zig");
+const Shell = @import("routes/acorn/Shell.zig");
 const Opaque = @import("opaque-ui");
 const KeyStone = @import("keystone");
 const backend = @import("routes/backend.zig");
@@ -32,7 +32,7 @@ fn layout(page: *const fn () void) void {
         .scroll(.none())
         .layout(.top_left)
         .children({
-        Acorn.renderNavigation();
+        Shell.renderNavigation();
         Stack()
             .pl(60)
             .responsive(.mobile, .{ .padding = .all(0) })
@@ -40,7 +40,7 @@ fn layout(page: *const fn () void) void {
             .height(.percent(100))
             .children({
             // Header
-            Acorn.renderHeader();
+            Shell.renderHeader();
             Vapor.Spacer(32)
                 .width(.percent(100))
                 .end();
@@ -86,7 +86,6 @@ pub export fn init() void {
         .infinite()
         .build();
 
-    Acorn.init();
     LoginPage.init();
     CallbackPage.init();
     Router.init();

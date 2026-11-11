@@ -13,7 +13,7 @@ const Tabs = Opaque.Tabs;
 const Row = Vapor.Row;
 const Field = Opaque.Field;
 const TextFmt = Vapor.TextFmt;
-const Theme = @import("../acorn/Dashboard.zig").Theme;
+const Theme = @import("../acorn/Shell.zig").Theme;
 
 const RequestStore = @import("RequestStore.zig");
 const ResponseStore = @import("ResponseStore.zig");

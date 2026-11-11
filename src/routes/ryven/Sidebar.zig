@@ -14,7 +14,7 @@ const Button = Vapor.Button;
 
 const RequestStore = @import("RequestStore.zig");
 const HistoryPanel = @import("HistoryPanel.zig");
-const Theme = @import("../acorn/Dashboard.zig").Theme;
+const Theme = @import("../acorn/Shell.zig").Theme;
 
 // ── State ────────────────────────────────────────────────────────────
 
