@@ -842,3 +842,128 @@ test "the /errors routes answer empty lists before the app has recorded anything
     try groups.expectStatus("200");
     try testing.expectEqualStrings("[]", groups.body);
 }
+
+/// An answer's rows, each as its columns by name.
+fn namedRows(arena: std.mem.Allocator, body: []const u8) ![]std.json.ObjectMap {
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{});
+    const columns = parsed.object.get("columns").?.array.items;
+    const rows = parsed.object.get("rows").?.array.items;
+    const named = try arena.alloc(std.json.ObjectMap, rows.len);
+    for (rows, named) |row, *out| {
+        out.* = .empty;
+        for (columns, row.array.items) |column, value| try out.put(arena, column.object.get("name").?.string, value);
+    }
+    return named;
+}
+
+test "the database stats name the database and count what is in it" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const response = try h.get("/stats/database", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const rows = try namedRows(arena.allocator(), response.body);
+    try testing.expectEqual(@as(usize, 1), rows.len);
+    const row = rows[0];
+    try testing.expect(row.get("database").?.string.len > 0);
+    try testing.expect(std.ascii.isDigit(row.get("version").?.string[0]));
+    try testing.expect(row.get("size_bytes").?.integer > 0);
+    try testing.expect(row.get("max_connections").?.integer > 0);
+    // ryven_probe at least.
+    try testing.expect(row.get("tables").?.integer >= 1);
+    // Unix seconds, as every timestamp is sent.
+    _ = try std.fmt.parseInt(i64, row.get("started_at").?.string, 10);
+}
+
+test "the activity stats show another session and leave the dashboard's own out" {
+    const db = try TestDb.open();
+    defer db.close();
+    // Held, so it sits idle under its own name while the route runs on the
+    // pool's other connection.
+    const other = try db.pool.acquire();
+    defer db.pool.release(other);
+    _ = try other.exec("SET application_name = 'ryven_probe_session'", .{});
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    const response = try h.get("/stats/activity", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var seen = false;
+    for (try namedRows(arena.allocator(), response.body)) |row| {
+        const name = row.get("application_name").?.string;
+        try testing.expect(!std.mem.eql(u8, name, "ryven"));
+        // Its own query, running as it reads the list.
+        try testing.expect(std.mem.indexOf(u8, row.get("query").?.string, "pg_stat_activity") == null);
+        if (std.mem.eql(u8, name, "ryven_probe_session")) {
+            seen = true;
+            try testing.expectEqualStrings("idle", row.get("state").?.string);
+        }
+    }
+    try testing.expect(seen);
+}
+
+test "the table stats count a table's rows and scans" {
+    const db = try TestDb.open();
+    defer db.close();
+    // The counters are flushed by the backend that did the work; ANALYZE
+    // sets the live row count at once.
+    _ = try db.pool.exec("ANALYZE ryven_probe", .{});
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+
+    const response = try h.get("/stats/tables", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    for (try namedRows(arena.allocator(), response.body)) |row| {
+        if (!std.mem.eql(u8, row.get("table_name").?.string, "ryven_probe")) continue;
+        try testing.expectEqualStrings("public", row.get("schema").?.string);
+        try testing.expectEqual(@as(i64, 3), row.get("live_rows").?.integer);
+        try testing.expect(row.get("total_size").?.integer > 0);
+        _ = try std.fmt.parseInt(i64, row.get("last_analyze").?.string, 10);
+        return;
+    }
+    return error.ProbeTableMissing;
+}
+
+test "the query stats answer 42P01 when pg_stat_statements is not installed" {
+    const db = try TestDb.open();
+    defer db.close();
+    var installed = try db.run("SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements'", quick);
+    defer installed.deinit();
+    if (std.mem.indexOf(u8, installed.body, "[[0]]") == null) return error.SkipZigTest;
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    const response = try h.get("/stats/queries", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("400");
+    try bodyHas(response, "\"code\":\"42P01\"");
+}
+
+test "the stats are behind the gate" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries" }) |path| {
+        const response = try h.get(path, "Origin: http://evil.test\r\n");
+        defer response.deinit();
+        try response.expectStatus("403");
+    }
+}

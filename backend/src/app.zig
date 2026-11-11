@@ -87,6 +87,10 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/", ping, &.{});
     try server.get("/sql_schemas", getSchemas, &.{});
     try server.get("/dashboard/overview", getOverview, &.{});
+    try server.get("/stats/database", getStatsDatabase, &.{});
+    try server.get("/stats/activity", getStatsActivity, &.{});
+    try server.get("/stats/tables", getStatsTables, &.{});
+    try server.get("/stats/queries", getStatsQueries, &.{});
     try server.post("/sql_raw", postSql, &.{});
     try server.post("/sql_explain", postExplain, &.{});
     try server.get("/errors/groups", getErrorGroups, &.{});
@@ -145,6 +149,22 @@ fn getSchemas(ctx: *Context) !void {
 
 fn getOverview(ctx: *Context) !void {
     try deferQuery(ctx, catalog.overview, false);
+}
+
+fn getStatsDatabase(ctx: *Context) !void {
+    try deferQuery(ctx, catalog.stats_database, false);
+}
+
+fn getStatsActivity(ctx: *Context) !void {
+    try deferQuery(ctx, catalog.stats_activity, false);
+}
+
+fn getStatsTables(ctx: *Context) !void {
+    try deferQuery(ctx, catalog.stats_tables, false);
+}
+
+fn getStatsQueries(ctx: *Context) !void {
+    try deferQuery(ctx, catalog.stats_queries, false);
 }
 
 /// The body is the SQL, run as it is.

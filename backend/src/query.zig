@@ -35,7 +35,8 @@ pub const Answer = struct {
 
 /// Sets a pooled connection up for a query: whatever an earlier query set
 /// on it (settings, temporary tables, prepared statements, a role, a
-/// `search_path`) goes first, then this backend's session settings.
+/// `search_path`) goes first, then this backend's session settings. The
+/// connection is named `ryven`, so the activity stats can leave it out.
 pub fn reset(conn: *pg.Conn, options: Options) !void {
     try conn.execIgnoringState("DISCARD ALL");
     var session_buf: [256]u8 = undefined;
@@ -44,7 +45,7 @@ pub fn reset(conn: *pg.Conn, options: Options) !void {
     try conn.execIgnoringState(try std.fmt.bufPrint(&session_buf,
         \\SET statement_timeout = {d}; SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD';
         \\SET IntervalStyle = 'iso_8601'; SET bytea_output = 'hex';
-        \\SET default_transaction_read_only = {s}
+        \\SET application_name = 'ryven'; SET default_transaction_read_only = {s}
     , .{ options.statement_timeout_ms, if (options.read_only) "on" else "off" }));
 }
 
