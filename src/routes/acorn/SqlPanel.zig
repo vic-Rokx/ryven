@@ -129,7 +129,7 @@ pub fn render() void {
                 .padding(.xy(12, 8))
                 .layout(.x_between_center)
                 .children({
-                Text("Run Diagostic")
+                Text("Run Diagnostic")
                     .font(16, 300, .palette(.text_color))
                     .end();
 
