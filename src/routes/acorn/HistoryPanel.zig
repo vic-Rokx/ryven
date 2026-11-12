@@ -164,6 +164,7 @@ fn deleteEntry(entry: *const Entry) void {
 fn loadEntry(entry: *const Entry) void {
     SQLEditor.editor.text = entry.sql;
     SQLEditor.editor.parse();
+    @import("Sidebar.zig").phone_open = false;
 }
 
 fn saveAsQuery(entry: *const Entry) void {

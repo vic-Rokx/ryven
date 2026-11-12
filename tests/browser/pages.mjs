@@ -425,9 +425,7 @@ try {
     // scrolls down scrolls sideways too (overflow-x computes to auto), and
     // others clip. What may be wider: a table that scrolls sideways on
     // purpose (overflow-x: scroll), and text that ends in an ellipsis.
-    for (const path of ["/", "/database"]) {
-      await send("Page.navigate", { url: site + path });
-      await sleep(2500);
+    const tooWide = async (what) => {
       const wide = await evaluate(`(() => {
         const wide = [];
         for (const el of document.querySelectorAll("body *")) {
@@ -438,8 +436,45 @@ try {
         }
         return wide;
       })()`);
-      for (const w of wide) fail(`on a 390px phone, ${path} is too wide at ${w}`);
+      for (const w of wide) fail(`on a 390px phone, ${what} is too wide at ${w}`);
+    };
+    for (const path of ["/", "/database", "/errors", "/sql_editor"]) {
+      await send("Page.navigate", { url: site + path });
+      await sleep(2500);
+      await tooWide(path);
     }
+
+    // The errors list and an error's detail take the screen in turn.
+    const showsText = (text) => `[...document.querySelectorAll("body *")].some((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getClientRects().length > 0)`;
+    const backToErrors = `document.querySelector('[aria-label="Back to the errors"]')`;
+    const errorsList = showsText("[resolved]");
+    await send("Page.navigate", { url: site + "/errors" });
+    await waitFor(`${errorsList} && !${showsText("Resolve")}`, "on a phone, /errors does not open on the list alone");
+    await click("RuntimeError in drafts.save");
+    if (await waitFor(`${shown(backToErrors)} && ${showsText("Resolve")} && !${errorsList}`, "tapping an error on a phone does not show its detail alone")) {
+      await tooWide("an error's detail");
+    }
+    await evaluate(`${backToErrors}.click()`);
+    await waitFor(`${errorsList} && !${shown(backToErrors)}`, "Back does not return to the errors list");
+
+    // The SQL editor's sidebar takes the screen from a button, and gives
+    // it back on Back or a chosen query.
+    const sidebarButton = `document.querySelector('[aria-label="Queries, history and schemas"]')`;
+    const backToEditor = `document.querySelector('[aria-label="Back to the editor"]')`;
+    const sidebar = showsText("[history]");
+    const editorShown = showsText("Submit ⌘ + Enter");
+    await send("Page.navigate", { url: site + "/sql_editor" });
+    await waitFor(`${editorShown} && !${sidebar}`, "on a phone, /sql_editor does not open on the editor alone");
+    await evaluate(`${sidebarButton}.click()`);
+    if (await waitFor(`${sidebar} && !${editorShown}`, "the sidebar button does not show the sidebar alone")) {
+      await tooWide("the SQL editor's sidebar");
+    }
+    await evaluate(`${backToEditor}.click()`);
+    await waitFor(`${editorShown} && !${sidebar}`, "Back does not return to the editor");
+    await evaluate(`${sidebarButton}.click()`);
+    await waitFor(sidebar, "the sidebar did not open again");
+    await click("Query #1");
+    await waitFor(`${editorShown} && !${sidebar}`, "choosing a query does not return to the editor");
   } finally {
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   }

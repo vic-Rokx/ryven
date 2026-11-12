@@ -119,6 +119,7 @@ pub fn SeverityBadge(severity: ErrorStore.Severity) Vapor.Builder(.pure) {
 
 fn selectError(err: *ErrorStore.ErrorEvent) void {
     ErrorStore.selectError(err);
+    ErrorStore.phone_detail = true;
 }
 
 fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
@@ -283,6 +284,11 @@ pub fn render() void {
 
     Stack()
         .width(.percent(28))
+        // A phone shows the list alone, or the detail alone.
+        .responsive(.mobile, .{
+            .size = .w(.percent(100)),
+            .flex_type = if (ErrorStore.phone_detail) .hidden else null,
+        })
         .height(.percent(100))
         .border(.right(1, .palette(.border_color_light)))
         .children({

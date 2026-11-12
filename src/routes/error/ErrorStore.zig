@@ -219,6 +219,9 @@ pub const SortField = enum { last_seen, first_seen, occurrences, severity };
 
 pub var selected_error: ?*ErrorEvent = null;
 pub var selected_index: ?usize = null;
+/// On a phone the list and the detail take the screen in turn: the
+/// detail once an error is tapped, the list again on Back.
+pub var phone_detail: bool = false;
 
 // StackTrace tree component
 pub var st: StackTrace = undefined;

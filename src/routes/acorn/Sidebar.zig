@@ -59,8 +59,17 @@ pub fn deleteTabEvent(name: []const u8, evt: *Vapor.Event) void {
     filterTabs();
 }
 
+/// On a phone the sidebar takes the screen in place of the editor, from
+/// the button beside the query tabs; choosing a query goes back.
+pub var phone_open: bool = false;
+
+pub fn togglePhone() void {
+    phone_open = !phone_open;
+}
+
 pub fn changeTab(tab: []const u8, _: *Vapor.Event) void {
     QueryStore.selectByTitle(tab);
+    phone_open = false;
 }
 
 pub fn closeTab(tab: []const u8) void {
@@ -228,10 +237,27 @@ fn QueryList() void {
 pub fn render() void {
     Stack()
         .width(.expand)
+        .responsive(.mobile, .{
+            .size = .w(.percent(100)),
+            .flex_type = if (phone_open) null else .hidden,
+        })
         .height(.percent(100))
         .padding(.horizontal(12))
         .spacing(4)
         .children({
+        Vapor.Button(togglePhone, .{})
+            .showOn(.mobile)
+            .ariaLabel("Back to the editor")
+            .width(.percent(100))
+            .layout(.left_center)
+            .spacing(8)
+            .padding(.xy(4, 10))
+            .background(.transparent)
+            .pointer()
+            .children({
+            Icon(.arrow_left).font(16, 300, .palette(.text_color)).end();
+            Text("Editor").font(14, 300, .palette(.text_color)).end();
+        });
         Stack()
             .width(.percent(100))
             .children({

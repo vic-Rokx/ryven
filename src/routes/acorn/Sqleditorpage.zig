@@ -118,6 +118,10 @@ fn render() void {
         Stack()
             .scroll(.none())
             .width(.percent(80))
+            .responsive(.mobile, .{
+                .size = .w(.percent(100)),
+                .flex_type = if (Sidebar.phone_open) .hidden else null,
+            })
             .height(.grow)
             .children({
 
@@ -129,7 +133,20 @@ fn render() void {
                     .width(.percent(100))
                     .padding(.xy(12, 8))
                     .spacing(12)
+                    .responsive(.mobile, .{ .scroll = .scrollX() })
                     .children({
+                    // The sidebar, on a phone.
+                    Vapor.Button(Sidebar.togglePhone, .{})
+                        .showOn(.mobile)
+                        .ariaLabel("Queries, history and schemas")
+                        .size(.hw(.px(28), .px(28)))
+                        .layout(.center)
+                        .border(.thin(.palette(.text_color)))
+                        .children({
+                        Icon(.list_ul)
+                            .font(14, 300, Theme.text)
+                            .end();
+                    });
                     _ = Tabs.create("sql-tabs", Sidebar.tabItems())
                         .default(Sidebar.currentTabDefault())
                         .onClick(Sidebar.reparseSql)
@@ -152,6 +169,7 @@ fn render() void {
                 .layout(.x_between_center)
                 .width(.percent(100))
                 .padding(.all(16))
+                .responsive(.mobile, .{ .flex_wrap = .wrap, .spacing = 12, .padding = .all(12) })
                 .children({
                 tab_index = Tabs.NavBar("editor-tabs", &.{
                     "Results",
@@ -174,6 +192,7 @@ fn render() void {
                         .children({
                         Text("Submit ⌘ + Enter")
                             .font(14, 300, .palette(.background))
+                            .inlineStyle("white-space: nowrap;", .{})
                             .end();
                     });
                     Button(ResultStore.downloadJson, .{})
@@ -233,6 +252,7 @@ fn renderResultsTab() void {
                         Stack()
                             .spacing(8)
                             .width(.percent(30))
+                            .responsive(.mobile, .{ .size = .w(.percent(90)) })
                             .border(.thin(.palette(.text_color)))
                             .padding(.all(8))
                             .children({
@@ -247,6 +267,7 @@ fn renderResultsTab() void {
                         Stack()
                             .spacing(8)
                             .width(.percent(30))
+                            .responsive(.mobile, .{ .size = .w(.percent(90)) })
                             .border(.thin(.palette(.text_color)))
                             .padding(.all(8))
                             .children({

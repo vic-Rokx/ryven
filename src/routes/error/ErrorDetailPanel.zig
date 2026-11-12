@@ -222,6 +222,8 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
                     if (!stack_show_all and !frame.is_app_code) continue;
                     Box()
                         .width(.percent(100))
+                        // On a phone the file goes under the function.
+                        .responsive(.mobile, .{ .direction = .column })
                         .border(.sharp(.all(1), .palette(.text_color)))
                         .shadow(.card(.palette(.text_color)))
                         .padding(.all(10))
@@ -255,6 +257,7 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
                         TextFmt("{s}:{d}:{d}", .{ frame.file, frame.line, frame.column })
                             .font(13, 400, .palette(.text_color))
                             .fontFamily("IBM Plex Mono,monospace")
+                            .inlineStyle("overflow-wrap: anywhere;", .{})
                             .end();
                     });
                 }
@@ -830,6 +833,7 @@ pub fn BracketComponent(_: *Tabs, name: []const u8, is_active: bool) void {
         .pointer()
         .fontFamily("IBM Plex Sans,monospace")
         .font(16, 300, if (is_active) Theme.text else Theme.text_secondary)
+        .inlineStyle("white-space: nowrap;", .{})
         .end();
 }
 
@@ -1027,11 +1031,16 @@ pub var current_args: []const u8 = "";
 
 // ── Main Render ─────────────────────────────────────────────────────
 
+fn backToList() void {
+    ErrorStore.phone_detail = false;
+}
+
 pub fn render() void {
     const err = ErrorStore.selected_error orelse {
         // Empty state
         Box()
             .width(.expand)
+            .responsive(.mobile, .{ .flex_type = if (ErrorStore.phone_detail) null else .hidden })
             .height(.percent(100))
             .layout(.center)
             .children({
@@ -1055,9 +1064,27 @@ pub fn render() void {
 
     Stack()
         .width(.expand)
+        // On a phone, only once an error is tapped (see ErrorListPanel).
+        .responsive(.mobile, .{ .flex_type = if (ErrorStore.phone_detail) null else .hidden })
         .height(.percent(100))
         .scroll(.none())
         .children({
+
+        // Back to the list, on a phone.
+        Vapor.Button(backToList, .{})
+            .showOn(.mobile)
+            .ariaLabel("Back to the errors")
+            .width(.percent(100))
+            .layout(.left_center)
+            .spacing(8)
+            .padding(.xy(16, 10))
+            .border(.bottom(1, .palette(.border_color_light)))
+            .background(.transparent)
+            .pointer()
+            .children({
+            Icon(.arrow_left).font(16, 300, .palette(.text_color)).end();
+            Text("Errors").font(14, 300, .palette(.text_color)).end();
+        });
 
         // Error header
         Box()
@@ -1067,12 +1094,14 @@ pub fn render() void {
             .spacing(12)
             .wrap(.wrap)
             .height(.px(114))
+            .responsive(.mobile, .{ .size = .h(.auto) })
             .children({
 
-            // Title row
+            // Title row: on a phone the actions go under the title.
             Box()
                 .width(.percent(100))
                 .layout(.x_between_center)
+                .responsive(.mobile, .{ .flex_wrap = .wrap, .spacing = 8 })
                 .children({
                 Box()
                     .layout(.left_center)
@@ -1148,10 +1177,11 @@ pub fn render() void {
                 .end();
         });
 
-        // Tab bar
+        // Tab bar, which scrolls sideways on a phone.
         Box()
             .width(.percent(100))
             .padding(.xy(16, 8))
+            .responsive(.mobile, .{ .scroll = .scrollX() })
             .border(.bottom(1, .palette(.border_color_light)))
             .children({
             detail_tab = Tabs.create("error-detail-tabs", &.{
