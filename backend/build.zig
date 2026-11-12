@@ -25,9 +25,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    // reverb-errors reads with this package's pg-orm, whatever pg-orm it
-    // pins, so the binary has one pg.zig (and one TLS).
-    reverb_errors.module("reverb_errors").addImport("pg_orm", pg_orm.module("pg_orm"));
     const site = if (site_dir) |dir| blk: {
         const embed = b.addRunArtifact(b.addExecutable(.{
             .name = "embed_site",

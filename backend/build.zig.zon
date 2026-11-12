@@ -5,13 +5,13 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .reverb = .{
-            .url = "git+https://github.com/senet-toolbox/reverb#7862f54f46acbefaaaee1fdcf71575a232c6fc55",
-            .hash = "reverb-0.0.0-Gtb4yRORDACUQO0xSc_6TUx5UtImaH1BZgV2o03hf6hB",
+            .url = "git+https://github.com/senet-toolbox/reverb#5211e508bf0c91c6c2663ef25017936efb85bd24",
+            .hash = "reverb-0.0.0-Gtb4yaeSDADfm6PRi6OxTbyRE-J_VlqD__RZqSABe3m9",
         },
         // Google sign-in and sessions. Pins the same reverb as above.
         .reverb_auth = .{
-            .url = "git+https://github.com/senet-toolbox/reverb-auth#83a8e057cf2365d8772c67ec3c6c8c2d3b0ebcd3",
-            .hash = "reverb_auth-0.0.0-OWxcT5VcAQAKst7OvC_IaKbSE19enOiNsI1VD2XfhCkc",
+            .url = "git+https://github.com/senet-toolbox/reverb-auth#be1b3da51320aca25cf82a182275d7a510477495",
+            .hash = "reverb_auth-0.0.0-OWxcT5VcAQCeR1A6j6f7AXrcY7Mx6JrtS_Z6vt7B3saw",
         },
         // Its `pg` is the Postgres client.
         .pg_orm = .{
@@ -20,8 +20,8 @@
         },
         // The error tables an app's backend writes, and their reads.
         .reverb_errors = .{
-            .url = "git+https://github.com/senet-toolbox/reverb-errors#cbe52c8e66b07365f9d718dbadffb37c9adc3eef",
-            .hash = "reverb_errors-0.0.0-Noj7uGAfAQDIEpz5yDmUHbZR440z1kTnE_Bg0yM1W1R-",
+            .url = "git+https://github.com/senet-toolbox/reverb-errors#97a1892a3f40ae4612df7912c6174c7178135ed4",
+            .hash = "reverb_errors-0.0.0-Noj7uGAfAQDoqwaj3IqVpms-dRywDgKOgk5e3Yxv76By",
         },
     },
     .paths = .{
