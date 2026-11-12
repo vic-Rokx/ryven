@@ -325,6 +325,28 @@ try {
   await waitFor(`!document.body.innerText.includes("Shop floor")`, "clearing the name kept it");
   for (const p of [...new Set(problems)]) fail(p);
 
+  // The overview asks for its numbers every few seconds while it is shown,
+  // and not once another page is. It kept asking before vapor 3.12.1, which
+  // ran no destroy hook on a page's root that the next page reused.
+  console.log("── /, refreshing only while shown");
+  problems.length = 0;
+  await evaluate(`performance.setResourceTimingBufferSize(100000); performance.clearResourceTimings()`);
+  const statsAsked = `performance.getEntriesByType("resource").filter((e) => e.name.includes("/stats/")).length`;
+  const railTo = (label) => `[...${rail}.querySelectorAll('[aria-label="${label}"]')].find((e) => e.getClientRects().length > 0).click()`;
+  await evaluate(railTo("Database"));
+  await waitFor(`location.pathname === "/database"`, "the rail did not open /database");
+  await sleep(500);
+  const askedWhenLeft = await evaluate(statsAsked);
+  await sleep(6500);
+  const askedSince = (await evaluate(statsAsked)) - askedWhenLeft;
+  if (askedSince > 0) fail(`the overview asked for its numbers ${askedSince} times after it was left`);
+  await evaluate(railTo("Overview"));
+  await waitFor(`location.pathname === "/"`, "the rail did not open /");
+  const askedOnReturn = await evaluate(statsAsked);
+  await sleep(6500);
+  if ((await evaluate(statsAsked)) <= askedOnReturn) fail("the overview did not refresh again once it was shown again");
+  for (const p of [...new Set(problems)]) fail(p);
+
   // /database opens on the table it remembers, or on the first one when
   // that is gone. It once assumed a `users` table, which most databases
   // lack.
