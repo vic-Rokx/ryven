@@ -43,7 +43,8 @@ RUN target="$(cat /arch)-linux-musl" \
  && cd backend && zig build -Doptimize=ReleaseSafe -Dtarget="$target"
 
 FROM alpine:3.20
-RUN adduser -D -u 10001 app
+# The roots sslmode=verify-full checks a server's certificate against.
+RUN apk add --no-cache ca-certificates && adduser -D -u 10001 app
 # ryven-seed-errors fills the error tables with sample reports:
 #   docker compose exec ryven ryven-seed-errors
 COPY --from=build /src/zig-out/bin/ryven /src/backend/zig-out/bin/ryven-seed-errors /usr/local/bin/

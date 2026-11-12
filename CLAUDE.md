@@ -176,9 +176,11 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   rebinding arrives under the attacker's name), the page's own `Origin`,
   or a GET with no `Origin`, which is how browsers send a same-origin
   GET; the GET routes only read.
-- pg.zig is built without OpenSSL (pg-orm passes no `openssl` option), so
-  no TLS to Postgres: `sslmode=require` fails with
-  `OpenSSLNotConfigured`, which `main` explains. It is also why the
+- pg.zig is built without OpenSSL (pg-orm passes no `openssl` option).
+  TLS to Postgres is pg-orm's patch to its vendored pg.zig
+  (`vendor/pg/PATCHES.md`): Zig's own TLS client, for `sslmode=require`
+  and `verify-full` (`sslrootcert=` for a private CA; names only, not IP
+  addresses). `main` explains each TLS failure. No OpenSSL is also why the
   binary links no C library but the system's.
 - `app.zig`: the routes are `GET /`, `GET /sql_schemas`,
   `GET /dashboard/overview`, `GET /stats/*`, `POST /sql_raw` (the body is the SQL),
@@ -418,9 +420,9 @@ files.
      x86_64/aarch64 Linux (musl) and macOS from one Ubuntu runner and
      publishes them as the tag's release. Tag only when the user asks.
 7. ~~Download and run.~~ Done 2026-11-11: `zig build ryven`, the overview
-   on real `pg_stat_*` numbers, the fake header controls gone. Not done:
-   TLS to Postgres (needs pg.zig's OpenSSL, which costs the static
-   builds), macOS signing, and the page layouts on phones.
+   on real `pg_stat_*` numbers, the fake header controls gone. TLS to
+   Postgres done 2026-11-11 (pg-orm's std TLS). Not done: macOS signing,
+   and the page layouts on phones.
 
 ## Rules (from the user, carried over)
 

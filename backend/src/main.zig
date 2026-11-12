@@ -40,11 +40,14 @@ pub fn main(init: std.process.Init) !void {
     const uri = std.Uri.parse(settings.database_url.?) catch return error.InvalidDatabaseUrl;
     const db = pg.Pool.initUri(io, init.gpa, uri, .{ .size = settings.pool_size }) catch |err| {
         // Not the URL: it carries the password.
-        if (err == error.OpenSSLNotConfigured) {
-            std.log.err("could not open the database: ryven connects without TLS, so drop sslmode from DATABASE_URL; for a database that requires TLS, reach it through an SSH tunnel", .{});
-        } else {
-            std.log.err("could not open the database: {any}", .{err});
-        }
+        std.log.err("could not open the database: {any}{s}", .{ err, switch (err) {
+            error.UnsupportedSSLModeValue => "; sslmode may be disable, require or verify-full",
+            error.SSLNotSupportedByServer => "; this Postgres does not take TLS, so drop sslmode",
+            error.TlsCertificateNotVerified => "; no root this machine trusts signed the server's certificate: name the CA's file with sslrootcert=/path/to/ca.pem, or use sslmode=require",
+            error.CertificateHostMismatch => "; the server's certificate is for another name (verify-full checks the host's name, and cannot check an IP address)",
+            error.SSLVerifyPaths => "; the sslrootcert file could not be read",
+            else => "",
+        } });
         return err;
     };
     defer db.deinit();

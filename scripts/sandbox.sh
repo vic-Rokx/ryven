@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A Postgres to try ryven against: Postgres 17 in Docker, on this machine's
 # loopback only, with pg_stat_statements on and a small shop in it
-# (scripts/sandbox.sql), and some traffic so the overview has numbers.
+# (scripts/sandbox.sql), and some traffic so the overview has numbers. It
+# takes TLS too, with the image's self-signed certificate.
 #
 #   scripts/sandbox.sh          # start it (again: reloads the data)
 #   scripts/sandbox.sh down     # remove it
@@ -23,7 +24,9 @@ if [[ -z "$(docker ps -q --filter "name=^$name$")" ]]; then
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker run -d --name "$name" -p "127.0.0.1:$port:5432" \
     -e POSTGRES_PASSWORD=ryven postgres:17 \
-    -c shared_preload_libraries=pg_stat_statements >/dev/null
+    -c shared_preload_libraries=pg_stat_statements \
+    -c ssl=on -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem \
+    -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key >/dev/null
 fi
 
 until docker exec "$name" pg_isready -U postgres -q; do sleep 0.5; done
@@ -50,3 +53,4 @@ if [[ -x backend/zig-out/bin/ryven-seed-errors ]]; then
 fi
 
 echo "the sandbox is up: $url"
+echo "and over TLS (a self-signed certificate): $url?sslmode=require"

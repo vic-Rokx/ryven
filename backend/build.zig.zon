@@ -15,8 +15,8 @@
         },
         // Its `pg` is the Postgres client.
         .pg_orm = .{
-            .url = "git+https://github.com/senet-toolbox/pg-orm#34d5d2f77540bcd1a57d349fec7bae14a861417f",
-            .hash = "pg_orm-0.0.0-DZids0OVBADdK8gWwiJo4xgrt2DXpIRc0KOmFJkuhXgK",
+            .url = "git+https://github.com/senet-toolbox/pg-orm#d1d78e7e125c607e605f4dd433881eaf1902fb69",
+            .hash = "pg_orm-0.0.0-DZidswrhCwAyjOwRqxfTfHx8rkNLhiFq6ZlRx5-1CnuU",
         },
         // The error tables an app's backend writes, and their reads.
         .reverb_errors = .{

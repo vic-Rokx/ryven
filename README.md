@@ -68,9 +68,17 @@ Docker on `127.0.0.1:54330`, with `pg_stat_statements` on, a small shop
 in it and some traffic, and prints the URL to give ryven.
 `scripts/sandbox.sh down` removes it.
 
-**TLS to Postgres is not supported yet**: ryven connects without it, which
-suits a database on the same machine or network. For one that requires
-TLS, such as most hosted Postgres, reach it through an SSH tunnel.
+**TLS to Postgres** is `sslmode` on the URL, as for `psql`:
+
+- `?sslmode=require` encrypts, and trusts any certificate. Most hosted
+  Postgres (Supabase, Neon, RDS) takes this.
+- `?sslmode=verify-full` also checks that the certificate names the host
+  and chains to a root this machine trusts; add
+  `&sslrootcert=/path/to/ca.pem` for a CA of your own. It checks names,
+  not IP addresses, so give the host by name.
+- Without `sslmode`, ryven connects without TLS.
+
+The TLS is Zig's own, so the binary still needs no OpenSSL.
 
 The slowest statements come from
 [`pg_stat_statements`](https://www.postgresql.org/docs/current/pgstatstatements.html).
