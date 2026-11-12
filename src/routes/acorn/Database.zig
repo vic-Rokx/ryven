@@ -1176,6 +1176,7 @@ pub fn render() void {
         .onMount(mount, .{})
         .width(.percent(100))
         .padding(.all(28))
+        .responsive(.mobile, .{ .padding = .all(12) })
         .scroll(.none())
         .spacing(8)
         .fontFamily("Montserrat")
@@ -1215,11 +1216,14 @@ pub fn render() void {
                 });
             });
         } else {
+            // On a phone it wraps: the filter and the search, then the
+            // columns, then the table.
             Row()
                 .width(.percent(100))
                 .layout(.left_center)
                 .spacing(8)
                 .height(.px(36))
+                .responsive(.mobile, .{ .flex_wrap = .wrap, .size = .h(.auto) })
                 .children({
                 PopOver.create(.{ .position = .bottom_right, .on_trigger = onFilterTrigger })
                     .Trigger(FilterBtn, .{})
@@ -1228,6 +1232,7 @@ pub fn render() void {
 
                 Row()
                     .width(.percent(30))
+                    .responsive(.mobile, .{ .size = .w(.grow) })
                     .layout(.left_center)
                     .children({
                     Field.create(.{ .label = "Search...", .value = .{ .string = &search_query }, .on_change = onSearch })
@@ -1235,6 +1240,7 @@ pub fn render() void {
                 });
                 Row()
                     .width(.percent(20))
+                    .responsive(.mobile, .{ .size = .w(.percent(100)) })
                     .layout(.left_center)
                     .spacing(8)
                     .children({
@@ -1251,11 +1257,13 @@ pub fn render() void {
                 });
                 Row()
                     .width(.expand)
+                    .responsive(.mobile, .{ .size = .w(.percent(100)) })
                     .layout(.right_center)
                     .spacing(16)
                     .children({
                     Row()
                         .width(.percent(25))
+                        .responsive(.mobile, .{ .size = .w(.grow) })
                         .layout(.right_center)
                         .children({
                         select_table.render();

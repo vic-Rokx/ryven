@@ -419,6 +419,27 @@ try {
     await waitFor(shown(rail), "the menu did not open again");
     await click("Sql Editor");
     await waitFor(`location.pathname === "/sql_editor" && !${shown(rail)}`, "choosing Sql Editor did not open it and close the menu");
+
+    // Nothing is wider than a phone's screen allows. The page's own width
+    // does not show it, as the pages scroll inside panels: a panel that
+    // scrolls down scrolls sideways too (overflow-x computes to auto), and
+    // others clip. What may be wider: a table that scrolls sideways on
+    // purpose (overflow-x: scroll), and text that ends in an ellipsis.
+    for (const path of ["/", "/database"]) {
+      await send("Page.navigate", { url: site + path });
+      await sleep(2500);
+      const wide = await evaluate(`(() => {
+        const wide = [];
+        for (const el of document.querySelectorAll("body *")) {
+          if (el.scrollWidth <= el.clientWidth + 1) continue;
+          const style = getComputedStyle(el);
+          if (!/(auto|hidden|clip)/.test(style.overflowX) || style.textOverflow === "ellipsis") continue;
+          wide.push(JSON.stringify((el.innerText || "").replace(/\\s+/g, " ").slice(0, 40)) + " (" + el.scrollWidth + "px in " + el.clientWidth + "px)");
+        }
+        return wide;
+      })()`);
+      for (const w of wide) fail(`on a 390px phone, ${path} is too wide at ${w}`);
+    }
   } finally {
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   }

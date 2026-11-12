@@ -609,7 +609,9 @@ fn Hero() void {
         .responsive(.mobile, .{ .padding = .xy(0, 8) })
         .children({
         Stack()
-            .inlineStyle("flex: 1 1 420px;", .{})
+            // min-width 0: a long name or connection wraps on a phone,
+            // rather than widening the column past the screen.
+            .inlineStyle("flex: 1 1 420px; min-width: 0;", .{})
             .spacing(32)
             .layout(.left_center)
             .children({
@@ -673,6 +675,8 @@ fn Title() void {
         Text(shownName())
             .fontFamily("Bruno Ace")
             .font(52, 100, .palette(.text_color))
+            // Smaller on a phone, and a long name breaks.
+            .inlineStyle("font-size: clamp(32px, 10vw, 52px); overflow-wrap: anywhere;", .{})
             .end();
         ButtonCtx(startRenaming, .{})
             .attribute("aria-label", "Rename this project")
@@ -691,7 +695,9 @@ fn ConnectionTrigger() void {
         .spacing(8)
         .items(.{
         Icon(.plugin).font(18, 300, .palette(.text_color)),
-        Text(if (connection.len > 0) connection else "Connecting…").font(18, 300, .palette(.text_color)),
+        Text(if (connection.len > 0) connection else "Connecting…")
+            .font(18, 300, .palette(.text_color))
+            .inlineStyle("overflow-wrap: anywhere; min-width: 0;", .{}),
     });
 }
 
