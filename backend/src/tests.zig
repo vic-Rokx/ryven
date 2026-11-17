@@ -1086,6 +1086,39 @@ test "the sessions list the head of a lock chain first, before one that waits an
     try testing.expect(checked);
 }
 
+test "the roles say what each may do, and which tables it can read and write" {
+    const db = try TestDb.open();
+    defer db.close();
+    _ = try db.pool.exec("DROP ROLE IF EXISTS ryven_probe_reader", .{});
+    _ = try db.pool.exec("CREATE ROLE ryven_probe_reader NOLOGIN", .{});
+    defer _ = db.pool.exec("DROP OWNED BY ryven_probe_reader; DROP ROLE IF EXISTS ryven_probe_reader", .{}) catch {};
+    _ = try db.pool.exec("GRANT SELECT ON ryven_probe TO ryven_probe_reader", .{});
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    const response = try h.get("/stats/roles", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var reader: ?std.json.ObjectMap = null;
+    var current = false;
+    for (try namedRows(arena.allocator(), response.body)) |row| {
+        const name = row.get("name").?.string;
+        try testing.expect(!std.mem.startsWith(u8, name, "pg_"));
+        if (row.get("is_current").?.bool) current = true;
+        if (std.mem.eql(u8, name, "ryven_probe_reader")) reader = row;
+    }
+    try testing.expect(current);
+    const r = reader.?;
+    try testing.expect(!r.get("can_login").?.bool);
+    try testing.expect(!r.get("superuser").?.bool);
+    try testing.expect(r.get("tables_read").?.integer >= 1);
+    try testing.expectEqual(@as(i64, 0), r.get("tables_written").?.integer);
+    try testing.expectEqual(@as(i64, 0), r.get("tables_owned").?.integer);
+}
+
 test "read-only mode refuses to cancel or terminate a session, and the connection says so" {
     const db = try TestDb.open();
     defer db.close();
@@ -1242,7 +1275,7 @@ test "the stats are behind the gate" {
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/roles" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");

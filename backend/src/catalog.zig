@@ -189,6 +189,41 @@ pub fn signalSession(comptime function: []const u8) []const u8 {
         "WHERE pid = {d} AND datname = current_database() AND application_name <> 'ryven' AND backend_type = 'client backend'";
 }
 
+/// `GET /stats/roles`: each role (Postgres's own `pg_*` left out), what it
+/// may do, which roles it is in, its sessions now, and how many of this
+/// database's `public` tables it can read, write and owns, of how many.
+/// The role the dashboard connects as is `is_current`; logins first.
+pub const roles = tag ++
+    \\WITH t AS (
+    \\  SELECT c.oid, c.relowner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    \\  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+    \\)
+    \\SELECT
+    \\  r.rolname::text AS name,
+    \\  r.rolname = current_user AS is_current,
+    \\  r.rolcanlogin AS can_login,
+    \\  r.rolsuper AS superuser,
+    \\  r.rolcreatedb AS create_db,
+    \\  r.rolcreaterole AS create_role,
+    \\  r.rolreplication AS replication,
+    \\  r.rolbypassrls AS bypass_rls,
+    \\  r.rolconnlimit AS connection_limit,
+    \\  r.rolvaliduntil::text AS valid_until,
+    \\  has_database_privilege(r.oid, current_database(), 'CONNECT') AS can_connect,
+    \\  (SELECT string_agg(g.rolname, ', ' ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+    \\   WHERE m.member = r.oid) AS member_of,
+    \\  (SELECT count(*) FROM pg_stat_activity a WHERE a.usename = r.rolname AND a.datname = current_database()) AS sessions,
+    \\  (SELECT count(*) FROM t) AS tables,
+    \\  (SELECT count(*) FROM t WHERE has_table_privilege(r.oid, t.oid, 'SELECT')) AS tables_read,
+    \\  (SELECT count(*) FROM t WHERE has_table_privilege(r.oid, t.oid, 'INSERT, UPDATE, DELETE')) AS tables_written,
+    \\  (SELECT count(*) FROM t WHERE t.relowner = r.oid) AS tables_owned,
+    \\  current_database()::text AS database
+    \\FROM pg_roles r
+    \\WHERE r.rolname !~ '^pg_'
+    \\ORDER BY r.rolcanlogin DESC, r.rolsuper DESC, r.rolname
+    \\LIMIT 500
+;
+
 /// `GET /stats/tables`: each user table's upkeep: rows live and dead,
 /// sequential and index scans, and when it was last vacuumed and
 /// analyzed, by hand or by autovacuum (seconds ago, null for never); the

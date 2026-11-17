@@ -211,6 +211,9 @@ const pages = [
   // pg_stat_statements.
   ["/queries", ["Queries", "pg_stat_statements is not installed"]],
   ["/sessions", ["Sessions", "[busy", "[all"]],
+  // Each role and what it may do, from GET /stats/roles; the test
+  // database's own is a superuser, so the read-only role is offered.
+  ["/roles", ["Roles", "the dashboard", "SUPERUSER", "CREATE ROLE ryven_reader"]],
   // What is worth fixing, from GET /stats/advisors.
   ["/advisors", ["Advisors", "Check again"]],
   // The first table's rows, from POST /sql_raw.
@@ -543,11 +546,11 @@ try {
   await send("Page.navigate", { url: site + "/database" });
   await sleep(1500);
   const items = await evaluate(`[...${rail}.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent.trim(), b.getAttribute("aria-current")].join(":")).join(" ")`);
-  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Errors:false Database:page Sql Editor:false";
+  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Roles:false Errors:false Database:page Sql Editor:false";
   if (items !== wantItems) fail(`the rail's items: ${items}`);
-  for (let i = 0; i < 5; i++) await press("Tab", "Tab", 9);
+  for (let i = 0; i < 6; i++) await press("Tab", "Tab", 9);
   const focused = await evaluate(`[document.activeElement.getAttribute("aria-label"), getComputedStyle(document.activeElement).outlineStyle].join(" ")`);
-  if (focused !== "Errors solid") fail(`five Tabs: the focus is on "${focused}", not on Errors with its ring`);
+  if (focused !== "Errors solid") fail(`six Tabs: the focus is on "${focused}", not on Errors with its ring`);
   await press("Enter", "Enter", 13);
   await waitFor(`location.pathname === "/errors"`, "Enter on Errors did not open /errors");
   for (const p of [...new Set(problems)]) fail(p);
