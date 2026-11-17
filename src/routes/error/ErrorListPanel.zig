@@ -135,12 +135,12 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
         .width(.expand)
         .border(.sharp(
             .all(1),
-            if (is_selected) .hex("#4E545A") else .palette(.border_color_light),
+            if (is_selected) .palette(.text_color) else .palette(.border_color_light),
         ))
         .padding(.all(12))
         .pointer()
         .pos(.relative)
-        // .background(if (is_selected) .hex("#4E545A") else .transparent)
+        // .background(if (is_selected) .palette(.text_color) else .transparent)
         // .textColor(if (is_selected) .white else .palette(.text_color))
         .children({
 
@@ -158,6 +158,11 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
                 .spacing(8)
                 .children({
                 SeverityBadge(err.severity).end();
+                if (err.status == .regressed) Text("regressed")
+                    .fontFamily("IBM Plex Mono,monospace")
+                    .font(10, 500, .palette(.danger))
+                    .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em;", .{})
+                    .end();
                 if (has_request) {
                     Box()
                         .padding(.xy(4, 2))
@@ -208,12 +213,13 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
                         .fontSize(11)
                         .end();
                 });
-                Text(timeAgo(err.last_seen))
+                // When it began, and when it was last seen.
+                TextFmt("first {s} · last {s}", .{ timeAgo(err.first_seen), timeAgo(err.last_seen) })
                     .fontSize(11)
                     .end();
             });
         });
-        const border_tl: Vapor.Types.Border = if (!is_selected) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.border_color_light)) else .sharp(.{ .top = 1, .left = 1 }, .hex("#222160"));
+        const border_tl: Vapor.Types.Border = if (!is_selected) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.border_color_light)) else .sharp(.{ .top = 1, .left = 1 }, .palette(.tint));
         const border_tl_pos: Vapor.Types.Position = if (!is_selected) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-2), .px(-2), .absolute);
         Box()
             .pos(border_tl_pos)
@@ -222,7 +228,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
             .border(border_tl)
             .children({});
 
-        const border_tr: Vapor.Types.Border = if (!is_selected) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.border_color_light)) else .sharp(.{ .top = 1, .right = 1 }, .hex("#222160"));
+        const border_tr: Vapor.Types.Border = if (!is_selected) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.border_color_light)) else .sharp(.{ .top = 1, .right = 1 }, .palette(.tint));
         const border_tr_pos: Vapor.Types.Position = if (!is_selected) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-2), .px(-2), .absolute);
 
         Box()
@@ -232,7 +238,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
             .border(border_tr)
             .children({});
 
-        const border_bl: Vapor.Types.Border = if (!is_selected) .sharp(.{ .top = 1, .right = 1 }, .palette(.border_color_light)) else .sharp(.{ .bottom = 1, .left = 1 }, .hex("#222160"));
+        const border_bl: Vapor.Types.Border = if (!is_selected) .sharp(.{ .top = 1, .right = 1 }, .palette(.border_color_light)) else .sharp(.{ .bottom = 1, .left = 1 }, .palette(.tint));
         const border_bl_pos: Vapor.Types.Position = if (!is_selected) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-2), .px(-2), .absolute);
 
         Box()
@@ -242,7 +248,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
             .border(border_bl)
             .children({});
 
-        const border_br: Vapor.Types.Border = if (!is_selected) .sharp(.{ .top = 1, .left = 1 }, .palette(.border_color_light)) else .sharp(.{ .bottom = 1, .right = 1 }, .hex("#222160"));
+        const border_br: Vapor.Types.Border = if (!is_selected) .sharp(.{ .top = 1, .left = 1 }, .palette(.border_color_light)) else .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint));
         const border_br_pos: Vapor.Types.Position = if (!is_selected) .br(.px(-6), .px(-6), .absolute) else .br(.px(-2), .px(-2), .absolute);
 
         Box()
@@ -365,7 +371,7 @@ pub fn render() void {
                             .end();
                     } else {
                         Icon(.check_circle)
-                            .font(32, 300, .hex("#10b981"))
+                            .font(32, 300, .palette(.text_color))
                             .end();
                         Text("No errors found")
                             .font(14, 300, .palette(.text_color))

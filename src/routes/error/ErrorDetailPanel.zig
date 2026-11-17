@@ -56,9 +56,9 @@ fn formatTimestamp(ts: i64) []const u8 {
 }
 
 fn statusColor(code: u32) Vapor.Types.Color {
-    if (code >= 200 and code < 300) return .hex("#10b981");
-    if (code >= 300 and code < 400) return .hex("#f59e0b");
-    if (code >= 400) return .hex("#ef4444");
+    if (code >= 200 and code < 300) return .palette(.text_color);
+    if (code >= 300 and code < 400) return .palette(.tint);
+    if (code >= 400) return .palette(.danger);
     return .palette(.text_color);
 }
 
@@ -573,52 +573,52 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
         if (diff.is_fixed) {
             Box()
                 .width(.percent(100))
-                .background(.transparentize(.hex("#10b981"), 0.9))
-                .border(.thin(.hex("#10b981")))
+                .background(.transparentize(.palette(.text_color), 0.9))
+                .border(.thin(.palette(.text_color)))
                 .padding(.all(12))
                 .radius(.all(4))
                 .layout(.left_center)
                 .spacing(8)
                 .children({
                 Icon(.check_circle)
-                    .font(18, 300, .hex("#10b981"))
+                    .font(18, 300, .palette(.text_color))
                     .end();
                 Text("Issue appears to be FIXED — response is now successful")
-                    .font(14, 400, .hex("#10b981"))
+                    .font(14, 400, .palette(.text_color))
                     .end();
             });
         } else if (diff.status_changed) {
             Box()
                 .width(.percent(100))
-                .background(.transparentize(.hex("#f59e0b"), 0.9))
-                .border(.thin(.hex("#f59e0b")))
+                .background(.transparentize(.palette(.tint), 0.9))
+                .border(.thin(.palette(.tint)))
                 .padding(.all(12))
                 .radius(.all(4))
                 .layout(.left_center)
                 .spacing(8)
                 .children({
                 Icon(.exclamation_triangle)
-                    .font(18, 300, .hex("#f59e0b"))
+                    .font(18, 300, .palette(.tint))
                     .end();
                 Text("Status code changed but error persists")
-                    .font(14, 400, .hex("#f59e0b"))
+                    .font(14, 400, .palette(.tint))
                     .end();
             });
         } else {
             Box()
                 .width(.percent(100))
-                .background(.transparentize(.hex("#ef4444"), 0.9))
-                .border(.thin(.hex("#ef4444")))
+                .background(.transparentize(.palette(.danger), 0.9))
+                .border(.thin(.palette(.danger)))
                 .padding(.all(12))
                 .radius(.all(4))
                 .layout(.left_center)
                 .spacing(8)
                 .children({
                 Icon(.x_circle)
-                    .font(18, 300, .hex("#ef4444"))
+                    .font(18, 300, .palette(.danger))
                     .end();
                 Text("Issue NOT fixed — same error response")
-                    .font(14, 400, .hex("#ef4444"))
+                    .font(14, 400, .palette(.danger))
                     .end();
             });
         }
@@ -687,9 +687,9 @@ fn renderDiffTab(_: *ErrorStore.ErrorEvent) void {
                 .children({
                 for (diff.body_diff) |line| {
                     const bg = switch (line.kind) {
-                        .added => Vapor.Types.Color.transparentize(.hex("#10b981"), 0.9),
-                        .removed => Vapor.Types.Color.transparentize(.hex("#ef4444"), 0.9),
-                        .changed => Vapor.Types.Color.transparentize(.hex("#f59e0b"), 0.9),
+                        .added => Vapor.Types.Color.transparentize(.palette(.text_color), 0.9),
+                        .removed => Vapor.Types.Color.transparentize(.palette(.danger), 0.9),
+                        .changed => Vapor.Types.Color.transparentize(.palette(.tint), 0.9),
                         .same => Vapor.Types.Color.transparent,
                     };
                     const prefix = switch (line.kind) {
@@ -831,12 +831,9 @@ fn eventTypeIcon(event_type: []const u8) Vapor.IconTokens {
     return .record_circle;
 }
 
+/// Each kind has its icon; a change of state stands out in the accent.
 fn eventTypeColor(event_type: []const u8) Vapor.Types.Color {
-    if (std.mem.eql(u8, event_type, "click")) return .hex("#3b82f6");
-    if (std.mem.eql(u8, event_type, "dblclick")) return .hex("#6366f1");
-    if (std.mem.eql(u8, event_type, "input")) return .hex("#10b981");
-    if (std.mem.eql(u8, event_type, "scroll")) return .hex("#8b5cf6");
-    if (std.mem.eql(u8, event_type, "state_change")) return .hex("#f59e0b");
+    if (std.mem.eql(u8, event_type, "state_change")) return .palette(.tint);
     return .palette(.text_color);
 }
 
@@ -983,7 +980,7 @@ fn renderEventsTab(err: *ErrorStore.ErrorEvent) void {
                     .children({
                     Box()
                         .size(.squarePx(10))
-                        .background(.hex("#ef4444"))
+                        .background(.palette(.danger))
                         .radius(.all(5))
                         .children({});
                     Box()
@@ -991,10 +988,10 @@ fn renderEventsTab(err: *ErrorStore.ErrorEvent) void {
                         .spacing(6)
                         .children({
                         Icon(.exclamation_triangle)
-                            .font(12, 300, .hex("#ef4444"))
+                            .font(12, 300, .palette(.danger))
                             .end();
                         Text("CRASH")
-                            .font(13, 600, .hex("#ef4444"))
+                            .font(13, 600, .palette(.danger))
                             .fontFamily("IBM Plex Mono,monospace")
                             .end();
                     });
