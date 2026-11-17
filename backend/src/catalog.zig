@@ -141,8 +141,9 @@ pub const stats_activity = tag ++
 /// what blocks it and how many it blocks. `blocked_by` is the pids that
 /// hold what it waits for, comma-separated (empty when none), and
 /// `waiting_for` what it waits on: a table, or a row another transaction
-/// changed. Blockers first, then
-/// the blocked, then the busy, then the longest transaction. Times are
+/// changed. The head of each lock chain first (it blocks, and waits on no
+/// one), then the other blockers, the blocked, the busy, and the longest
+/// transaction. Times are
 /// seconds ago, null when there is none (no transaction open).
 pub const sessions = tag ++
     \\WITH s AS (
@@ -172,7 +173,8 @@ pub const sessions = tag ++
     \\  left(s.query, 2000) AS query
     \\FROM s
     \\WHERE s.application_name <> 'ryven'
-    \\ORDER BY blocking DESC, cardinality(s.blockers) DESC, s.state = 'active' DESC,
+    \\ORDER BY (cardinality(s.blockers) = 0 AND EXISTS (SELECT 1 FROM s b WHERE s.pid = ANY (b.blockers))) DESC,
+    \\  blocking DESC, cardinality(s.blockers) DESC, s.state = 'active' DESC,
     \\  s.state LIKE 'idle in transaction%' DESC, s.xact_start NULLS LAST, s.pid
     \\LIMIT 500
 ;

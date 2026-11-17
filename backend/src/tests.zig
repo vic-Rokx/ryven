@@ -1026,6 +1026,66 @@ test "the sessions show who blocks whom, and cancel and terminate only another s
     try bodyHas(terminate, "[[true]]");
 }
 
+/// Updates row 1 of `ryven_probe` as `name`, waiting for its lock until
+/// cancelled.
+fn updateProbeRow(pool: *pg.Pool, name: []const u8) void {
+    const conn = pool.acquire() catch return;
+    defer pool.release(conn);
+    var buf: [96]u8 = undefined;
+    _ = conn.exec(std.fmt.bufPrint(&buf, "SET application_name = '{s}'", .{name}) catch return, .{}) catch return;
+    _ = conn.exec("UPDATE ryven_probe SET note = 'waited' WHERE id = 1", .{}) catch {};
+}
+
+test "the sessions list the head of a lock chain first, before one that waits and blocks" {
+    const db = try TestDb.open();
+    defer db.close();
+    const others = try otherPool(3);
+    defer others.deinit();
+    const holder = try others.acquire();
+    defer others.release(holder);
+    _ = try holder.exec("SET application_name = 'ryven_chain_head'", .{});
+    _ = try holder.exec("BEGIN", .{});
+    _ = try holder.exec("UPDATE ryven_probe SET note = 'held' WHERE id = 1", .{});
+
+    // The first waits on the head; the second on the first, for the row.
+    const first = try std.Thread.spawn(.{}, updateProbeRow, .{ others, "ryven_chain_middle" });
+    _ = try db.pool.exec("SELECT pg_sleep(0.3)", .{});
+    const second = try std.Thread.spawn(.{}, updateProbeRow, .{ others, "ryven_chain_tail" });
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buf: [64]u8 = undefined;
+    var pids: [2]i64 = .{ 0, 0 };
+    var checked = false;
+    for (0..100) |attempt| {
+        if (attempt > 0) _ = try db.pool.exec("SELECT pg_sleep(0.05)", .{});
+        const response = try h.get("/stats/sessions", from_frontend);
+        defer response.deinit();
+        const rows = try namedRows(arena.allocator(), response.body);
+        const middle = sessionRow(rows, "ryven_chain_middle") orelse continue;
+        const tail = sessionRow(rows, "ryven_chain_tail") orelse continue;
+        if (middle.get("blocked_by").?.string.len == 0 or tail.get("blocked_by").?.string.len == 0) continue;
+        // The middle blocks as much as the head, and waits too.
+        try testing.expectEqual(@as(i64, 1), middle.get("blocking").?.integer);
+        try testing.expectEqualStrings("ryven_chain_head", rows[0].get("application_name").?.string);
+        pids = .{ middle.get("pid").?.integer, tail.get("pid").?.integer };
+        checked = true;
+        break;
+    }
+    for (pids) |pid| {
+        if (pid == 0) continue;
+        const cancel = try h.post(try std.fmt.bufPrint(&buf, "/stats/sessions/{d}/cancel", .{pid}), from_frontend, "");
+        cancel.deinit();
+    }
+    first.join();
+    second.join();
+    _ = try holder.exec("ROLLBACK", .{});
+    try testing.expect(checked);
+}
+
 test "read-only mode refuses to cancel or terminate a session, and the connection says so" {
     const db = try TestDb.open();
     defer db.close();
