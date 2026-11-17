@@ -1,20 +1,27 @@
 # Ryven
 
 A dashboard for your Postgres that you run yourself: one binary, pointed
-at your database, in your browser. It shows the database at a glance
-(size, connections, cache hits, the last hour of its activity in charts,
-what is running now, each table's upkeep), lists the statements that take
-its time (from pg_stat_statements, with an EXPLAIN a click away), points
-out what is worth fixing (unused and duplicate indexes, foreign keys
-without one, dead rows, sequences running out, sessions idle in a
-transaction), browses schemas and rows, runs SQL with `EXPLAIN ANALYZE`,
-and shows the crashes your vapor app reports.
+at your database, in your browser. It shows at once whether the database
+is healthy (its size, connections and cache hits, what the advisors found,
+your app's open errors, the statement taking the most time, WAL
+archiving), then the last hour of its activity in charts. It lists the
+statements that take its time (from pg_stat_statements, with an EXPLAIN a
+click away), shows who is connected and who is blocking whom (and can
+cancel or close a session), and points out what is worth fixing (unused
+and duplicate indexes, foreign keys without one, dead rows, sequences
+running out, sessions idle in a transaction). It reads and changes rows
+and a table's structure, each change shown as SQL before it runs, runs
+SQL with `EXPLAIN ANALYZE`, and shows the crashes your vapor app reports.
 
-![The SQL editor, with a query's results](docs/sql-editor.png)
+![The overview: the database's health at a glance](docs/overview.png)
 
-| Rows of any table | `EXPLAIN ANALYZE`, rolled back |
+| The statements that take the time | Who is blocking whom |
 |---|---|
-| ![The table browser](docs/database.png) | ![A query plan with timings](docs/explain.png) |
+| ![The queries page](docs/queries.png) | ![The sessions page, with a session waiting on a lock](docs/sessions.png) |
+| **A row, changed: the UPDATE shown first** | **A table's structure, changed the same way** |
+| ![The row editor](docs/row-editor.png) | ![The structure tab, with a column being added](docs/structure.png) |
+| **The SQL editor** | **`EXPLAIN ANALYZE`, rolled back** |
+| ![The SQL editor, with a query's results](docs/sql-editor.png) | ![A query plan with timings](docs/explain.png) |
 
 It is written in Zig on the [Senet](https://github.com/senet-toolbox)
 stack:
