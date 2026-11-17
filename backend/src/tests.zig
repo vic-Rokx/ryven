@@ -879,6 +879,11 @@ test "the database stats name the database and count what is in it" {
     // ryven_probe at least.
     try testing.expect(row.get("tables").?.integer >= 1);
     try testing.expect(row.get("uptime_seconds").?.integer >= 0);
+    // The totals and the archive the overview shows on its first load.
+    try testing.expect(row.get("rows_read").?.integer >= 0);
+    try testing.expect(row.get("rows_written").?.integer >= 0);
+    try testing.expect(row.get("archive_mode").?.string.len > 0);
+    try testing.expect(row.get("archive_failures").?.integer >= 0);
 }
 
 test "the activity stats show another session and leave the dashboard's own out" {
@@ -994,13 +999,61 @@ test "the advisors find a foreign key without an index and a table without a pri
     try testing.expect(primary_key);
 }
 
+test "the statements leave the dashboard's own out, or answer 42P01 without pg_stat_statements" {
+    const db = try TestDb.open();
+    defer db.close();
+    var installed = try db.run("SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements'", quick);
+    defer installed.deinit();
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    // The overview's own reads, tagged, so there is something to leave out.
+    const own = try h.get("/stats/database", from_frontend);
+    own.deinit();
+
+    // By calls: the session settings every query brings are the most
+    // called, so they would lead the list if they were in it.
+    const response = try h.get("/stats/statements?order=calls", from_frontend);
+    defer response.deinit();
+    if (std.mem.indexOf(u8, installed.body, "[[0]]") != null) {
+        try response.expectStatus("400");
+        try bodyHas(response, "\"code\":\"42P01\"");
+        return;
+    }
+    try response.expectStatus("200");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var previous: i64 = std.math.maxInt(i64);
+    for (try namedRows(arena.allocator(), response.body)) |row| {
+        const text = row.get("query").?.string;
+        try testing.expect(!std.mem.startsWith(u8, text, "/* ryven */"));
+        try testing.expect(!std.ascii.startsWithIgnoreCase(text, "SET "));
+        try testing.expect(!std.ascii.startsWithIgnoreCase(text, "DISCARD"));
+        const calls = row.get("calls").?.integer;
+        try testing.expect(calls <= previous);
+        previous = calls;
+    }
+}
+
+test "the statements refuse an order they do not know" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    const response = try h.get("/stats/statements?order=query;DROP", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("400");
+}
+
 test "the stats are behind the gate" {
     const db = try TestDb.open();
     defer db.close();
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");

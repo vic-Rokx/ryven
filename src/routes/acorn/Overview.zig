@@ -88,7 +88,7 @@ pub const Answer = struct {
     }
 };
 
-fn int(value: std.json.Value) ?i64 {
+pub fn int(value: std.json.Value) ?i64 {
     return switch (value) {
         .integer => |i| i,
         .float => |f| @intFromFloat(f),
@@ -97,7 +97,7 @@ fn int(value: std.json.Value) ?i64 {
     };
 }
 
-fn float(value: std.json.Value) ?f64 {
+pub fn float(value: std.json.Value) ?f64 {
     return switch (value) {
         .integer => |i| @floatFromInt(i),
         .float => |f| f,
@@ -118,6 +118,19 @@ var activity: Section = .{ .path = "/stats/activity" };
 var tables: Section = .{ .path = "/stats/tables" };
 var queries: Section = .{ .path = "/stats/queries" };
 const sections = [_]*Section{ &database, &activity, &tables, &queries };
+
+/// Asked for once on opening the page, not on every refresh: the advisors'
+/// checks read every catalog, and errors come in their own time.
+var advisors: Section = .{ .path = "/stats/advisors" };
+
+/// The error groups, counted: how many are unresolved, and when the
+/// latest was seen (Unix milliseconds, 0 for none).
+const ErrorsSeen = union(enum) {
+    loading,
+    failed,
+    ready: struct { unresolved: usize, last_seen: i64 },
+};
+var errors_seen: ErrorsSeen = .loading;
 
 // ── The last hour ───────────────────────────────────────────────────────
 
@@ -377,7 +390,7 @@ fn drawLines(plot: *Plot, specs: []const LineSpec, format: Chart.Formatter, big:
 
 // ── Formatting ──────────────────────────────────────────────────────────
 
-fn bytes(n: ?i64) []const u8 {
+pub fn bytes(n: ?i64) []const u8 {
     const value = n orelse return "–";
     return bytesOf(@floatFromInt(value), Vapor.arena(.frame).alloc(u8, 32) catch return "");
 }
@@ -417,7 +430,7 @@ fn plural(n: ?i64, comptime noun: []const u8) []const u8 {
     return Vapor.fmtln("{s} " ++ noun ++ "{s}", .{ count(n), if (n == 1) "" else "s" });
 }
 
-fn count(n: ?i64) []const u8 {
+pub fn count(n: ?i64) []const u8 {
     return Vapor.fmtln("{d}", .{n orelse return "–"});
 }
 
@@ -488,6 +501,7 @@ var connection_arena: std.heap.ArenaAllocator = undefined;
 
 pub fn init() void {
     for (sections) |section| section.arena = .init(Vapor.lib.allocator_global);
+    advisors.arena = .init(Vapor.lib.allocator_global);
     history.arena = .init(Vapor.lib.allocator_global);
     connection_arena = .init(Vapor.lib.allocator_global);
     for (plots) |plot| plot.init();
@@ -504,6 +518,14 @@ fn mount() void {
             .use_credentials = true,
         }).handle(takeConnection, .{});
     }
+    Vapor.fetch(backend.url(advisors.path), .{
+        .method = .GET,
+        .use_credentials = true,
+    }).handle(Section.take, .{&advisors});
+    Vapor.fetch(backend.url("/errors/groups"), .{
+        .method = .GET,
+        .use_credentials = true,
+    }).handle(takeErrors, .{});
     refresh();
 }
 
@@ -528,6 +550,30 @@ fn refresh() void {
 
 fn tick() void {
     if (open) refresh();
+}
+
+fn takeErrors(result: Vapor.Fetch.Result) void {
+    const body = switch (result) {
+        .ok => |resp| resp.body,
+        .err => {
+            errors_seen = .failed;
+            return;
+        },
+    };
+    const Group = struct { status: []const u8 = "", last_seen: []const u8 = "0" };
+    var arena = std.heap.ArenaAllocator.init(Vapor.lib.allocator_global);
+    defer arena.deinit();
+    const groups = std.json.parseFromSliceLeaky([]const Group, arena.allocator(), body, .{ .ignore_unknown_fields = true }) catch {
+        errors_seen = .failed;
+        return;
+    };
+    var unresolved: usize = 0;
+    var last_seen: i64 = 0;
+    for (groups) |g| {
+        if (std.mem.eql(u8, g.status, "unresolved")) unresolved += 1;
+        last_seen = @max(last_seen, (std.fmt.parseInt(i64, g.last_seen, 10) catch 0) * 1000);
+    }
+    errors_seen = .{ .ready = .{ .unresolved = unresolved, .last_seen = last_seen } };
 }
 
 fn takeConnection(result: Vapor.Fetch.Result) void {
@@ -592,6 +638,7 @@ pub fn render() void {
         .spacing(48)
         .children({
         Hero();
+        Totals();
         Activity();
         Metrics();
         Operations();
@@ -621,21 +668,29 @@ fn Hero() void {
                 .spacing(8)
                 .children({
                 Title();
-                Tooltip.create(.{
-                    .position = .bottom_left,
-                    .stroke_color = .transparent,
-                    .background = .transparent,
-                    .border = .none,
-                }).Trigger(ConnectionTrigger, .{})
-                    .Component(Keys, .{})
-                    .end();
+                Row()
+                    .layout(.left_center)
+                    .wrap(.wrap)
+                    .spacing(12)
+                    .children({
+                    Tooltip.create(.{
+                        .position = .bottom_left,
+                        .stroke_color = .transparent,
+                        .background = .transparent,
+                        .border = .none,
+                    }).Trigger(ConnectionTrigger, .{})
+                        .Component(Keys, .{})
+                        .end();
+                    if (connection.len > 0) CopyConnection();
+                });
             });
-            Vitals();
+            Glance();
         });
 
         Stack()
             .inlineStyle("flex: 1 1 320px; min-height: 240px;", .{})
             .layout(.center)
+            .padding(.all(24))
             .layer(.dot(2, 12, .palette(.text_color)))
             .children({
             Server();
@@ -726,6 +781,23 @@ fn token(value: []const u8) void {
     });
 }
 
+fn CopyConnection() void {
+    ButtonCtx(copy, .{connection})
+        .ariaLabel("Copy the database URL")
+        .layout(.center)
+        .spacing(6)
+        .padding(.xy(10, 5))
+        .pointer()
+        .background(.transparent)
+        .border(.thin(.palette(.border_color_light)))
+        .textColor(.palette(.text_color))
+        .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
+        .children({
+        Icon(.clipboard).font(13, 400, null).end();
+        Text("Copy URL").font(13, 300, null).end();
+    });
+}
+
 /// Under the connection, on hover: what to copy to reach the database.
 fn Keys() void {
     const width: f32 = 512;
@@ -747,30 +819,188 @@ fn Keys() void {
     });
 }
 
-fn Vitals() void {
-    switch (database.state) {
-        .loading => Text("Loading…").font(16, 300, Theme.text_secondary).end(),
+/// The database's one row, once it has come back.
+fn databaseRow() ?struct { a: Answer, row: []const std.json.Value } {
+    return switch (database.state) {
+        .ready => |a| if (a.rows.len > 0) .{ .a = a, .row = a.rows[0] } else null,
+        else => null,
+    };
+}
+
+/// "Healthy", or the first thing that needs looking at.
+const Health = struct { ok: bool, reason: []const u8 };
+
+fn health(a: Answer, row: []const std.json.Value) Health {
+    const critical = advisorCount(.critical);
+    if (critical > 0) return .{ .ok = false, .reason = Vapor.fmtln("{d} critical advisor{s}", .{ critical, if (critical == 1) "" else "s" }) };
+    const connections = int(a.get(row, "connections")) orelse 0;
+    const max = int(a.get(row, "max_connections")) orelse 0;
+    if (max > 0 and connections * 5 >= max * 4) return .{ .ok = false, .reason = Vapor.fmtln("Connections at {d}% of the maximum", .{@divFloor(connections * 100, max)}) };
+    const waiting = int(a.get(row, "waiting_locks")) orelse 0;
+    if (waiting > 0) return .{ .ok = false, .reason = Vapor.fmtln("{d} lock{s} waiting", .{ waiting, if (waiting == 1) "" else "s" }) };
+    const longest = int(a.get(row, "longest_transaction_seconds")) orelse 0;
+    if (longest >= 300) return .{ .ok = false, .reason = Vapor.fmtln("A transaction open for {s}", .{duration(@floatFromInt(longest))}) };
+    if (float(a.get(row, "cache_hit_ratio"))) |hit| {
+        if (hit < 0.99) return .{ .ok = false, .reason = Vapor.fmtln("Cache hits at {d:.1}%", .{hit * 100}) };
+    }
+    return .{ .ok = true, .reason = Vapor.fmtln("Up {s}", .{duration(float(a.get(row, "uptime_seconds")))}) };
+}
+
+const AdvisorLevel = enum { critical, warning, info };
+
+fn advisorCount(level: AdvisorLevel) usize {
+    const a = switch (advisors.state) {
+        .ready => |a| a,
+        else => return 0,
+    };
+    var n: usize = 0;
+    for (a.rows) |row| {
+        if (std.mem.eql(u8, text(a.get(row, "level")), @tagName(level))) n += 1;
+    }
+    return n;
+}
+
+/// The six things to know on opening the page, each a link to more where
+/// there is a page for it.
+fn Glance() void {
+    const db = databaseRow() orelse return switch (database.state) {
         .failed => |f| Problem(f.message),
-        .ready => |a| {
-            if (a.rows.len == 0) return Problem("Postgres has no statistics for this database.");
-            const row = a.rows[0];
-            const hit = float(a.get(row, "cache_hit_ratio"));
-            Box().wrap(.wrap).width(.percent(100)).spacing(32).children({
-                StatusBox(.activity, "Status", Vapor.fmtln("Up {s}", .{duration(float(a.get(row, "uptime_seconds")))}));
-                StatusBox(.database, "Size", bytes(int(a.get(row, "size_bytes"))));
-                StatusBox(.people, "Connections", Vapor.fmtln("{s} / {s}", .{ count(int(a.get(row, "connections"))), count(int(a.get(row, "max_connections"))) }));
-                StatusBox(.lightning_charge, "Cache hits", if (hit) |h| Vapor.fmtln("{d:.1}%", .{h * 100}) else "–");
-            });
+        .ready => Problem("Postgres has no statistics for this database."),
+        .loading => Text("Loading…").font(16, 300, Theme.text_secondary).end(),
+    };
+    const a = db.a;
+    const row = db.row;
+    Box().wrap(.wrap).width(.percent(100)).spacing(28).children({
+        const h = health(a, row);
+        StatusBox(.heart, "Status", if (h.ok) "Healthy" else "Needs attention", h.reason, null, !h.ok);
+        StatusBox(.database, "Size", bytes(int(a.get(row, "size_bytes"))), largestTable(), "/database", false);
+        AdvisorsBox();
+        ErrorsBox();
+        TopQueryBox();
+        ArchiveBox(a, row);
+    });
+}
+
+/// "largest: orders, 12.1 MB", from the tables, which come largest first.
+fn largestTable() []const u8 {
+    return switch (tables.state) {
+        .ready => |t| if (t.rows.len > 0)
+            Vapor.fmtln("largest {s}, {s}", .{ text(t.get(t.rows[0], "table_name")), bytes(int(t.get(t.rows[0], "total_size"))) })
+        else
+            "no tables yet",
+        else => "",
+    };
+}
+
+fn AdvisorsBox() void {
+    switch (advisors.state) {
+        .loading => StatusBox(.lightbulb, "Advisors", "…", "", "/advisors", false),
+        .failed => StatusBox(.lightbulb, "Advisors", "–", "could not check", "/advisors", false),
+        .ready => {
+            const critical = advisorCount(.critical);
+            const warnings = advisorCount(.warning);
+            const info = advisorCount(.info);
+            const value = if (critical > 0)
+                Vapor.fmtln("{d} critical", .{critical})
+            else if (warnings > 0)
+                Vapor.fmtln("{d} warning{s}", .{ warnings, if (warnings == 1) "" else "s" })
+            else
+                "All clear";
+            const note = if (critical > 0 and warnings > 0)
+                Vapor.fmtln("and {d} warning{s}", .{ warnings, if (warnings == 1) "" else "s" })
+            else if (info > 0)
+                Vapor.fmtln("{d} suggestion{s}", .{ info, if (info == 1) "" else "s" })
+            else
+                "nothing to fix";
+            StatusBox(.lightbulb, "Advisors", value, note, "/advisors", critical > 0);
         },
     }
 }
 
-fn StatusBox(icon: Vapor.IconTokens, title: []const u8, value: []const u8) void {
+fn ErrorsBox() void {
+    switch (errors_seen) {
+        .loading => StatusBox(.bug, "Errors", "…", "", "/errors", false),
+        .failed => StatusBox(.bug, "Errors", "–", "could not read them", "/errors", false),
+        .ready => |e| StatusBox(
+            .bug,
+            "Errors",
+            if (e.unresolved == 0) "None open" else Vapor.fmtln("{d} unresolved", .{e.unresolved}),
+            if (e.last_seen == 0) "none reported" else Vapor.fmtln("last {s}", .{agoMs(e.last_seen)}),
+            "/errors",
+            false,
+        ),
+    }
+}
+
+fn TopQueryBox() void {
+    switch (queries.state) {
+        .loading => StatusBox(.speedometer2, "Top query", "…", "", "/queries", false),
+        .failed => |f| StatusBox(.speedometer2, "Top query", "Not counted", if (std.mem.eql(u8, f.code, "42P01")) "pg_stat_statements is off" else "could not read them", "/queries", false),
+        .ready => |q| if (q.rows.len == 0)
+            StatusBox(.speedometer2, "Top query", "Nothing yet", "no statements counted", "/queries", false)
+        else
+            StatusBox(
+                .speedometer2,
+                "Top query",
+                Vapor.fmtln("{d:.0}% of the time", .{float(q.get(q.rows[0], "percent_of_time")) orelse 0}),
+                firstLine(text(q.get(q.rows[0], "query"))),
+                "/queries",
+                false,
+            ),
+    }
+}
+
+/// A statement's start, on one line, for a note.
+fn firstLine(sql: []const u8) []const u8 {
+    const trimmed = std.mem.trim(u8, sql, " \t\r\n");
+    const end = std.mem.indexOfAny(u8, trimmed, "\r\n") orelse trimmed.len;
+    return trimmed[0..@min(end, 48)];
+}
+
+/// WAL archiving: the nearest Postgres knows of a backup.
+fn ArchiveBox(a: Answer, row: []const std.json.Value) void {
+    const mode = text(a.get(row, "archive_mode"));
+    if (std.mem.eql(u8, mode, "off")) {
+        return StatusBox(.device_hdd_fill, "WAL archive", "Off", "back it up another way", null, false);
+    }
+    const archived = int(a.get(row, "seconds_since_archived"));
+    const failed = int(a.get(row, "seconds_since_archive_failure"));
+    // A failure since the last success is the news.
+    const failing = failed != null and (archived == null or failed.? < archived.?);
+    StatusBox(
+        .device_hdd_fill,
+        "WAL archive",
+        if (archived) |s| ago(s) else "Nothing yet",
+        if (failing) Vapor.fmtln("failed {s}", .{ago(failed)}) else "archived",
+        null,
+        failing,
+    );
+}
+
+/// An icon in its box, a title and a value, and a note under them. With
+/// `href` the whole of it opens that page; `alarm` sets the value in red.
+fn StatusBox(icon: Vapor.IconTokens, title: []const u8, value: []const u8, note: []const u8, href: ?[]const u8, alarm: bool) void {
+    if (href) |url| {
+        Vapor.Link(.{ .url = url })
+            .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+            .children({
+            StatusContent(icon, title, value, note, true, alarm);
+        });
+    } else {
+        Box()
+            .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+            .children({
+            StatusContent(icon, title, value, note, false, alarm);
+        });
+    }
+}
+
+fn StatusContent(icon: Vapor.IconTokens, title: []const u8, value: []const u8, note: []const u8, linked: bool, alarm: bool) void {
     Box()
+        .width(.percent(100))
         .layout(.left_center)
-        .inlineStyle("flex: 1 1 200px;", .{})
         .spacing(16)
-        .items(.{
+        .children({
         Box()
             .duration(100)
             .hover(.{
@@ -780,50 +1010,179 @@ fn StatusBox(icon: Vapor.IconTokens, title: []const u8, value: []const u8) void 
                 .transform = .translate(-4, -4, .px),
             })
             .shadow(.card(.palette(.text_color)))
-            .size(.squarePx(72)).layout(.center).border(.thin(.palette(.text_color))).items(.{
-            Icon(icon).font(24, 300, null),
-        }),
-        Stack().items(.{
-            Text(title).font(16, 300, .palette(.tint)),
-            Text(value).fontFamily(mono).font(18, 300, .palette(.text_color)),
-        }),
+            .size(.squarePx(64))
+            .layout(.center)
+            .border(.thin(.palette(.text_color)))
+            // A link's own blue otherwise.
+            .textColor(.palette(.text_color))
+            .inlineStyle("flex-shrink: 0;", .{})
+            .children({
+            Icon(icon).font(22, 300, null).end();
+        });
+        Stack()
+            .spacing(2)
+            .inlineStyle("min-width: 0;", .{})
+            .children({
+            Row()
+                .layout(.left_center)
+                .spacing(6)
+                .children({
+                Text(title).font(14, 300, .palette(.tint)).end();
+                if (linked) Icon(.arrow_right).font(12, 300, .palette(.tint)).end();
+            });
+            Text(value)
+                .fontFamily(mono)
+                .font(18, 400, if (alarm) .palette(.danger) else .palette(.text_color))
+                .end();
+            // A blank note keeps its line, so the boxes stay level.
+            Text(if (note.len > 0) note else "\u{00a0}")
+                .font(13, 300, Theme.text_muted)
+                .ellipsis(.dot)
+                .end();
+        });
     });
 }
 
-/// The card on the dotted field: the server and its version.
+/// The card on the dotted field: the server, and how full it is.
 fn Server() void {
+    const db = databaseRow();
     var version: []const u8 = "PostgreSQL";
-    var tables_line: []const u8 = "";
-    switch (database.state) {
-        .ready => |a| if (a.rows.len > 0) {
-            // "17.11 (Debian 17.11-1.pgdg13+2)": the number is enough.
-            const full = text(a.get(a.rows[0], "version"));
-            version = Vapor.fmtln("PostgreSQL {s}", .{full[0 .. std.mem.indexOfScalar(u8, full, ' ') orelse full.len]});
-            tables_line = plural(int(a.get(a.rows[0], "tables")), "table");
-        },
-        else => {},
+    if (db) |d| {
+        // "17.11 (Debian 17.11-1.pgdg13+2)": the number is enough.
+        const full = text(d.a.get(d.row, "version"));
+        version = Vapor.fmtln("PostgreSQL {s}", .{full[0 .. std.mem.indexOfScalar(u8, full, ' ') orelse full.len]});
     }
     Stack()
         .layout(.left_center)
         .background(.palette(.background))
         .border(.thin(.palette(.border_color_light)))
-        .width(.percent(60))
-        .padding(.all(16))
+        .width(.percent(100))
+        .maxWidth(.px(360))
+        .padding(.all(18))
         .shadow(Vapor.Types.NewShadow.init()
             .inset(0, -2, .transparentize(.black, 0.3))
             .drop(0, 1, 3, .transparentize(.black, 0.1)))
-        .spacing(8)
+        .spacing(16)
         .children({
         // The host is in the connection line above; the card is the server.
-        Box()
-            .layout(.left_center)
-            .spacing(12)
-            .items(.{
-            Icon(.geo).font(24, 300, .palette(.text_color)),
-            Text(version).font(18, 300, .palette(.text_color)),
+        Stack()
+            .spacing(4)
+            .children({
+            Box()
+                .layout(.left_center)
+                .spacing(12)
+                .items(.{
+                Icon(.geo).font(22, 300, .palette(.text_color)),
+                Text(version).font(18, 300, .palette(.text_color)),
+            });
+            if (db) |d| Text(Vapor.fmtln("Up {s} · {s}", .{
+                duration(float(d.a.get(d.row, "uptime_seconds"))),
+                plural(int(d.a.get(d.row, "tables")), "table"),
+            })).font(13, 300, Theme.text_muted).end();
         });
-        Text(tables_line).font(14, 300, Theme.text_muted).end();
+        if (db) |d| {
+            const connections = int(d.a.get(d.row, "connections")) orelse 0;
+            const max = int(d.a.get(d.row, "max_connections")) orelse 0;
+            const hit = float(d.a.get(d.row, "cache_hit_ratio"));
+            Meter(
+                "Connections",
+                Vapor.fmtln("{d} / {d}", .{ connections, max }),
+                if (max > 0) @as(f64, @floatFromInt(connections)) / @as(f64, @floatFromInt(max)) else 0,
+            );
+            Meter("Cache hits", if (hit) |x| Vapor.fmtln("{d:.1}%", .{x * 100}) else "–", hit orelse 0);
+            Text(Vapor.fmtln("{s} active · {s} idle in a transaction", .{
+                count(int(d.a.get(d.row, "active"))),
+                count(int(d.a.get(d.row, "idle_in_transaction"))),
+            })).font(13, 300, Theme.text_muted).end();
+        }
     });
+}
+
+/// A label and its value over a bar filled `share` (0 to 1) of the way.
+fn Meter(label: []const u8, value: []const u8, share: f64) void {
+    Stack()
+        .width(.percent(100))
+        .spacing(6)
+        .children({
+        Row()
+            .width(.percent(100))
+            .layout(.x_between_center)
+            .children({
+            Text(label).font(13, 300, .palette(.text_color)).end();
+            Text(value).fontFamily(mono).font(13, 400, .palette(.text_color)).end();
+        });
+        Box()
+            .width(.percent(100))
+            .height(.px(6))
+            .background(.palette(.highlight_color))
+            .children({
+            Box()
+                .height(.percent(100))
+                .background(.palette(.tint))
+                .inlineStyle("width: {d:.1}%;", .{@min(@max(share, 0), 1) * 100})
+                .end();
+        });
+    });
+}
+
+/// Postgres's running totals: what the database has done since its
+/// statistics were reset, there on the first load.
+fn Totals() void {
+    const db = databaseRow() orelse return;
+    const a = db.a;
+    const row = db.row;
+    const commits_n = int(a.get(row, "commits")) orelse 0;
+    const rollbacks_n = int(a.get(row, "rollbacks")) orelse 0;
+    const transactions = commits_n + rollbacks_n;
+    const since = int(a.get(row, "seconds_since_stats_reset"));
+    Stack()
+        .width(.percent(100))
+        .spacing(16)
+        .children({
+        Text(if (since) |s| Vapor.fmtln("Since the statistics were reset, {s}", .{ago(s)}) else "Since the statistics began")
+            .font(14, 300, Theme.text_muted)
+            .end();
+        Box()
+            .width(.percent(100))
+            .wrap(.wrap)
+            .spacing(28)
+            .padding(.xy(0, 16))
+            .border(.sharp(.{ .top = 1, .bottom = 1 }, .palette(.border_color_light)))
+            .children({
+            Total("Transactions", compact(transactions));
+            Total("Rolled back", if (transactions > 0) Vapor.fmtln("{d:.1}%", .{@as(f64, @floatFromInt(rollbacks_n)) * 100 / @as(f64, @floatFromInt(transactions))}) else "–");
+            Total("Deadlocks", count(int(a.get(row, "deadlocks"))));
+            Total("Rows read", compact(int(a.get(row, "rows_read")) orelse 0));
+            Total("Rows written", compact(int(a.get(row, "rows_written")) orelse 0));
+            Total("Spilled to disk", bytes(int(a.get(row, "temp_bytes"))));
+        });
+    });
+}
+
+fn Total(label: []const u8, value: []const u8) void {
+    Stack()
+        .inlineStyle("flex: 1 1 120px;", .{})
+        .spacing(4)
+        .children({
+        Text(label).font(13, 300, Theme.text_muted).end();
+        Text(value).fontFamily(mono).font(22, 300, .palette(.text_color)).end();
+    });
+}
+
+/// "950", "12.3k", "4.5M", "1.1B".
+fn compact(n: i64) []const u8 {
+    const v: f64 = @floatFromInt(n);
+    if (n < 1000) return Vapor.fmtln("{d}", .{n});
+    if (n < 1_000_000) return Vapor.fmtln("{d:.1}k", .{v / 1e3});
+    if (n < 1_000_000_000) return Vapor.fmtln("{d:.1}M", .{v / 1e6});
+    return Vapor.fmtln("{d:.1}B", .{v / 1e9});
+}
+
+/// "3h ago", for a Unix time in milliseconds.
+fn agoMs(ms: i64) []const u8 {
+    const seconds = @divFloor(Vapor.Kit.milliTimestamp() - ms, 1000);
+    if (seconds < 60) return "just now";
+    return ago(seconds);
 }
 
 /// The four bar charts: the hour at a glance.
@@ -964,9 +1323,21 @@ fn SlowQueries() void {
         .spacing(16)
         .layout(.top_left)
         .children({
-        Text("Slowest Statements")
-            .font(16, 300, .palette(.text_color))
-            .end();
+        Row()
+            .width(.percent(100))
+            .layout(.x_between_center)
+            .children({
+            Text("Slowest Statements")
+                .font(16, 300, .palette(.text_color))
+                .end();
+            Vapor.Link(.{ .url = "/queries" })
+                .layout(.left_center)
+                .spacing(6)
+                .children({
+                Text("All queries").font(14, 300, .palette(.text_color)).end();
+                Icon(.arrow_right).font(14, 300, .palette(.text_color)).end();
+            });
+        });
         switch (queries.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
             .failed => |f| if (std.mem.eql(u8, f.code, "42P01"))
@@ -1001,9 +1372,10 @@ fn StatementList(a: Answer) void {
                     .padding(.xy(12, 10))
                     .border(.thin(.palette(.text_color)))
                     .duration(100)
+                    // Hover takes `new_shadow`; vapor ignores `shadow` there.
                     .hover(.{
                         .transform = .translate(-4, -4, .px),
-                        .shadow = .card(.palette(.text_color)),
+                        .new_shadow = .card(.palette(.text_color)),
                     })
                     .layout(.left_center)
                     .spacing(12)

@@ -2,8 +2,24 @@
 //! both over the `public` schema, and the statistics behind the overview
 //! page, from Postgres's own `pg_stat_*` views.
 
+/// Leads every query the dashboard sends of its own, so pg_stat_statements
+/// shows it with this comment and the statement lists can leave it out.
+/// A statement keeps the text it was first seen with, so one counted
+/// before this tag shows until the statistics are reset.
+pub const tag = "/* ryven */ ";
+
+/// The statements pg_stat_statements counted in this database, without
+/// the dashboard's own (`tag`) and without the session settings and
+/// transaction control every query brings (`SET`, `DISCARD`, `BEGIN`...).
+const counted_statements =
+    \\FROM pg_stat_statements
+    \\WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+    \\  AND query NOT LIKE '/* ryven */%'
+    \\  AND query !~* '^\s*(SET|RESET|SHOW|DISCARD|BEGIN|START|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|DEALLOCATE|PREPARE TRANSACTION)\y'
+;
+
 /// `GET /sql_schemas`: every column of every table, in order.
-pub const schemas =
+pub const schemas = tag ++
     \\SELECT table_name, column_name, data_type, is_nullable, column_default
     \\FROM information_schema.columns
     \\WHERE table_schema = 'public'
@@ -13,7 +29,7 @@ pub const schemas =
 /// `GET /dashboard/overview`: per table, its estimated rows, sizes, and
 /// counts of columns, nullable columns, indexes and foreign keys; largest
 /// first.
-pub const overview =
+pub const overview = tag ++
     \\SELECT
     \\  t.table_name,
     \\  s.n_live_tup AS estimated_row_count,
@@ -51,9 +67,13 @@ pub const overview =
 
 /// `GET /stats/database`: one row about the database and its server.
 /// Times are ages in seconds, so the page needs no clock of its own.
+/// The running totals (commits, rows, deadlocks...) count from
+/// `seconds_since_stats_reset` ago, null when never reset. WAL archiving
+/// is the nearest Postgres knows of a backup: whether it is on, and when
+/// it last archived or failed.
 /// Connections count this database's sessions, the dashboard's own
 /// (`application_name = 'ryven'`) left out.
-pub const stats_database =
+pub const stats_database = tag ++
     \\SELECT
     \\  current_database() AS database,
     \\  current_setting('server_version') AS version,
@@ -70,11 +90,19 @@ pub const stats_database =
     \\  d.temp_bytes,
     \\  (SELECT count(*) FROM pg_locks l WHERE NOT l.granted) AS waiting_locks,
     \\  (SELECT count(*) FROM pg_stat_user_tables) AS tables,
-    \\  extract(epoch FROM now() - d.stats_reset)::bigint AS seconds_since_stats_reset
-    \\FROM pg_stat_database d,
+    \\  extract(epoch FROM now() - d.stats_reset)::bigint AS seconds_since_stats_reset,
+    \\  d.tup_returned AS rows_read,
+    \\  d.tup_inserted + d.tup_updated + d.tup_deleted AS rows_written,
+    \\  a.longest_transaction_seconds,
+    \\  current_setting('archive_mode') AS archive_mode,
+    \\  extract(epoch FROM now() - w.last_archived_time)::bigint AS seconds_since_archived,
+    \\  w.failed_count AS archive_failures,
+    \\  extract(epoch FROM now() - w.last_failed_time)::bigint AS seconds_since_archive_failure
+    \\FROM pg_stat_database d, pg_stat_archiver w,
     \\  (SELECT count(*) AS connections,
     \\          count(*) FILTER (WHERE state = 'active') AS active,
-    \\          count(*) FILTER (WHERE state LIKE 'idle in transaction%') AS idle_in_transaction
+    \\          count(*) FILTER (WHERE state LIKE 'idle in transaction%') AS idle_in_transaction,
+    \\          extract(epoch FROM max(now() - xact_start))::bigint AS longest_transaction_seconds
     \\   FROM pg_stat_activity
     \\   WHERE datname = current_database() AND application_name <> 'ryven') a
     \\WHERE d.datname = current_database()
@@ -83,7 +111,7 @@ pub const stats_database =
 /// `GET /stats/activity`: the other sessions on this database, what each
 /// is running and for how long; the longest first. A role without
 /// `pg_read_all_stats` sees only its own sessions' queries.
-pub const stats_activity =
+pub const stats_activity = tag ++
     \\SELECT
     \\  pid,
     \\  usename AS user_name,
@@ -104,7 +132,7 @@ pub const stats_activity =
 /// sequential and index scans, and when it was last vacuumed and
 /// analyzed, by hand or by autovacuum (seconds ago, null for never); the
 /// largest first.
-pub const stats_tables =
+pub const stats_tables = tag ++
     \\SELECT
     \\  schemaname AS schema,
     \\  relname AS table_name,
@@ -121,27 +149,29 @@ pub const stats_tables =
 ;
 
 /// `GET /stats/queries`: the statements that took the most time in all,
-/// from `pg_stat_statements` (Postgres 13 and later). Without the
+/// each with its share of all of it, from `pg_stat_statements` (Postgres 13 and later). Without the
 /// extension this answers Postgres's 42P01 (undefined table).
-pub const stats_queries =
+pub const stats_queries = tag ++
     \\SELECT
     \\  calls,
     \\  round(total_exec_time::numeric, 2)::float8 AS total_ms,
     \\  round(mean_exec_time::numeric, 2)::float8 AS mean_ms,
     \\  rows,
+    \\  round((100 * total_exec_time / nullif(sum(total_exec_time) OVER (), 0))::numeric, 1)::float8 AS percent_of_time,
     \\  left(query, 500) AS query
-    \\FROM pg_stat_statements
-    \\WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+    \\
+++ counted_statements ++
+    \\
     \\ORDER BY total_exec_time DESC
     \\LIMIT 20
 ;
 
-/// `GET /stats/advisors`: what is worth fixing, from the catalogs and statistics
-/// alone (no extension, nothing written). One row per finding: its level
-/// (`critical`, `warning` or `info`), the check, a title, the object, a
-/// sentence on why, and, where there is one, the SQL that fixes it, for the
-/// user to read and run in the editor. The most urgent first.
-pub const advisors =
+/// `GET /stats/advisors`: what is worth fixing, from the catalogs and
+/// statistics alone (no extension, nothing written). One row per finding:
+/// its level (`critical`, `warning` or `info`), the check, a title, the
+/// object, a sentence on why, and, where there is one, the SQL that fixes
+/// it, for the user to read and run in the editor. The most urgent first.
+pub const advisors = tag ++
     \\WITH findings AS (
     \\  -- An index of 1 MB or more that nothing has read in the day or more the
     \\  -- statistics cover: every write pays for it.
@@ -284,3 +314,46 @@ pub const advisors =
     \\ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, check_name, object
     \\LIMIT 200
 ;
+
+/// `GET /stats/statements?order=`: the 100 statements first by `order`
+/// (`total`, the default, `mean`, `calls` or `rows`), each with its time
+/// (total, mean, slowest, spread), rows, share of all the statements'
+/// time, cache hits and spill to disk; from pg_stat_statements, as
+/// `counted_statements`. The server's version number is on every row: a
+/// statement with `$1` can be explained without values from 16 on
+/// (`EXPLAIN (GENERIC_PLAN)`). Without the extension this answers 42P01.
+fn statements(comptime order: []const u8) []const u8 {
+    return tag ++
+        \\SELECT
+        \\  queryid::text AS id,
+        \\  calls,
+        \\  round(total_exec_time::numeric, 2)::float8 AS total_ms,
+        \\  round(mean_exec_time::numeric, 3)::float8 AS mean_ms,
+        \\  round(max_exec_time::numeric, 2)::float8 AS max_ms,
+        \\  round(stddev_exec_time::numeric, 2)::float8 AS stddev_ms,
+        \\  rows,
+        \\  round((100 * total_exec_time / nullif(sum(total_exec_time) OVER (), 0))::numeric, 1)::float8 AS percent_of_time,
+        \\  round(shared_blks_hit::numeric / nullif(shared_blks_hit + shared_blks_read, 0), 4)::float8 AS cache_hit_ratio,
+        \\  temp_blks_written * current_setting('block_size')::bigint AS temp_bytes,
+        \\  current_setting('server_version_num')::int AS server_version_num,
+        \\  query
+        \\
+    ++ counted_statements ++
+        \\
+        \\ORDER BY
+    ++ " " ++ order ++
+        \\ DESC
+        \\LIMIT 100
+    ;
+}
+
+/// `statements`, for each `?order=`.
+pub const Order = enum { total, mean, calls, rows };
+pub fn statementsBy(order: Order) []const u8 {
+    return switch (order) {
+        .total => comptime statements("total_exec_time"),
+        .mean => comptime statements("mean_exec_time"),
+        .calls => comptime statements("calls"),
+        .rows => comptime statements("rows"),
+    };
+}

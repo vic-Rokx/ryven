@@ -13,6 +13,7 @@ const font_family: []const u8 = "Barlow";
 
 const NavItem = enum {
     overview,
+    queries,
     advisors,
     errors,
     database,
@@ -21,6 +22,7 @@ const NavItem = enum {
     pub fn label(self: NavItem) []const u8 {
         return switch (self) {
             .overview => "Overview",
+            .queries => "Queries",
             .advisors => "Advisors",
             .errors => "Errors",
             .database => "Database",
@@ -31,6 +33,7 @@ const NavItem = enum {
     pub fn route(self: NavItem) []const u8 {
         return switch (self) {
             .overview => "/",
+            .queries => "/queries",
             .advisors => "/advisors",
             .errors => "/errors",
             .database => "/database",
@@ -41,6 +44,7 @@ const NavItem = enum {
     pub fn icon(self: NavItem) Vapor.IconTokens {
         return switch (self) {
             .overview => .camera2,
+            .queries => .speedometer2,
             .advisors => .lightbulb,
             .errors => .bug,
             .database => .database,

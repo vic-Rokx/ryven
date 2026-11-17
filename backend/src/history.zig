@@ -18,7 +18,7 @@ pub const capacity = 3600 / interval_seconds;
 
 /// This database's totals at one moment. The dashboard's own connections
 /// (`application_name = 'ryven'`) are left out of the counts.
-pub const totals_sql =
+pub const totals_sql = @import("catalog.zig").tag ++
     \\SELECT
     \\  d.xact_commit, d.xact_rollback, d.blks_read, d.blks_hit,
     \\  d.tup_returned, d.tup_inserted, d.tup_updated, d.tup_deleted,

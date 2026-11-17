@@ -3,7 +3,8 @@
 A dashboard for your Postgres that you run yourself: one binary, pointed
 at your database, in your browser. It shows the database at a glance
 (size, connections, cache hits, the last hour of its activity in charts,
-what is running now, each table's upkeep, the slowest statements), points
+what is running now, each table's upkeep), lists the statements that take
+its time (from pg_stat_statements, with an EXPLAIN a click away), points
 out what is worth fixing (unused and duplicate indexes, foreign keys
 without one, dead rows, sequences running out, sessions idle in a
 transaction), browses schemas and rows, runs SQL with `EXPLAIN ANALYZE`,
