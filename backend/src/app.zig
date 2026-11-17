@@ -24,7 +24,7 @@ pub const serves_site = site.files.len > 0;
 /// The dashboard's pages. Each answers with the app's shell,
 /// `template.html`, and the app shows the page for the path. A page added
 /// to the frontend needs its route here too.
-pub const pages = [_][]const u8{ "/", "/queries", "/advisors", "/database", "/sql_editor", "/errors", "/auth/login", "/auth/callback" };
+pub const pages = [_][]const u8{ "/", "/queries", "/sessions", "/advisors", "/database", "/sql_editor", "/errors", "/auth/login", "/auth/callback" };
 
 pub const Config = struct {
     host: []const u8 = "127.0.0.1",
@@ -128,6 +128,9 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/stats/connection", getStatsConnection, &.{});
     try server.get("/stats/advisors", getAdvisors, &.{});
     try server.get("/stats/statements", getStatsStatements, &.{});
+    try server.get("/stats/sessions", getStatsSessions, &.{});
+    try server.post("/stats/sessions/:pid/cancel", postCancelSession, &.{});
+    try server.post("/stats/sessions/:pid/terminate", postTerminateSession, &.{});
     try server.post("/sql_raw", postSql, &.{});
     try server.post("/sql_explain", postExplain, &.{});
     try server.get("/errors/groups", getErrorGroups, &.{});
@@ -224,6 +227,34 @@ fn getStatsStatements(ctx: *Context) !void {
     try deferQuery(ctx, catalog.statementsBy(order), false);
 }
 
+fn getStatsSessions(ctx: *Context) !void {
+    try deferQuery(ctx, catalog.sessions, false);
+}
+
+/// Stops the session's running statement; the session stays.
+fn postCancelSession(ctx: *Context) !void {
+    try signalSession(ctx, comptime catalog.signalSession("pg_cancel_backend"));
+}
+
+/// Closes the session, rolling back its transaction.
+fn postTerminateSession(ctx: *Context) !void {
+    try signalSession(ctx, comptime catalog.signalSession("pg_terminate_backend"));
+}
+
+/// A signal is no write to Postgres, so a read-only transaction would let
+/// it through: read-only mode refuses it here.
+fn signalSession(ctx: *Context, comptime sql: []const u8) !void {
+    if (!try admit(ctx)) return;
+    if (state.settings.read_only) {
+        return ctx.ERROR(403, "the dashboard is read-only (READ_ONLY=1)");
+    }
+    const value = if (ctx.param("pid")) |p| p.value else "";
+    const pid = std.fmt.parseInt(u31, value, 10) catch {
+        return ctx.ERROR(400, "not a session's pid");
+    };
+    try submitQuery(ctx, try std.fmt.allocPrint(ctx.requestAllocator(), sql, .{pid}), false);
+}
+
 fn getAdvisors(ctx: *Context) !void {
     try deferQuery(ctx, catalog.advisors, false);
 }
@@ -247,12 +278,13 @@ fn getStatsHistory(ctx: *Context) !void {
     try ctx.SEND(200, json_type, body);
 }
 
-/// `{"url": "postgres://user@host:5432/db"}`: the database shown, without
-/// the password.
+/// `{"url": "postgres://user@host:5432/db", "read_only": false}`: the
+/// database shown, without the password, and whether the dashboard may
+/// change anything.
 fn getStatsConnection(ctx: *Context) !void {
     if (!try admit(ctx)) return;
     var out: std.Io.Writer.Allocating = .init(ctx.requestAllocator());
-    try std.json.Stringify.value(.{ .url = state.connection }, .{}, &out.writer);
+    try std.json.Stringify.value(.{ .url = state.connection, .read_only = state.settings.read_only }, .{}, &out.writer);
     try ctx.SEND(200, json_type, out.written());
 }
 
@@ -351,6 +383,11 @@ fn hostName(host: []const u8) []const u8 {
 /// Answers what it can at once, and hands `sql` to a query worker.
 fn deferQuery(ctx: *Context, sql: []const u8, explain: bool) !void {
     if (!try admit(ctx)) return;
+    try submitQuery(ctx, sql, explain);
+}
+
+/// `deferQuery` for a request already admitted.
+fn submitQuery(ctx: *Context, sql: []const u8, explain: bool) !void {
     const owned = try state.gpa.dupe(u8, sql);
     errdefer state.gpa.free(owned);
     const reply = try ctx.deferReply();

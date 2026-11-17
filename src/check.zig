@@ -17,6 +17,7 @@ const files = .{
     @import("routes/acorn/JsonEditor.zig"),
     @import("routes/acorn/Overview.zig"),
     @import("routes/acorn/Queries.zig"),
+    @import("routes/acorn/Sessions.zig"),
     @import("routes/acorn/QueryStore.zig"),
     @import("routes/acorn/ResultStore.zig"),
     @import("routes/acorn/SQLEditor.zig"),

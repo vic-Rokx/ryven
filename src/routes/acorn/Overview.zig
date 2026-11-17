@@ -411,7 +411,7 @@ fn bytesOf(value: f64, buf: []u8) []const u8 {
 }
 
 /// "4.2s", "12m", "3h 5m", "2d 4h".
-fn duration(seconds: ?f64) []const u8 {
+pub fn duration(seconds: ?f64) []const u8 {
     const s = seconds orelse return "–";
     if (s < 60) return Vapor.fmtln("{d:.1}s", .{s});
     const whole_seconds: u64 = @intFromFloat(s);
@@ -497,6 +497,9 @@ var open = false;
 
 /// The connection, without its password, from `/stats/connection`.
 var connection: []const u8 = "";
+/// Whether the backend refuses changes (READ_ONLY=1); a page hides what
+/// it would refuse. From `/stats/connection` too.
+pub var read_only = false;
 var connection_arena: std.heap.ArenaAllocator = undefined;
 
 pub fn init() void {
@@ -510,14 +513,19 @@ pub fn init() void {
     Vapor.Page(.{ .route = "/" }, render, null);
 }
 
+/// `/stats/connection`, once: for any page that needs the connection or
+/// `read_only`.
+pub fn loadConnection() void {
+    if (connection.len > 0) return;
+    Vapor.fetch(backend.url("/stats/connection"), .{
+        .method = .GET,
+        .use_credentials = true,
+    }).handle(takeConnection, .{});
+}
+
 fn mount() void {
     open = true;
-    if (connection.len == 0) {
-        Vapor.fetch(backend.url("/stats/connection"), .{
-            .method = .GET,
-            .use_credentials = true,
-        }).handle(takeConnection, .{});
-    }
+    loadConnection();
     Vapor.fetch(backend.url(advisors.path), .{
         .method = .GET,
         .use_credentials = true,
@@ -582,9 +590,10 @@ fn takeConnection(result: Vapor.Fetch.Result) void {
         .err => return,
     };
     _ = connection_arena.reset(.retain_capacity);
-    const Parsed = struct { url: []const u8 = "" };
+    const Parsed = struct { url: []const u8 = "", read_only: bool = false };
     const parsed = std.json.parseFromSliceLeaky(Parsed, connection_arena.allocator(), body, .{ .ignore_unknown_fields = true }) catch return;
     connection = parsed.url;
+    read_only = parsed.read_only;
 }
 
 // ── The project's name ──────────────────────────────────────────────────
@@ -827,19 +836,20 @@ fn databaseRow() ?struct { a: Answer, row: []const std.json.Value } {
     };
 }
 
-/// "Healthy", or the first thing that needs looking at.
-const Health = struct { ok: bool, reason: []const u8 };
+/// "Healthy", or the first thing that needs looking at, and the page that
+/// shows more of it.
+const Health = struct { ok: bool, reason: []const u8, href: ?[]const u8 = null };
 
 fn health(a: Answer, row: []const std.json.Value) Health {
     const critical = advisorCount(.critical);
-    if (critical > 0) return .{ .ok = false, .reason = Vapor.fmtln("{d} critical advisor{s}", .{ critical, if (critical == 1) "" else "s" }) };
+    if (critical > 0) return .{ .ok = false, .reason = Vapor.fmtln("{d} critical advisor{s}", .{ critical, if (critical == 1) "" else "s" }), .href = "/advisors" };
     const connections = int(a.get(row, "connections")) orelse 0;
     const max = int(a.get(row, "max_connections")) orelse 0;
-    if (max > 0 and connections * 5 >= max * 4) return .{ .ok = false, .reason = Vapor.fmtln("Connections at {d}% of the maximum", .{@divFloor(connections * 100, max)}) };
+    if (max > 0 and connections * 5 >= max * 4) return .{ .ok = false, .reason = Vapor.fmtln("Connections at {d}% of the maximum", .{@divFloor(connections * 100, max)}), .href = "/sessions" };
     const waiting = int(a.get(row, "waiting_locks")) orelse 0;
-    if (waiting > 0) return .{ .ok = false, .reason = Vapor.fmtln("{d} lock{s} waiting", .{ waiting, if (waiting == 1) "" else "s" }) };
+    if (waiting > 0) return .{ .ok = false, .reason = Vapor.fmtln("{d} lock{s} waiting", .{ waiting, if (waiting == 1) "" else "s" }), .href = "/sessions" };
     const longest = int(a.get(row, "longest_transaction_seconds")) orelse 0;
-    if (longest >= 300) return .{ .ok = false, .reason = Vapor.fmtln("A transaction open for {s}", .{duration(@floatFromInt(longest))}) };
+    if (longest >= 300) return .{ .ok = false, .reason = Vapor.fmtln("A transaction open for {s}", .{duration(@floatFromInt(longest))}), .href = "/sessions" };
     if (float(a.get(row, "cache_hit_ratio"))) |hit| {
         if (hit < 0.99) return .{ .ok = false, .reason = Vapor.fmtln("Cache hits at {d:.1}%", .{hit * 100}) };
     }
@@ -872,7 +882,7 @@ fn Glance() void {
     const row = db.row;
     Box().wrap(.wrap).width(.percent(100)).spacing(28).children({
         const h = health(a, row);
-        StatusBox(.heart, "Status", if (h.ok) "Healthy" else "Needs attention", h.reason, null, !h.ok);
+        StatusBox(.heart, "Status", if (h.ok) "Healthy" else "Needs attention", h.reason, h.href, !h.ok);
         StatusBox(.database, "Size", bytes(int(a.get(row, "size_bytes"))), largestTable(), "/database", false);
         AdvisorsBox();
         ErrorsBox();
@@ -1275,7 +1285,7 @@ fn Metrics() void {
             else
                 "Sessions waiting for another", latestValue(waitingLocks, whole), &locks_plot);
         });
-        SectionTable("Sessions", "On this database, the longest running first.", &activity, Sessions);
+        SectionTable("Sessions", "On this database, the longest running first.", "/sessions", &activity, Sessions);
     });
 }
 
@@ -1411,16 +1421,29 @@ fn Upkeep() void {
         .spacing(16)
         .children({
         Heading("Tables");
-        SectionTable("Upkeep", "Rows, scans, vacuums and analyzes; the largest first.", &tables, TableUpkeep);
+        SectionTable("Upkeep", "Rows, scans, vacuums and analyzes; the largest first.", null, &tables, TableUpkeep);
     });
 }
 
-fn SectionTable(title: []const u8, description: []const u8, section: *Section, comptime body: fn (Answer) void) void {
+/// `more`, when there is one, is the page with all of it.
+fn SectionTable(title: []const u8, description: []const u8, more: ?[]const u8, section: *Section, comptime body: fn (Answer) void) void {
     Stack()
         .width(.percent(100))
         .spacing(8)
         .children({
-        Text(title).font(18, 300, .palette(.text_color)).end();
+        Row()
+            .width(.percent(100))
+            .layout(.x_between_center)
+            .children({
+            Text(title).font(18, 300, .palette(.text_color)).end();
+            if (more) |url| Vapor.Link(.{ .url = url })
+                .layout(.left_center)
+                .spacing(6)
+                .children({
+                Text("See all").font(14, 300, .palette(.text_color)).end();
+                Icon(.arrow_right).font(14, 300, .palette(.text_color)).end();
+            });
+        });
         Text(description).font(14, 300, Theme.text_muted).end();
         switch (section.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),

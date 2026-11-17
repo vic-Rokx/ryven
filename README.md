@@ -109,7 +109,10 @@ The dashboard runs whatever SQL it is sent, so it is as safe as its gate.
   is checked again on every request.
 - **Use a role with only the rights the dashboard needs.**
   - `READ_ONLY=1` makes transactions read-only by default. That stops
-    mistakes, but SQL can turn it back off.
+    mistakes, but SQL can turn it back off. It also refuses the Sessions
+    page's Cancel and Terminate.
+  - Cancel and Terminate work on another role's sessions only for a
+    superuser or a member of `pg_signal_backend`.
   - A role that can only `SELECT` cannot be talked out of it.
 - **Every statement has a timeout:** `STATEMENT_TIMEOUT_MS`, 30 s by
   default.
@@ -151,7 +154,7 @@ both. `backend/.env.example` lists every setting.
 | `POOL_SIZE` | `4` | Connections, and so the most queries at once. |
 | `QUERY_QUEUE` | `32` | Queries that may wait for a connection. Past this, a query answers 503. |
 | `STATEMENT_TIMEOUT_MS` | `30000` | |
-| `READ_ONLY` | off | `1` makes transactions read-only by default. |
+| `READ_ONLY` | off | `1` makes transactions read-only by default, and refuses cancelling or terminating a session. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | | Your OAuth client. |
 | `SESSION_SECRET` | | 32+ random bytes (`openssl rand -hex 32`). |
 | `ALLOWED_EMAILS` | | Comma-separated. Required with sign-in. |

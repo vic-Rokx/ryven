@@ -918,6 +918,131 @@ test "the activity stats show another session and leave the dashboard's own out"
     try testing.expect(seen);
 }
 
+/// Connections of their own, beside the harness's pool: a test that holds
+/// a lock and waits on it needs more than the pool's two.
+fn otherPool(size: u16) !*pg.Pool {
+    var env = try testing.environ.createMap(testing.allocator);
+    defer env.deinit();
+    const uri = try std.Uri.parse(env.get("TEST_DATABASE_URL") orelse default_test_database_url);
+    return pg.Pool.initUri(testing.io, testing.allocator, uri, .{ .size = size });
+}
+
+fn backendPid(conn: *pg.Conn) !i32 {
+    var row = (try conn.row("SELECT pg_backend_pid()", .{})) orelse return error.NothingReturned;
+    defer row.deinit() catch {};
+    return row.get(i32, 0);
+}
+
+/// Waits on `ryven_probe`'s lock, as `ryven_probe_waiter`, until cancelled.
+fn waitOnProbe(pool: *pg.Pool) void {
+    const conn = pool.acquire() catch return;
+    defer pool.release(conn);
+    _ = conn.exec("SET application_name = 'ryven_probe_waiter'", .{}) catch return;
+    _ = conn.exec("SELECT count(*) FROM ryven_probe", .{}) catch {};
+}
+
+fn sessionRow(rows: []std.json.ObjectMap, name: []const u8) ?std.json.ObjectMap {
+    for (rows) |row| {
+        if (std.mem.eql(u8, row.get("application_name").?.string, name)) return row;
+    }
+    return null;
+}
+
+test "the sessions show who blocks whom, and cancel and terminate only another session here" {
+    const db = try TestDb.open();
+    defer db.close();
+    const others = try otherPool(3);
+    defer others.deinit();
+
+    const holder = try others.acquire();
+    defer others.release(holder);
+    _ = try holder.exec("SET application_name = 'ryven_probe_holder'", .{});
+    _ = try holder.exec("BEGIN", .{});
+    _ = try holder.exec("LOCK TABLE ryven_probe IN ACCESS EXCLUSIVE MODE", .{});
+    const holder_pid = try backendPid(holder);
+
+    const waiter = try std.Thread.spawn(.{}, waitOnProbe, .{others});
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buf: [64]u8 = undefined;
+
+    // Until the waiter is waiting.
+    var waiter_pid: i64 = 0;
+    for (0..100) |attempt| {
+        if (attempt > 0) _ = try db.pool.exec("SELECT pg_sleep(0.05)", .{});
+        const response = try h.get("/stats/sessions", from_frontend);
+        defer response.deinit();
+        try response.expectStatus("200");
+        const rows = try namedRows(arena.allocator(), response.body);
+        const row = sessionRow(rows, "ryven_probe_waiter") orelse continue;
+        if (row.get("blocked_by").?.string.len == 0) continue;
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "{d}", .{holder_pid}), row.get("blocked_by").?.string);
+        try testing.expect(std.mem.indexOf(u8, row.get("waiting_for").?.string, "ryven_probe") != null);
+        const blocker = sessionRow(rows, "ryven_probe_holder").?;
+        try testing.expectEqual(@as(i64, 1), blocker.get("blocking").?.integer);
+        try testing.expect(blocker.get("transaction_seconds").?.integer >= 0);
+        // The blocker first.
+        try testing.expectEqualStrings("ryven_probe_holder", rows[0].get("application_name").?.string);
+        // Not the dashboard's own.
+        try testing.expect(sessionRow(rows, "ryven") == null);
+        waiter_pid = row.get("pid").?.integer;
+        break;
+    }
+    try testing.expect(waiter_pid != 0);
+
+    // Cancelling the waiter's statement ends its wait.
+    const cancel = try h.post(try std.fmt.bufPrint(&buf, "/stats/sessions/{d}/cancel", .{waiter_pid}), from_frontend, "");
+    defer cancel.deinit();
+    try cancel.expectStatus("200");
+    try bodyHas(cancel, "[[true]]");
+    waiter.join();
+    _ = try holder.exec("ROLLBACK", .{});
+
+    // A pid that is not another session here signals nothing.
+    const missing = try h.post("/stats/sessions/1/terminate", from_frontend, "");
+    defer missing.deinit();
+    try missing.expectStatus("200");
+    try bodyHas(missing, "\"rows\":[]");
+    const bad = try h.post("/stats/sessions/abc/cancel", from_frontend, "");
+    defer bad.deinit();
+    try bad.expectStatus("400");
+
+    // Terminating closes an idle session.
+    const idle = try others.acquire();
+    defer others.release(idle);
+    _ = try idle.exec("SET application_name = 'ryven_probe_idle'", .{});
+    const idle_pid = try backendPid(idle);
+    const terminate = try h.post(try std.fmt.bufPrint(&buf, "/stats/sessions/{d}/terminate", .{idle_pid}), from_frontend, "");
+    defer terminate.deinit();
+    try terminate.expectStatus("200");
+    try bodyHas(terminate, "[[true]]");
+}
+
+test "read-only mode refuses to cancel or terminate a session, and the connection says so" {
+    const db = try TestDb.open();
+    defer db.close();
+    var settings = open_settings;
+    settings.read_only = true;
+    var h: Harness = undefined;
+    try h.start(db, settings);
+    defer h.stop();
+    for ([_][]const u8{ "/stats/sessions/1/cancel", "/stats/sessions/1/terminate" }) |path| {
+        const response = try h.post(path, from_frontend, "");
+        defer response.deinit();
+        try response.expectStatus("403");
+        const foreign = try h.post(path, "Origin: http://evil.test\r\n", "");
+        defer foreign.deinit();
+        try foreign.expectStatus("403");
+    }
+    const connection = try h.get("/stats/connection", from_frontend);
+    defer connection.deinit();
+    try bodyHas(connection, "\"read_only\":true");
+}
+
 test "the table stats count a table's rows and scans" {
     const db = try TestDb.open();
     defer db.close();
@@ -1053,7 +1178,7 @@ test "the stats are behind the gate" {
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");
@@ -1102,6 +1227,6 @@ test "/stats/history answers the samples, and /stats/connection the database wit
     const connection = try h.get("/stats/connection", from_frontend);
     defer connection.deinit();
     try connection.expectStatus("200");
-    try bodyHas(connection, "{\"url\":\"postgres://alice@db.example:5433/shop\"}");
+    try bodyHas(connection, "{\"url\":\"postgres://alice@db.example:5433/shop\",\"read_only\":false}");
     try testing.expect(std.mem.indexOf(u8, connection.body, "s3cret") == null);
 }

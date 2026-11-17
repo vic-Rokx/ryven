@@ -14,6 +14,7 @@ const font_family: []const u8 = "Barlow";
 const NavItem = enum {
     overview,
     queries,
+    sessions,
     advisors,
     errors,
     database,
@@ -23,6 +24,7 @@ const NavItem = enum {
         return switch (self) {
             .overview => "Overview",
             .queries => "Queries",
+            .sessions => "Sessions",
             .advisors => "Advisors",
             .errors => "Errors",
             .database => "Database",
@@ -34,6 +36,7 @@ const NavItem = enum {
         return switch (self) {
             .overview => "/",
             .queries => "/queries",
+            .sessions => "/sessions",
             .advisors => "/advisors",
             .errors => "/errors",
             .database => "/database",
@@ -45,6 +48,7 @@ const NavItem = enum {
         return switch (self) {
             .overview => .camera2,
             .queries => .speedometer2,
+            .sessions => .people,
             .advisors => .lightbulb,
             .errors => .bug,
             .database => .database,

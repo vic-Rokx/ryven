@@ -128,6 +128,55 @@ pub const stats_activity = tag ++
     \\LIMIT 100
 ;
 
+/// `GET /stats/sessions`: every other session on this database, with
+/// what blocks it and how many it blocks. `blocked_by` is the pids that
+/// hold what it waits for, comma-separated (empty when none), and
+/// `waiting_for` what it waits on: a table, or a row another transaction
+/// changed. Blockers first, then
+/// the blocked, then the busy, then the longest transaction. Times are
+/// seconds ago, null when there is none (no transaction open).
+pub const sessions = tag ++
+    \\WITH s AS (
+    \\  SELECT a.*, pg_blocking_pids(a.pid) AS blockers
+    \\  FROM pg_stat_activity a
+    \\  WHERE a.datname = current_database() AND a.backend_type = 'client backend'
+    \\)
+    \\SELECT
+    \\  s.pid,
+    \\  s.usename AS user_name,
+    \\  s.application_name,
+    \\  s.client_addr::text AS client,
+    \\  s.state,
+    \\  s.wait_event_type,
+    \\  s.wait_event,
+    \\  extract(epoch FROM now() - s.state_change)::bigint AS seconds_in_state,
+    \\  extract(epoch FROM now() - s.xact_start)::bigint AS transaction_seconds,
+    \\  extract(epoch FROM now() - s.backend_start)::bigint AS connected_seconds,
+    \\  array_to_string(s.blockers, ',') AS blocked_by,
+    \\  (SELECT count(*) FROM s b WHERE s.pid = ANY (b.blockers)) AS blocking,
+    \\  (SELECT string_agg(DISTINCT CASE
+    \\     WHEN l.locktype = 'relation' THEN l.relation::regclass::text
+    \\     WHEN l.locktype = 'tuple' THEN 'a row of ' || l.relation::regclass::text
+    \\     WHEN l.locktype = 'transactionid' THEN 'rows another transaction changed'
+    \\     ELSE l.locktype END, ', ')
+    \\   FROM pg_locks l WHERE l.pid = s.pid AND NOT l.granted) AS waiting_for,
+    \\  left(s.query, 2000) AS query
+    \\FROM s
+    \\WHERE s.application_name <> 'ryven'
+    \\ORDER BY blocking DESC, cardinality(s.blockers) DESC, s.state = 'active' DESC,
+    \\  s.state LIKE 'idle in transaction%' DESC, s.xact_start NULLS LAST, s.pid
+    \\LIMIT 500
+;
+
+/// `POST /stats/sessions/:pid/cancel` and `/terminate`: signals `pid` when
+/// it is another session on this database (not the dashboard's own), and
+/// answers one row, `signalled`, or none when there is no such session.
+/// A format string: the pid is its `{d}`.
+pub fn signalSession(comptime function: []const u8) []const u8 {
+    return tag ++ "SELECT " ++ function ++ "(pid) AS signalled FROM pg_stat_activity " ++
+        "WHERE pid = {d} AND datname = current_database() AND application_name <> 'ryven' AND backend_type = 'client backend'";
+}
+
 /// `GET /stats/tables`: each user table's upkeep: rows live and dead,
 /// sequential and index scans, and when it was last vacuumed and
 /// analyzed, by hand or by autovacuum (seconds ago, null for never); the

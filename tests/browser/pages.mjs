@@ -15,7 +15,8 @@
 // reverb-errors' tables.
 //
 // With RYVEN set to a binary from `zig build ryven`, it tests that instead:
-// the site and the API from one process, on http://localhost:8080.
+// the site and the API from one process, on http://localhost:8080, or on
+// API_PORT, to keep clear of a backend running on 8080.
 //
 //   zig build ryven && (cd backend && zig build) && RYVEN=zig-out/bin/ryven node tests/browser/pages.mjs
 //
@@ -30,7 +31,10 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:54329/assembler_test";
 const single = process.env.RYVEN ? resolve(process.env.RYVEN) : null;
-const api = "http://localhost:8080";
+const apiPort = Number(process.env.API_PORT ?? 8080);
+// The split frontend is built for 8080; only the one binary can move.
+if (!single && apiPort !== 8080) throw new Error("API_PORT needs RYVEN: the frontend is built for http://localhost:8080");
+const api = `http://localhost:${apiPort}`;
 // SITE_PORT moves the site off 5173, when something else has it.
 const sitePort = Number(process.env.SITE_PORT ?? 5173);
 const site = single ? api : `http://localhost:${sitePort}`;
@@ -79,7 +83,7 @@ if (!existsSync(backendExe)) throw new Error(`no ${backendExe}; run \`zig build\
 let backendLog = "";
 const backend = single
   ? // As someone would run it: the database as its argument, nothing else.
-    spawn(backendExe, [databaseUrl], { cwd: tmpdir(), env: { PATH: process.env.PATH } })
+    spawn(backendExe, [databaseUrl], { cwd: tmpdir(), env: { PATH: process.env.PATH, PORT: String(apiPort) } })
   : spawn(backendExe, [], {
       cwd: tmpdir(), // so no backend/.env is read
       env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl, ALLOWED_ORIGIN: site, PORT: "8080" },
@@ -206,6 +210,7 @@ const pages = [
   // The statements, from GET /stats/statements: the test database has no
   // pg_stat_statements.
   ["/queries", ["Queries", "pg_stat_statements is not installed"]],
+  ["/sessions", ["Sessions", "[busy", "[all"]],
   // What is worth fixing, from GET /stats/advisors.
   ["/advisors", ["Advisors", "Check again"]],
   // The first table's rows, from POST /sql_raw.
@@ -408,11 +413,11 @@ try {
   await send("Page.navigate", { url: site + "/database" });
   await sleep(1500);
   const items = await evaluate(`[...${rail}.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent.trim(), b.getAttribute("aria-current")].join(":")).join(" ")`);
-  const wantItems = "Overview:false Queries:false Advisors:false Errors:false Database:page Sql Editor:false";
+  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Errors:false Database:page Sql Editor:false";
   if (items !== wantItems) fail(`the rail's items: ${items}`);
-  for (let i = 0; i < 4; i++) await press("Tab", "Tab", 9);
+  for (let i = 0; i < 5; i++) await press("Tab", "Tab", 9);
   const focused = await evaluate(`[document.activeElement.getAttribute("aria-label"), getComputedStyle(document.activeElement).outlineStyle].join(" ")`);
-  if (focused !== "Errors solid") fail(`four Tabs: the focus is on "${focused}", not on Errors with its ring`);
+  if (focused !== "Errors solid") fail(`five Tabs: the focus is on "${focused}", not on Errors with its ring`);
   await press("Enter", "Enter", 13);
   await waitFor(`location.pathname === "/errors"`, "Enter on Errors did not open /errors");
   for (const p of [...new Set(problems)]) fail(p);
@@ -524,7 +529,7 @@ try {
     console.log("── another name for this address");
     const status = (host, method, headers = {}) =>
       new Promise((res, rej) => {
-        const req = httpRequest({ host: "127.0.0.1", port: 8080, path: "/stats/database", method, headers: { Host: host, ...headers } }, (r) => {
+        const req = httpRequest({ host: "127.0.0.1", port: apiPort, path: "/stats/database", method, headers: { Host: host, ...headers } }, (r) => {
           r.resume();
           res(r.statusCode);
         });
@@ -532,10 +537,10 @@ try {
         req.end();
       });
     for (const [host, method, headers, want] of [
-      ["localhost:8080", "GET", {}, 200],
-      ["evil.test:8080", "GET", {}, 403],
-      ["evil.test:8080", "GET", { Origin: "http://evil.test:8080" }, 403],
-      ["localhost:8080", "GET", { Origin: "http://localhost:3000" }, 403],
+      [`localhost:${apiPort}`, "GET", {}, 200],
+      [`evil.test:${apiPort}`, "GET", {}, 403],
+      [`evil.test:${apiPort}`, "GET", { Origin: `http://evil.test:${apiPort}` }, 403],
+      [`localhost:${apiPort}`, "GET", { Origin: "http://localhost:3000" }, 403],
     ]) {
       const got = await status(host, method, headers);
       if (got !== want) fail(`${method} with Host ${host} ${JSON.stringify(headers)}: ${got}, not ${want}`);

@@ -19,6 +19,7 @@ const Toast = Opaque.Toast;
 const Overview = @import("routes/acorn/Overview.zig");
 const Advisors = @import("routes/acorn/Advisors.zig");
 const Queries = @import("routes/acorn/Queries.zig");
+const Sessions = @import("routes/acorn/Sessions.zig");
 const ErrorDashboard = @import("routes/error/ErrorDashboard.zig");
 const LoginPage = @import("routes/auth/login/Page.zig");
 const CallbackPage = @import("routes/auth/callback/Page.zig");
@@ -90,6 +91,7 @@ pub export fn init() void {
     Overview.init();
     Advisors.init();
     Queries.init();
+    Sessions.init();
     SqlEditorPage.init();
     Database.init(); // Must be after SqlEditorPage.init()
 
