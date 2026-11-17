@@ -175,12 +175,12 @@ pub const Dark = Colors{
     .secondary = .rgba(255, 255, 255, 1),
     .font_family = "Montserrat",
     .btn_color = .hex("#FFFF15"),
-    // Yellow, where it was lime.
-    .tint = .hex("#fff412"),
+    // Orange, where it was lime.
+    .tint = .hex("#ff5700"),
     // .tint = .hex("#C2FE0A"),
     // .tint = .hex("#eaff00"),
     .dark_tint = .hex("#D5E100"),
-    .text_tint_color = .hex("#fff412"),
+    .text_tint_color = .hex("#ff5700"),
     .alternate_tint = .hex("#6338FF"),
     .btn_tint = .hex("#FF3838"),
     .dark_text = .hex("#0B0B0B"),
