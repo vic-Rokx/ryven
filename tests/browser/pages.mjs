@@ -421,6 +421,47 @@ try {
   }
   for (const p of [...new Set(problems)]) fail(p);
 
+  // The structure tab adds a column, showing its ALTER first, and drops it
+  // on a second press; the rows tab then shows it once, not once per read.
+  console.log("── /database, the structure tab");
+  problems.length = 0;
+  await sql(`DROP TABLE IF EXISTS ryven_struct; CREATE TABLE ryven_struct (id bigint PRIMARY KEY, name text); INSERT INTO ryven_struct VALUES (1, 'one')`);
+  const pressButton = async (label) => {
+    if (!(await waitFor(`!!document.querySelector('button[aria-label="${label}"]')`, `no button named "${label}"`))) return;
+    await evaluate(`document.querySelector('button[aria-label="${label}"]').click()`);
+  };
+  const columns = async () => JSON.stringify((await sql("SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = 'ryven_struct'")).rows);
+  try {
+    await evaluate(`localStorage.setItem("ryven.current_selected_table", "ryven_struct")`);
+    await send("Page.navigate", { url: site + "/database" });
+    await sleep(1500);
+    await pressButton("structure");
+    await expectText(["Columns", "Indexes", "Constraints", "PRIMARY KEY (id)"]);
+    await pressButton("Add column");
+    await waitFor(`!!document.querySelector('input[aria-label="Name"]')`, "the column form has no name field");
+    await evaluate(`(() => { const t = document.querySelector('input[aria-label="Name"]'); t.value = "status"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    // NOT NULL needs a default here: the table has a row.
+    await evaluate(`(() => { const t = document.querySelector('input[aria-label="Default"]'); t.value = "'draft'"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await pressButton("not null");
+    await expectText([`ALTER TABLE "public"."ryven_struct" ADD COLUMN "status" text DEFAULT 'draft' NOT NULL;`]);
+    await pressButton("Run");
+    await expectText(["ryven_struct was changed"]);
+    if ((await columns()) !== '[["id,name,status"]]') fail(`adding a column left ${await columns()}`);
+    await pressButton("Edit status");
+    await pressButton("Drop status");
+    await pressButton("Drop? Press again");
+    await waitFor(`!document.body.innerText.includes("Drop? Press again")`, "the drop did not run");
+    await sleep(500);
+    if ((await columns()) !== '[["id,name"]]') fail(`dropping the column left ${await columns()}`);
+    await pressButton("rows");
+    await sleep(1000);
+    const headers = await pageText();
+    if (headers.split("name string").length !== 2) fail(`the rows tab shows its columns more than once: ${headers.slice(0, 200)}`);
+  } finally {
+    await sql("DROP TABLE IF EXISTS ryven_struct");
+  }
+  for (const p of [...new Set(problems)]) fail(p);
+
   // /database reads a table 1,000 rows at a time; past the first batch,
   // the next is a click away. It once showed the first 1,000 and no more.
   console.log("── /database, a table of 2,500 rows");

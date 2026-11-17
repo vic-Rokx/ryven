@@ -39,6 +39,7 @@ const JsonEditor = @import("JsonEditor.zig");
 const QueryStore = @import("QueryStore.zig");
 const Overview = @import("Overview.zig");
 const sql_edit = @import("sql_edit.zig");
+const Structure = @import("Structure.zig");
 
 const Select = Opaque.Select;
 const Sheet = Opaque.Sheet;
@@ -62,7 +63,6 @@ var search_select_columns: StringSelect = undefined;
 var new_columns: Vapor.Array(DataColumn) = undefined;
 var rows: Vapor.Array(DynamicRow) = undefined;
 var sheet: Sheet = .{ .content = AddRowEditor, .size = 512 };
-var column_editor: Sheet = .{ .content = ColumnEditor, .size = 512 };
 var date_picker: DatePicker = undefined;
 /// Empty until the schema arrives, when there are no tables.
 var current_table_name: []const u8 = "";
@@ -144,7 +144,7 @@ pub fn init() void {
 
     insert_columns = .fromItems(&.{
         .{ .value = Insert{ .title = "Insert Row", .description = "Insert a new row", .icon = .view_stacked, .type = .row }, .label = "Insert" },
-        .{ .value = Insert{ .title = "Insert Column", .description = "Delete a row", .icon = .view_stacked, .type = .column }, .label = "Delete" },
+        .{ .value = Insert{ .title = "Insert Column", .description = "Add a column, on the structure tab", .icon = .view_stacked, .type = .column }, .label = "Column" },
     });
 
     insert_columns.height = .px(32);
@@ -185,42 +185,10 @@ pub fn init() void {
 
     date_picker.init();
 
-    // Inside init(), after insert_columns setup:
-    const type_items = blk: {
-        const fields = @typeInfo(ColumnType).@"enum".fields;
-        const items = Vapor.arena(.persist).alloc(Select(ColumnType).Item, fields.len) catch unreachable;
-        inline for (fields, 0..) |f, i| {
-            items[i] = .{
-                .value = @field(ColumnType, f.name),
-                .label = f.name,
-            };
-        }
-        break :blk items;
-    };
-    column_type_select = .fromItems(type_items);
-    column_type_select.height = .px(32);
-    column_type_select.border = .sharp(.all(1), .palette(.border_color_light));
-    column_type_select.selected_border = .sharp(.all(1), .palette(.tint));
-    column_type_select.shadow = null;
-    column_type_select.on_select = onSelectColumnType;
+    Structure.init();
+    Structure.on_changed = fetchSchemas;
 
     schemas = std.StringHashMap(Schema).init(allocator);
-}
-
-fn onSelectColumnType(_: *Select(ColumnType), item: *Select(ColumnType).Item) void {
-    column_edit_type = item.value;
-}
-
-fn togglePrimary() void {
-    column_edit_primary = !column_edit_primary;
-}
-
-fn toggleNullable() void {
-    column_edit_nullable = !column_edit_nullable;
-}
-
-fn toggleIsUnique() void {
-    column_edit_is_unique = !column_edit_is_unique;
 }
 
 var selected_row: ?*DynamicRow = null;
@@ -240,42 +208,29 @@ fn editSelectedRow() void {
     if (selected_row) |row| openRow(row);
 }
 
-var editing_column_index: ?usize = null;
-
-// Scratch state for ColumnEditor — written into new_columns[editing_column_index] on submit
-var column_edit_name: []const u8 = "";
-var column_edit_type: ColumnType = .string;
-var column_edit_primary: bool = false;
-var column_edit_nullable: bool = false;
-var column_edit_is_unique: bool = false;
-
-// For the type dropdown
-var column_type_select: Select(ColumnType) = undefined;
+/// Edit Column, from a column's header: its form on the structure tab.
 fn onEditColumn(column: DataColumn) void {
+    showView(.structure);
+    Structure.editColumn(column.name);
+}
 
-    // Find the column's index in new_columns
-    for (new_columns.items, 0..) |c, i| {
-        if (std.mem.eql(u8, c.name, column.name)) {
-            editing_column_index = i;
-            break;
-        }
-    } else {
-        std.log.err("onEditColumn: column {s} not found", .{column.name});
-        return;
+/// The page shows the table's rows, or its structure.
+const View = enum { rows, structure };
+var view: View = .rows;
+
+/// The rows wait for the rows tab: the table measures itself once they
+/// are in, and on the structure tab it is not there to measure.
+var rows_stale = false;
+
+fn showView(v: View) void {
+    view = v;
+    switch (v) {
+        .structure => Structure.load(current_table_name),
+        .rows => if (rows_stale) {
+            rows_stale = false;
+            fetchTable(current_table_name);
+        },
     }
-
-    // Reset the editor arena and seed scratch values from the column
-    _ = editor_arena.reset(.retain_capacity);
-    const alloc = editor_arena.allocator();
-
-    column_edit_name = alloc.dupe(u8, column.name) catch unreachable;
-    column_edit_type = column.type;
-    column_edit_primary = column.primary;
-    column_edit_nullable = column.search;
-    column_edit_is_unique = column.filter;
-    column_type_select.default(.{ .label = @tagName(column.type), .value = column.type });
-
-    column_editor.open();
 }
 
 var selected_schema: ?Schema = null;
@@ -341,8 +296,12 @@ fn onSelectInsert(item: *Select(Insert).Item) void {
         }
     }
 
-    if (item.value.type == .row) {
-        sheet.open();
+    switch (item.value.type) {
+        .row => sheet.open(),
+        .column => {
+            showView(.structure);
+            Structure.addColumn();
+        },
     }
 }
 
@@ -351,141 +310,6 @@ fn toggleRowCol() void {
 }
 
 var json_editor: JsonEditor = undefined;
-
-fn submitColumnEdit() void {
-    const idx = editing_column_index orelse {
-        std.log.err("submitColumnEdit: no column selected", .{});
-        return;
-    };
-    if (idx >= new_columns.items.len) return;
-
-    const old_col = new_columns.items[idx];
-    const allocator = Vapor.arena(.frame);
-
-    const sql = SqlInsert.buildAlterColumnSql(allocator, .{
-        .table_name = current_table_name,
-        .old_name = old_col.name,
-        .old_type = old_col.type,
-        .old_primary = old_col.primary,
-        .new_name = column_edit_name,
-        .new_type = column_edit_type,
-        .new_primary = column_edit_primary,
-    });
-
-    if (sql) |s| {
-        // Not run from here: a change of structure is read first, and run
-        // in the editor.
-        QueryStore.addQueryWith(Vapor.fmtln("{s};", .{s}));
-        column_editor.close();
-        editing_column_index = null;
-        Vapor.navigate("/sql_editor");
-        return;
-    } else {
-        // Only search/filter flags changed — update locally, no SQL needed.
-        const persist = Vapor.arena(.persist);
-        new_columns.items[idx] = .{
-            .name = old_col.name,
-            .type = old_col.type,
-            .primary = old_col.primary,
-            .allow_nullable = column_edit_nullable,
-            .is_unique = column_edit_is_unique,
-        };
-        _ = persist;
-        table.regenerate(new_columns.items, rows.items);
-    }
-
-    column_editor.close();
-    editing_column_index = null;
-}
-
-fn ColumnEditor(_: *Sheet) void {
-    Stack()
-        .width(.percent(100))
-        .height(.percent(100))
-        .layout(.top_left)
-        .padding(.all(12))
-        .spacing(32)
-        .children({
-        Stack()
-            .width(.percent(100))
-            .height(.expand)
-            .layout(.top_left)
-            .scroll(.scrollY())
-            .spacing(32)
-            .children({
-            // Header
-            Row().spacing(8).children({
-                Text("Edit Column").font(18, 400, .palette(.text_color)).end();
-            });
-
-            // Name
-            Stack().width(.percent(100)).spacing(8).children({
-                Text("Name").font(14, 300, .palette(.text_color)).end();
-                Field.create(.{
-                    .label = "name",
-                    .type = .string,
-                    .value = .{ .string = &column_edit_name },
-                }).Component(FieldComp);
-            });
-
-            // Type
-            Stack().width(.percent(100)).spacing(8).children({
-                Text("Type").font(14, 300, .palette(.text_color)).end();
-                column_type_select.render();
-            });
-
-            // Flags — primary / search / filter
-            Stack().width(.percent(100)).spacing(12).children({
-                Row().width(.percent(100)).layout(.x_between_center).children({
-                    Text("Primary key").font(14, 300, .palette(.text_color)).end();
-                    Switch.render("col-edit-primary", togglePrimary, .{});
-                });
-                Row().width(.percent(100)).layout(.x_between_center).children({
-                    Text("Nullable").font(14, 300, .palette(.text_color)).end();
-                    Switch.render("col-edit-nullable", toggleNullable, .{});
-                });
-                Row().width(.percent(100)).layout(.x_between_center).children({
-                    Text("Is Unique").font(14, 300, .palette(.text_color)).end();
-                    Switch.render("col-edit-is-unique", toggleIsUnique, .{});
-                });
-            });
-        });
-
-        Row()
-            .width(.percent(100))
-            .height(.percent(10))
-            .layout(.bottom_right)
-            .mb(32)
-            .spacing(8)
-            .children({
-            Button(cancelColumnEdit, .{})
-                .background(.palette(.tint))
-                .textColor(.palette(.background))
-                .child(
-                Text("Cancel").fontSize(14),
-            );
-            Button(submitColumnEdit, .{})
-                .background(.palette(.tint))
-                .textColor(.palette(.background))
-                .child(
-                Text("Open the SQL in the editor").fontSize(14),
-            );
-        });
-    });
-}
-
-fn cancelColumnEdit() void {
-    column_edit_name = "";
-    column_edit_type = .string;
-    column_edit_primary = false;
-    column_edit_nullable = false;
-    column_edit_is_unique = false;
-    column_type_select.default(.{ .label = @tagName(column_edit_type), .value = column_edit_type });
-    column_edit_primary = false;
-    column_edit_nullable = false;
-    column_edit_is_unique = false;
-    column_editor.close();
-}
 
 fn AddRowEditor(_: *Sheet) void {
     const sc = selected_schema orelse return;
@@ -665,6 +489,7 @@ fn onSelectTable(_: *Opaque.StringSelect, item: *Opaque.StringSelect.Item) void 
     Vapor.lib.store("ryven.current_selected_table", current_table_name);
     row_offset = 0;
     fetchTable(item.value);
+    if (view == .structure) Structure.load(item.value);
 }
 
 fn refresh() void {
@@ -694,6 +519,10 @@ var table_fetch: ?*Vapor.Fetch.Request = null;
 /// row past the batch is asked for, so the answer says whether more follow.
 fn fetchTable(table_name: []const u8) void {
     if (table_name.len == 0) return;
+    if (view == .structure) {
+        rows_stale = true;
+        return;
+    }
     table_fetch = fetch(backend.url("/sql_raw"), .{
         .method = .POST,
         .use_credentials = true,
@@ -726,6 +555,13 @@ var requesting: bool = false;
 /// Kicks off a POST to the SQL endpoint. The response is handled async.
 /// Top-level response router.
 fn handleResponse(response: Vapor.Fetch.Result) void {
+    // Asked for on the rows tab, answered on the structure tab: the table
+    // would measure an element that is not drawn. Read again on return.
+    if (view == .structure) {
+        rows_stale = true;
+        requesting = false;
+        return;
+    }
     switch (response) {
         .ok => |resp| handleSuccess(resp),
         .err => |resp| handleError(resp),
@@ -771,7 +607,9 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
                 .type = col.oid.columnType(),
             }) catch unreachable;
         }
-        table.regenerate(new_columns.items, &.{});
+        // Not regenerated: the box below shows instead of the table, and a
+        // regenerated table measures itself on the next layout, reading an
+        // element that is not drawn.
         err_response = .{
             .message = "No results found",
             .code = "200",
@@ -854,6 +692,11 @@ fn handleSchemaSuccess(resp: Vapor.Fetch.Response) void {
     defer names.deinit();
 
     var sc = schemas orelse return;
+    // Read again from nothing: each visit and each change of structure
+    // reads the schema, and a column would otherwise show once per read.
+    var old = sc.valueIterator();
+    while (old.next()) |old_schema| old_schema.rows.deinit();
+    sc.clearRetainingCapacity();
 
     var schema: *Schema = undefined;
 
@@ -1177,146 +1020,150 @@ pub fn render() void {
         .spacing(8)
         .fontFamily("Montserrat")
         .children({
-        if (show_row_options) {
-            Row()
-                .width(.percent(100))
-                .layout(.left_center)
-                .height(.px(36))
-                .spacing(8)
-                .children({
-                Button(editSelectedRow, .{})
-                    .background(.palette(.tint))
-                    .textColor(.palette(.background))
-                    .height(.px(36))
-                    .layout(.center)
-                    .pointer()
-                    .spacing(8)
-                    .items(.{
-                    Vapor.Icon(.pencil_square)
-                        .font(14, 300, .palette(.background)),
-                    Text("Edit row")
-                        .fontSize(14),
-                });
-
-                Button(downloadJson, .{})
-                    .background(.palette(.tint))
-                    .height(.px(36))
-                    .width(.px(36))
-                    .layout(.center)
-                    .padding(.all(0))
-                    .pointer()
-                    .children({
-                    Vapor.Icon(.filetype_json)
-                        .font(14, 300, .palette(.background))
-                        .end();
-                });
-            });
+        ViewTabs();
+        if (view == .structure) {
+            Structure.render(current_table_name);
         } else {
-            // On a phone it wraps: the filter and the search, then the
-            // columns, then the table.
-            Row()
-                .width(.percent(100))
-                .layout(.left_center)
-                .spacing(8)
-                .height(.px(36))
-                .responsive(.mobile, .{ .flex_wrap = .wrap, .size = .h(.auto) })
-                .children({
-                PopOver.create(.{ .position = .bottom_right, .on_trigger = onFilterTrigger })
-                    .Trigger(FilterBtn, .{})
-                    .Component(FilterComponent, .{})
-                    .end();
-
+            if (show_row_options) {
                 Row()
-                    .width(.percent(30))
-                    .responsive(.mobile, .{ .size = .w(.grow) })
+                    .width(.percent(100))
                     .layout(.left_center)
-                    .children({
-                    Field.create(.{ .label = "Search...", .value = .{ .string = &search_query }, .on_change = onSearch })
-                        .Component(FieldComp);
-                });
-                Row()
-                    .width(.percent(20))
-                    .responsive(.mobile, .{ .size = .w(.percent(100)) })
-                    .layout(.left_center)
+                    .height(.px(36))
                     .spacing(8)
                     .children({
-                    search_select_columns.render();
-                    Stack()
-                        .width(.expand)
-                        .spacing(4)
-                        .pos(.relative)
-                        .layout(.left_center)
-                        .children({
-                        insert_columns.renderTrigger();
-                        insert_columns.renderSelectByComponent(InsertComponent);
-                    });
-                });
-                Row()
-                    .width(.expand)
-                    .responsive(.mobile, .{ .size = .w(.percent(100)) })
-                    .layout(.right_center)
-                    .spacing(16)
-                    .children({
-                    Row()
-                        .width(.percent(25))
-                        .responsive(.mobile, .{ .size = .w(.grow) })
-                        .layout(.right_center)
-                        .children({
-                        select_table.render();
-                    });
-                    Button(refresh, .{})
+                    Button(editSelectedRow, .{})
                         .background(.palette(.tint))
-                        .height(.px(32))
-                        .width(.px(32))
+                        .textColor(.palette(.background))
+                        .height(.px(36))
+                        .layout(.center)
+                        .pointer()
+                        .spacing(8)
+                        .items(.{
+                        Vapor.Icon(.pencil_square)
+                            .font(14, 300, .palette(.background)),
+                        Text("Edit row")
+                            .fontSize(14),
+                    });
+
+                    Button(downloadJson, .{})
+                        .background(.palette(.tint))
+                        .height(.px(36))
+                        .width(.px(36))
                         .layout(.center)
                         .padding(.all(0))
                         .pointer()
                         .children({
-                        Vapor.Icon(.arrow_clockwise)
+                        Vapor.Icon(.filetype_json)
                             .font(14, 300, .palette(.background))
                             .end();
                     });
                 });
-            });
-        }
-        if (requesting) {
-            Row()
-                .layout(.center)
-                .width(.expand)
-                .height(.expand)
-                .children({
-                Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
-                    .size(.squarePx(42))
-                    .end();
-            });
-        } else if (err_response) |err| {
-            Row()
-                .layout(.center)
-                .width(.expand)
-                .height(.expand)
-                .children({
-                Stack()
+            } else {
+                // On a phone it wraps: the filter and the search, then the
+                // columns, then the table.
+                Row()
+                    .width(.percent(100))
+                    .layout(.left_center)
                     .spacing(8)
-                    .width(.percent(40))
-                    .height(.px(200))
-                    .border(.thin(.palette(.text_color)))
-                    .padding(.all(8))
+                    .height(.px(36))
+                    .responsive(.mobile, .{ .flex_wrap = .wrap, .size = .h(.auto) })
                     .children({
-                    Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
-                        .font(16, 300, .palette(.text_color))
+                    PopOver.create(.{ .position = .bottom_right, .on_trigger = onFilterTrigger })
+                        .Trigger(FilterBtn, .{})
+                        .Component(FilterComponent, .{})
                         .end();
-                    Text(err.message)
-                        .font(14, 300, .palette(.text_color))
+
+                    Row()
+                        .width(.percent(30))
+                        .responsive(.mobile, .{ .size = .w(.grow) })
+                        .layout(.left_center)
+                        .children({
+                        Field.create(.{ .label = "Search...", .value = .{ .string = &search_query }, .on_change = onSearch })
+                            .Component(FieldComp);
+                    });
+                    Row()
+                        .width(.percent(20))
+                        .responsive(.mobile, .{ .size = .w(.percent(100)) })
+                        .layout(.left_center)
+                        .spacing(8)
+                        .children({
+                        search_select_columns.render();
+                        Stack()
+                            .width(.expand)
+                            .spacing(4)
+                            .pos(.relative)
+                            .layout(.left_center)
+                            .children({
+                            insert_columns.renderTrigger();
+                            insert_columns.renderSelectByComponent(InsertComponent);
+                        });
+                    });
+                    Row()
+                        .width(.expand)
+                        .responsive(.mobile, .{ .size = .w(.percent(100)) })
+                        .layout(.right_center)
+                        .spacing(16)
+                        .children({
+                        Row()
+                            .width(.percent(25))
+                            .responsive(.mobile, .{ .size = .w(.grow) })
+                            .layout(.right_center)
+                            .children({
+                            select_table.render();
+                        });
+                        Button(refresh, .{})
+                            .background(.palette(.tint))
+                            .height(.px(32))
+                            .width(.px(32))
+                            .layout(.center)
+                            .padding(.all(0))
+                            .pointer()
+                            .children({
+                            Vapor.Icon(.arrow_clockwise)
+                                .font(14, 300, .palette(.background))
+                                .end();
+                        });
+                    });
+                });
+            }
+            if (requesting) {
+                Row()
+                    .layout(.center)
+                    .width(.expand)
+                    .height(.expand)
+                    .children({
+                    Vapor.Svg(.{ .svg = @embedFile("loader.svg"), .override = true })
+                        .size(.squarePx(42))
                         .end();
                 });
-            });
-        } else {
-            table.render();
-            if (row_offset > 0 or more_rows) Batches();
+            } else if (err_response) |err| {
+                Row()
+                    .layout(.center)
+                    .width(.expand)
+                    .height(.expand)
+                    .children({
+                    Stack()
+                        .spacing(8)
+                        .width(.percent(40))
+                        .height(.px(200))
+                        .border(.thin(.palette(.text_color)))
+                        .padding(.all(8))
+                        .children({
+                        Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
+                            .font(16, 300, .palette(.text_color))
+                            .end();
+                        Text(err.message)
+                            .font(14, 300, .palette(.text_color))
+                            .end();
+                    });
+                });
+            } else {
+                table.render();
+                if (row_offset > 0 or more_rows) Batches();
+            }
         }
     });
     sheet.render();
-    column_editor.render();
     row_sheet.render();
 }
 
@@ -1330,7 +1177,7 @@ pub fn render() void {
 // the editor. A table without a primary key has no way to name one row,
 // so its rows are not edited here.
 
-const mono = "IBM Plex Mono,monospace";
+const mono = "IBM Plex Sans,monospace";
 
 var row_sheet: Sheet = .{ .content = RowEditor, .size = 560 };
 /// Holds the row: its key, fields and drafts. Reset for each row opened.
@@ -1705,5 +1552,55 @@ fn RowButton(comptime action: anytype, args: anytype, label: []const u8, icon: V
         .children({
         Icon(icon).font(13, 400, null).end();
         Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+    });
+}
+
+/// [rows] [structure], and on the structure tab the table and its refresh,
+/// as the rows' toolbar has them.
+fn ViewTabs() void {
+    Row()
+        .width(.percent(100))
+        .layout(.x_between_center)
+        .wrap(.wrap)
+        .spacing(16)
+        .children({
+        Row().spacing(16).children({
+            for (std.enums.values(View)) |v| {
+                Vapor.Button(showView, .{v})
+                    .ariaLabel(@tagName(v))
+                    .pointer()
+                    .background(.transparent)
+                    .padding(.all(0))
+                    .children({
+                    Text(Vapor.fmtln("[{s}]", .{@tagName(v)}))
+                        .fontFamily(mono)
+                        .font(15, 300, if (v == view) .palette(.text_color) else Theme.text_secondary)
+                        .end();
+                });
+            }
+        });
+        if (view == .structure) {
+            Row()
+                .width(.percent(25))
+                .responsive(.mobile, .{ .size = .w(.grow) })
+                .layout(.right_center)
+                .spacing(16)
+                .children({
+                select_table.render();
+                Button(Structure.load, .{current_table_name})
+                    .ariaLabel("Read the structure again")
+                    .background(.palette(.tint))
+                    .height(.px(32))
+                    .width(.px(32))
+                    .layout(.center)
+                    .padding(.all(0))
+                    .pointer()
+                    .children({
+                    Vapor.Icon(.arrow_clockwise)
+                        .font(14, 300, .palette(.background))
+                        .end();
+                });
+            });
+        }
     });
 }
