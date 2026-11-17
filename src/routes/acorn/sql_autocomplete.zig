@@ -743,7 +743,7 @@ pub const SQLAutoComplete = struct {
                     .width(.percent(100))
                     .layout(.left_center)
                     .padding(.xy(8, 4))
-                    .background(if (is_selected) .transparentize(.hex("#C2FE0A"), 0.3) else .transparent)
+                    .background(if (is_selected) .transparentize(.hex("#fff412"), 0.3) else .transparent)
                     .radius(.all(4))
                     .pointer()
                     .hover(.{
