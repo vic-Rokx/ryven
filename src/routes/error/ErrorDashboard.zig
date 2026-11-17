@@ -20,7 +20,8 @@ const ErrorDetailPanel = @import("ErrorDetailPanel.zig");
 // ── Chart ──────────────────────────────────────────────────────────
 
 var error_rate_chart: Chart = undefined;
-var chart_built: bool = false;
+/// The `ErrorStore.timeseries_generation` the chart was drawn from.
+var chart_generation: u32 = 0;
 
 // ── View State ─────────────────────────────────────────────────────
 
@@ -33,6 +34,7 @@ fn toggleViewMode() void {
     Vapor.lib.store("view_mode", view_mode);
 }
 
+/// On opening the page, and from its Refresh buttons.
 fn refreshData() void {
     ErrorStore.fetchErrorGroups();
     ErrorStore.fetchTimeSeries();
@@ -62,7 +64,7 @@ pub fn init() void {
 /// Rebuild chart with latest timeseries data. Called from render when data arrives.
 fn rebuildChart() void {
     if (!ErrorStore.timeseries_loaded) return;
-    if (chart_built) return;
+    if (chart_generation == ErrorStore.timeseries_generation) return;
 
     const points = ErrorStore.getTimeSeriesPoints();
     const fatal_points = ErrorStore.getTimeSeriesFatalPoints();
@@ -87,7 +89,7 @@ fn rebuildChart() void {
     error_rate_chart.xAxis(.{ .label = "Hour", .tick_count = @intCast(points.len) });
     error_rate_chart.yAxis(.{ .label = "Errors", .tick_count = 5 });
     error_rate_chart.build() catch unreachable;
-    chart_built = true;
+    chart_generation = ErrorStore.timeseries_generation;
 }
 
 // ── Summary Cards ──────────────────────────────────────────────────
@@ -182,6 +184,7 @@ fn renderOverview() void {
 
 fn render() void {
     Box()
+        .onMount(refreshData, .{})
         .width(.percent(100))
         .height(.percent(100))
         .scroll(.none())

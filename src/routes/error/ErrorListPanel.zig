@@ -350,12 +350,27 @@ pub fn render() void {
                     .layout(.center)
                     .spacing(8)
                     .children({
-                    Icon(.check_circle)
-                        .font(32, 300, .hex("#10b981"))
-                        .end();
-                    Text("No errors found")
-                        .font(14, 300, .palette(.text_color))
-                        .end();
+                    // Empty because it failed, or is still loading, is not
+                    // "no errors".
+                    if (ErrorStore.fetch_error) |message| {
+                        Icon(.exclamation_triangle)
+                            .font(32, 300, .palette(.danger))
+                            .end();
+                        Text(message)
+                            .font(14, 300, .palette(.text_color))
+                            .end();
+                    } else if (ErrorStore.loading) {
+                        Text("Loading…")
+                            .font(14, 300, .palette(.text_color))
+                            .end();
+                    } else {
+                        Icon(.check_circle)
+                            .font(32, 300, .hex("#10b981"))
+                            .end();
+                        Text("No errors found")
+                            .font(14, 300, .palette(.text_color))
+                            .end();
+                    }
                 });
             });
         } else {

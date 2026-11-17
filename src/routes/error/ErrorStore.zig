@@ -267,6 +267,8 @@ pub var timeseries_counts: [24]Chart.Point = undefined;
 pub var timeseries_fatal: [24]Chart.Point = undefined;
 pub var timeseries_len: usize = 0;
 pub var timeseries_loaded: bool = false;
+/// Counts the timeseries answers, so the chart redraws for each new one.
+pub var timeseries_generation: u32 = 0;
 
 // ============================================================================
 // Lifecycle
@@ -291,9 +293,8 @@ pub fn init(allocator: std.mem.Allocator) void {
         timeseries_counts[i] = .{ .x = @floatFromInt(i + 1), .y = 0 };
         timeseries_fatal[i] = .{ .x = @floatFromInt(i + 1), .y = 0 };
     }
-
-    fetchErrorGroups();
-    fetchTimeSeries();
+    // The page fetches on opening (ErrorDashboard's onMount), not here: a
+    // fetch at start-up that failed left the page empty until a reload.
 }
 
 // ============================================================================
@@ -316,13 +317,16 @@ fn handleGroupsResponse(response: Vapor.Fetch.Result) void {
     switch (response) {
         .ok => |resp| parseGroupsResponse(resp.body),
         .err => |resp| {
-            fetch_error = "Failed to fetch error groups";
+            fetch_error = "The errors could not be loaded: the backend did not answer.";
             std.log.err("ErrorStore fetch failed: {s}", .{resp.body});
         },
     }
 }
 
 fn parseGroupsResponse(body: []const u8) void {
+    // The group shown stays shown across a refetch, while it is still there.
+    // Its id is in `alloc`, which outlives the list.
+    const selected_id: ?[]const u8 = if (selected_error) |e| e.id else null;
     error_groups.clearRetainingCapacity();
     selected_error = null;
     selected_index = null;
@@ -349,9 +353,13 @@ fn parseGroupsResponse(body: []const u8) void {
     std.log.info("ErrorStore: loaded {d} error groups", .{error_groups.items.len});
 
     if (error_groups.items.len > 0) {
-        selected_index = 0;
-        selected_error = &error_groups.items[0];
-        fetchGroupDetail(&error_groups.items[0]);
+        var index: usize = 0;
+        if (selected_id) |id| for (error_groups.items, 0..) |g, i| {
+            if (std.mem.eql(u8, g.id, id)) index = i;
+        };
+        selected_index = index;
+        selected_error = &error_groups.items[index];
+        fetchGroupDetail(&error_groups.items[index]);
     }
 }
 
@@ -623,6 +631,7 @@ fn handleTimeSeriesResponse(response: Vapor.Fetch.Result) void {
             }
 
             timeseries_loaded = true;
+            timeseries_generation +%= 1;
         },
         .err => |resp| {
             std.log.err("Timeseries fetch failed: {s}", .{resp.body});
