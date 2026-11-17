@@ -18,12 +18,21 @@ const counted_statements =
     \\  AND query !~* '^\s*(SET|RESET|SHOW|DISCARD|BEGIN|START|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|DEALLOCATE|PREPARE TRANSACTION)\y'
 ;
 
-/// `GET /sql_schemas`: every column of every table, in order.
+/// `GET /sql_schemas`: every column of every table, in order, and whether
+/// it is part of the table's primary key (the row editor finds a row by
+/// all of them).
 pub const schemas = tag ++
-    \\SELECT table_name, column_name, data_type, is_nullable, column_default
-    \\FROM information_schema.columns
-    \\WHERE table_schema = 'public'
-    \\ORDER BY table_name, ordinal_position
+    \\SELECT c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default,
+    \\  EXISTS (
+    \\    SELECT 1 FROM information_schema.table_constraints tc
+    \\    JOIN information_schema.key_column_usage k
+    \\      ON k.constraint_schema = tc.constraint_schema AND k.constraint_name = tc.constraint_name
+    \\    WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema
+    \\      AND tc.table_name = c.table_name AND k.column_name = c.column_name
+    \\  ) AS is_primary_key
+    \\FROM information_schema.columns c
+    \\WHERE c.table_schema = 'public'
+    \\ORDER BY c.table_name, c.ordinal_position
 ;
 
 /// `GET /dashboard/overview`: per table, its estimated rows, sizes, and

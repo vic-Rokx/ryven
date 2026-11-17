@@ -274,6 +274,10 @@ test "the schema lists each column of each public table, in order" {
         .{ "label", "text", "NO", "" },
         .{ "note", "text", "YES", "" },
     };
+    // The primary key, for the row editor.
+    for (rows, [_]bool{ true, false, false }) |row, primary| {
+        try testing.expectEqual(primary, row.array.items[5].bool);
+    }
     for (rows, expected) |row, want| {
         try testing.expectEqualStrings(want[0], row.array.items[1].string);
         try testing.expectEqualStrings(want[1], row.array.items[2].string);

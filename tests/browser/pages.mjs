@@ -224,6 +224,20 @@ const pages = [
 
 // Clicks the innermost visible element whose whole text is `text`,
 // waiting up to two seconds for it to render.
+// A real double-click, where `text` is shown.
+const doubleClick = async (text) => {
+  const at = await evaluate(`(() => {
+    const el = [...document.querySelectorAll("body *")].find((e) => e.children.length === 0 && e.textContent.trim() === ${JSON.stringify(text)} && e.getClientRects().length > 0);
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  })()`);
+  if (!at) return fail(`nothing shows "${text}" to double-click`);
+  for (const clickCount of [1, 2]) {
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount });
+  }
+};
+
 const click = async (text) => {
   for (let i = 0; i < 20; i++) {
     const done = await evaluate(`(() => {
@@ -366,6 +380,46 @@ try {
     if (text.includes("does not exist")) fail(`/database queried a missing table: ${text.slice(0, 300)}`);
     for (const p of [...new Set(problems)]) fail(p);
   }
+
+  // A double-click opens the cell's row in the row editor, read fresh by
+  // its primary key. It shows the UPDATE before it runs, saves it, and
+  // deletes the row after a second press. Delete and edit once only
+  // changed the table on screen.
+  console.log("── /database, editing a row");
+  problems.length = 0;
+  await sql(`DROP TABLE IF EXISTS ryven_edit;
+    CREATE TABLE ryven_edit (id bigint PRIMARY KEY, label text NOT NULL, note text);
+    INSERT INTO ryven_edit VALUES (1, 'alpha', 'keep'), (2, 'beta', 'drop me')`);
+  try {
+    await evaluate(`localStorage.setItem("ryven.current_selected_table", "ryven_edit")`);
+    await send("Page.navigate", { url: site + "/database" });
+    await sleep(1500);
+    await expectText(["alpha", "beta"]);
+    await doubleClick("alpha");
+    await expectText(["Row in ryven_edit", "id = 1"]);
+    // The row is read again, by its key, before its fields show.
+    await waitFor(`!!document.querySelector('textarea[aria-label="label"]')`, "the row editor showed no fields");
+    await evaluate(`(() => { const t = document.querySelector('textarea[aria-label="label"]'); t.value = "it's \\\\ renamed"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await click("NULL");
+    await expectText([`UPDATE "public"."ryven_edit" SET "label" = 'it''s \\ renamed', "note" = NULL WHERE "id" = '1';`]);
+    await click("Save 2 changes");
+    await expectText(["The row was changed"]);
+    const changed = JSON.stringify((await sql("SELECT label, note FROM ryven_edit WHERE id = 1")).rows);
+    if (!changed.includes(`"it's \\\\ renamed",null`)) fail(`the save left row 1 as ${changed}`);
+
+    // Once the editor has slid away and the table is read again.
+    await sleep(1000);
+    await doubleClick("beta");
+    await expectText(["Row in ryven_edit", "id = 2"]);
+    await click("Delete row");
+    await click("Delete? Press again");
+    await expectText(["The row was deleted"]);
+    const left = JSON.stringify((await sql("SELECT string_agg(id::text, ',') FROM ryven_edit")).rows);
+    if (left !== '[["1"]]') fail(`the delete left ${left}`);
+  } finally {
+    await sql("DROP TABLE IF EXISTS ryven_edit");
+  }
+  for (const p of [...new Set(problems)]) fail(p);
 
   // /database reads a table 1,000 rows at a time; past the first batch,
   // the next is a click away. It once showed the first 1,000 and no more.

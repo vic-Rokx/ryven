@@ -36,6 +36,9 @@ const Deserializer = @import("../acorn/DeSe_rializer.zig");
 const SqlInsert = @import("sql_insert.zig"); // adjust path to wherever you put it
 const ResultStore = @import("ResultStore.zig");
 const JsonEditor = @import("JsonEditor.zig");
+const QueryStore = @import("QueryStore.zig");
+const Overview = @import("Overview.zig");
+const sql_edit = @import("sql_edit.zig");
 
 const Select = Opaque.Select;
 const Sheet = Opaque.Sheet;
@@ -102,6 +105,7 @@ const SchemaColumn = struct {
     value: i64 = 0,
     default: []const u8 = "",
     is_primary_key: bool = false,
+    nullable: bool = true,
     fn color(self: SchemaColumn) Vapor.Types.Color {
         const eql = std.mem.eql;
         if (eql(u8, self.type, "integer") or eql(u8, self.type, "bigint")) return .hex("#E20CB0");
@@ -156,6 +160,10 @@ pub fn init() void {
     table.per_page = 16;
     table.on_edit_column = onEditColumn;
     table.on_select = onSelectRow;
+    // A double-click on a cell opens its row in the row editor.
+    table.on_item_click = onCellOpen;
+    row_arena = std.heap.ArenaAllocator.init(Vapor.lib.allocator_global);
+    row_read.arena = .init(Vapor.lib.allocator_global);
     // table.display_mode = .virtual;
 
     // Dynamic arrays
@@ -226,18 +234,10 @@ fn onSelectRow(row: *DynamicRow) void {
     // std.log.info("Selected row with data: {any}", .{row.get(key: []const u8)});
 }
 
-fn deleteRow() void {
-    if (selected_row) |row| {
-        const value = row.get("id") orelse {
-            std.log.err("deleteRow: selected row has no 'id' column", .{});
-            return;
-        };
-        if (table.delete(value.toString())) {
-            Toast.success(.{ .title = "Row deleted", .description = "The row was deleted successfully." });
-            return;
-        }
-        Toast.err(.{ .title = "Delete failed", .description = "Failed to delete the row." });
-    }
+/// The selection bar's button: the row last picked, in the row editor,
+/// where it can be changed or deleted.
+fn editSelectedRow() void {
+    if (selected_row) |row| openRow(row);
 }
 
 var editing_column_index: ?usize = null;
@@ -373,12 +373,13 @@ fn submitColumnEdit() void {
     });
 
     if (sql) |s| {
-        std.log.info("ALTER SQL: {s}", .{s});
-        // fetch("http://localhost:8080/sql_raw", .{
-        //     .method = .POST,
-        //     .use_credentials = true,
-        //     .body = s,
-        // }).handle(handleAlterResponse, .{});
+        // Not run from here: a change of structure is read first, and run
+        // in the editor.
+        QueryStore.addQueryWith(Vapor.fmtln("{s};", .{s}));
+        column_editor.close();
+        editing_column_index = null;
+        Vapor.navigate("/sql_editor");
+        return;
     } else {
         // Only search/filter flags changed — update locally, no SQL needed.
         const persist = Vapor.arena(.persist);
@@ -395,20 +396,6 @@ fn submitColumnEdit() void {
 
     column_editor.close();
     editing_column_index = null;
-}
-
-fn handleAlterResponse(response: Vapor.Fetch.Result) void {
-    switch (response) {
-        .ok => {
-            std.log.info("Column altered successfully", .{});
-            // Re-fetch to pick up the new schema and rekeyed row data
-            fetchTable(current_table_name);
-        },
-        .err => |resp| {
-            std.log.err("Alter failed: {s}", .{resp.body});
-            handleError(resp);
-        },
-    }
 }
 
 fn ColumnEditor(_: *Sheet) void {
@@ -481,7 +468,7 @@ fn ColumnEditor(_: *Sheet) void {
                 .background(.palette(.tint))
                 .textColor(.palette(.background))
                 .child(
-                Text("Save Changes").fontSize(14),
+                Text("Open the SQL in the editor").fontSize(14),
             );
         });
     });
@@ -922,6 +909,13 @@ fn handleSchemaSuccess(resp: Vapor.Fetch.Response) void {
                 }
             }
 
+            if (std.mem.eql(u8, col_name, "is_nullable")) {
+                switch (val) {
+                    .text => |t| schema.rows.items[schema.rows.items.len - 1].nullable = std.mem.eql(u8, t, "YES"),
+                    else => {},
+                }
+            }
+
             if (std.mem.eql(u8, col_name, "is_primary_key")) {
                 switch (val) {
                     .bool_ => |b| {
@@ -1132,6 +1126,8 @@ fn onFilterTrigger() void {
 
 /// Mount hook — fetches the schema, and then the current table's rows.
 fn mount() void {
+    // For `Overview.read_only`, which the row editor follows.
+    Overview.loadConnection();
     fetchSchemas();
 }
 
@@ -1188,7 +1184,7 @@ pub fn render() void {
                 .height(.px(36))
                 .spacing(8)
                 .children({
-                Button(deleteRow, .{})
+                Button(editSelectedRow, .{})
                     .background(.palette(.tint))
                     .textColor(.palette(.background))
                     .height(.px(36))
@@ -1196,9 +1192,9 @@ pub fn render() void {
                     .pointer()
                     .spacing(8)
                     .items(.{
-                    Vapor.Icon(.trash)
+                    Vapor.Icon(.pencil_square)
                         .font(14, 300, .palette(.background)),
-                    Text("Delete")
+                    Text("Edit row")
                         .fontSize(14),
                 });
 
@@ -1321,4 +1317,393 @@ pub fn render() void {
     });
     sheet.render();
     column_editor.render();
+    row_sheet.render();
+}
+
+// ============================================================================
+// ROW EDITOR
+// ============================================================================
+//
+// One row, read fresh by its primary key with every column as text, to
+// change or delete. The SQL (sql_edit.zig) is shown before it runs, and
+// runs through /sql_raw, so READ_ONLY and the sign-in hold for it as for
+// the editor. A table without a primary key has no way to name one row,
+// so its rows are not edited here.
+
+const mono = "IBM Plex Mono,monospace";
+
+var row_sheet: Sheet = .{ .content = RowEditor, .size = 560 };
+/// Holds the row: its key, fields and drafts. Reset for each row opened.
+var row_arena: std.heap.ArenaAllocator = undefined;
+/// The row as read: `{columns, rows}` with one row, or none when it has gone.
+var row_read: Overview.Section = .{ .path = "/sql_raw" };
+
+const RowField = struct {
+    column: []const u8,
+    data_type: []const u8,
+    primary: bool,
+    nullable: bool,
+    /// As Postgres wrote it; null for NULL.
+    original: ?[]const u8,
+    draft: []const u8,
+    is_null: bool,
+
+    fn changed(f: RowField) bool {
+        if (f.is_null) return f.original != null;
+        const o = f.original orelse return true;
+        return !std.mem.eql(u8, o, f.draft);
+    }
+
+    fn isBoolean(f: RowField) bool {
+        return std.mem.eql(u8, f.data_type, "boolean");
+    }
+};
+
+var row_table: []const u8 = "";
+var row_key: []sql_edit.Pair = &.{};
+var row_fields: []RowField = &.{};
+/// Delete was pressed once, to be pressed again.
+var confirm_delete = false;
+var row_sending = false;
+
+/// The table's double-click hands over the cell's value; its row is the
+/// one that holds it.
+fn onCellOpen(value: *Value) void {
+    for (rows.items) |*row| {
+        var it = row.valueIterator();
+        while (it.next()) |v| {
+            if (v == value) return openRow(row);
+        }
+    }
+}
+
+fn openRow(row: *DynamicRow) void {
+    const sc = schemas orelse return;
+    const schema = sc.get(current_table_name) orelse return;
+    _ = row_arena.reset(.retain_capacity);
+    const arena = row_arena.allocator();
+
+    var key: std.ArrayList(sql_edit.Pair) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (schema.rows.items) |col| {
+        names.append(arena, col.name) catch return;
+        if (!col.is_primary_key) continue;
+        const v = row.get(col.name) orelse return;
+        key.append(arena, .{ .column = col.name, .value = arena.dupe(u8, v.toString()) catch return }) catch return;
+    }
+    if (key.items.len == 0) {
+        Toast.err(.{ .title = "No primary key", .description = "Its rows cannot be told apart, so they are not edited here. The SQL editor can change them." });
+        return;
+    }
+    row_table = arena.dupe(u8, current_table_name) catch return;
+    row_key = key.items;
+    row_fields = &.{};
+    confirm_delete = false;
+    row_sending = false;
+    row_read.state = .loading;
+    const sql = sql_edit.selectRow(arena, "public", row_table, names.items, row_key) catch return;
+    fetch(backend.url("/sql_raw"), .{
+        .method = .POST,
+        .use_credentials = true,
+        .body = sql,
+    }).handle(takeRow, .{});
+    row_sheet.open();
+}
+
+fn takeRow(result: Vapor.Fetch.Result) void {
+    Overview.Section.take(result, &row_read);
+    const a = switch (row_read.state) {
+        .ready => |a| a,
+        else => return,
+    };
+    if (a.rows.len == 0) return;
+    const arena = row_arena.allocator();
+    const schema = (schemas orelse return).get(row_table) orelse return;
+    const fields = arena.alloc(RowField, schema.rows.items.len) catch return;
+    for (schema.rows.items, fields) |col, *f| {
+        const original: ?[]const u8 = switch (a.get(a.rows[0], col.name)) {
+            .string => |t| arena.dupe(u8, t) catch return,
+            else => null,
+        };
+        f.* = .{
+            .column = col.name,
+            .data_type = col.type,
+            .primary = col.is_primary_key,
+            .nullable = col.nullable,
+            .original = original,
+            .draft = original orelse "",
+            .is_null = original == null,
+        };
+    }
+    row_fields = fields;
+}
+
+fn setDraft(index: usize, evt: *Vapor.Event) void {
+    if (index >= row_fields.len) return;
+    row_fields[index].draft = row_arena.allocator().dupe(u8, evt.text()) catch return;
+    row_fields[index].is_null = false;
+}
+
+fn setBoolean(index: usize, value: ?[]const u8) void {
+    if (index >= row_fields.len) return;
+    row_fields[index].is_null = value == null;
+    row_fields[index].draft = value orelse "";
+}
+
+fn toggleNull(index: usize) void {
+    if (index >= row_fields.len) return;
+    row_fields[index].is_null = !row_fields[index].is_null;
+}
+
+/// The changed columns, as `SET` takes them.
+fn changes(arena: std.mem.Allocator) []sql_edit.Pair {
+    var set: std.ArrayList(sql_edit.Pair) = .empty;
+    for (row_fields) |f| {
+        if (!f.changed()) continue;
+        set.append(arena, .{ .column = f.column, .value = if (f.is_null) null else f.draft }) catch return &.{};
+    }
+    return set.items;
+}
+
+const RowWrite = enum { update, delete };
+
+fn saveRow() void {
+    const arena = Vapor.arena(.frame);
+    const set = changes(arena);
+    if (set.len == 0 or row_sending) return;
+    const sql = sql_edit.updateCounted(arena, "public", row_table, set, row_key) catch return;
+    sendRow(sql, .update);
+}
+
+fn deleteRow() void {
+    if (row_sending) return;
+    if (!confirm_delete) {
+        confirm_delete = true;
+        return;
+    }
+    const sql = sql_edit.deleteCounted(Vapor.arena(.frame), "public", row_table, row_key) catch return;
+    sendRow(sql, .delete);
+}
+
+fn sendRow(sql: []const u8, write: RowWrite) void {
+    row_sending = true;
+    fetch(backend.url("/sql_raw"), .{
+        .method = .POST,
+        .use_credentials = true,
+        .body = sql,
+    }).handle(rowWritten, .{write});
+}
+
+/// One row, `changed`: 1, or 0 when the row was changed or deleted since
+/// it was read. Postgres's refusal (a constraint, a type, READ_ONLY) is
+/// shown as it said it.
+fn rowWritten(result: Vapor.Fetch.Result, write: RowWrite) void {
+    row_sending = false;
+    confirm_delete = false;
+    switch (result) {
+        .ok => |resp| {
+            if (std.mem.indexOf(u8, resp.body, "[[1]]") == null) {
+                Toast.err(.{ .title = "Nothing changed", .description = "The row was changed or deleted since it was opened. Refresh the table." });
+                return;
+            }
+            Toast.success(.{ .title = if (write == .update) "Saved" else "Deleted", .description = if (write == .update) "The row was changed" else "The row was deleted" });
+            row_sheet.close();
+            fetchTable(current_table_name);
+        },
+        .err => |resp| {
+            const Pg = struct { code: []const u8 = "", message: []const u8 = "" };
+            const pg = std.json.parseFromSliceLeaky(Pg, Vapor.arena(.frame), resp.body, .{ .ignore_unknown_fields = true }) catch Pg{ .message = resp.body };
+            // 25006: read-only. Postgres names the statement around the
+            // change (a SELECT), which says nothing here.
+            if (std.mem.eql(u8, pg.code, "25006")) {
+                Toast.err(.{ .title = "Read-only", .description = "The dashboard is read-only (READ_ONLY=1); nothing was changed" });
+                return;
+            }
+            Toast.err(.{ .title = "Postgres refused", .description = if (pg.message.len > 0) pg.message else "The backend could not be reached" });
+        },
+    }
+}
+
+fn closeRow() void {
+    confirm_delete = false;
+    row_sheet.close();
+}
+
+fn RowEditor(_: *Sheet) void {
+    Stack()
+        .width(.percent(100))
+        .height(.percent(100))
+        .layout(.top_left)
+        .padding(.all(16))
+        .spacing(20)
+        .children({
+        Stack()
+            .spacing(6)
+            .children({
+            Text(Vapor.fmtln("Row in {s}", .{row_table})).font(18, 400, .palette(.text_color)).end();
+            Text(keyText()).fontFamily(mono).font(13, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+        });
+        switch (row_read.state) {
+            .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
+            .failed => |f| Overview.Problem(f.message),
+            .ready => |a| if (a.rows.len == 0)
+                Overview.Problem("This row is gone: it was changed or deleted since the table was read. Refresh the table.")
+            else
+                RowFields(),
+        }
+    });
+}
+
+/// "id = 5", or "shop = 7, sku = A-1".
+fn keyText() []const u8 {
+    var out: std.Io.Writer.Allocating = .init(Vapor.arena(.frame));
+    for (row_key, 0..) |k, i| {
+        if (i > 0) out.writer.writeAll(", ") catch {};
+        out.writer.print("{s} = {s}", .{ k.column, k.value orelse "NULL" }) catch {};
+    }
+    return out.written();
+}
+
+fn RowFields() void {
+    const set = changes(Vapor.arena(.frame));
+    Stack()
+        .width(.percent(100))
+        .height(.expand)
+        .scroll(.scrollY())
+        .spacing(18)
+        .children({
+        for (row_fields, 0..) |f, i| FieldEditor(f, i);
+    });
+    if (set.len > 0) {
+        if (sql_edit.update(Vapor.arena(.frame), "public", row_table, set, row_key)) |sql|
+            Text(sql)
+                .fontFamily(mono)
+                .font(12, 400, .palette(.background))
+                .background(.palette(.text_color))
+                .padding(.xy(12, 10))
+                .inlineStyle("white-space: pre-wrap; overflow-wrap: anywhere; width: 100%;", .{})
+                .end()
+        else |_| {}
+    }
+    if (Overview.read_only) {
+        Row()
+            .width(.percent(100))
+            .layout(.x_between_center)
+            .spacing(8)
+            .mb(24)
+            .children({
+            Text("The dashboard is read-only (READ_ONLY=1): the row can be read here, not changed.").font(13, 300, Theme.text_muted).end();
+            RowButton(closeRow, .{}, "Close", .x_circle, .plain);
+        });
+        return;
+    }
+    Row()
+        .width(.percent(100))
+        .layout(.x_between_center)
+        .wrap(.wrap)
+        .spacing(8)
+        .mb(24)
+        .children({
+        RowButton(deleteRow, .{}, if (confirm_delete) "Delete? Press again" else "Delete row", .trash, .danger);
+        Row().spacing(8).children({
+            RowButton(closeRow, .{}, "Cancel", .x_circle, .plain);
+            RowButton(saveRow, .{}, if (row_sending) "Saving…" else if (set.len == 0) "No changes" else Vapor.fmtln("Save {d} change{s}", .{ set.len, if (set.len == 1) "" else "s" }), .check, if (set.len == 0) .plain else .solid);
+        });
+    });
+}
+
+fn FieldEditor(f: RowField, i: usize) void {
+    Stack()
+        .width(.percent(100))
+        .spacing(6)
+        .children({
+        Row()
+            .width(.percent(100))
+            .layout(.left_center)
+            .spacing(8)
+            .children({
+            Text(f.column).fontFamily(mono).font(14, 400, .palette(.text_color)).end();
+            Text(f.data_type).font(12, 300, Theme.text_muted).end();
+            if (f.primary) Text("primary key").font(11, 400, .palette(.tint)).end();
+            if (f.changed()) Text("changed").font(11, 400, .palette(.danger)).end();
+        });
+        if (f.isBoolean()) {
+            Row().spacing(8).children({
+                Choice(i, "true", f);
+                Choice(i, "false", f);
+                if (f.nullable) Choice(i, null, f);
+            });
+        } else {
+            Row()
+                .width(.percent(100))
+                .spacing(8)
+                .layout(.left_center)
+                .children({
+                TextArea()
+                    .val(&row_fields[i].draft)
+                    .onEvent(.input, setDraft, .{i})
+                    .ariaLabel(f.column)
+                    .attribute("spellcheck", "false")
+                    .attribute("rows", if (f.draft.len > 60) "4" else "1")
+                    .attribute("placeholder", if (f.is_null) "NULL" else "")
+                    .width(.expand)
+                    .padding(.xy(10, 8))
+                    .fontFamily(mono)
+                    .font(13, 400, if (f.is_null) Theme.text_muted else .palette(.text_color))
+                    .background(.transparent)
+                    .border(.thin(if (f.changed()) .palette(.danger) else .palette(.border_color_light)))
+                    .resize(.vertical)
+                    .end();
+                if (f.nullable) {
+                    Button(toggleNull, .{i})
+                        .ariaLabel(if (f.is_null) "Give it a value" else "Set it to NULL")
+                        .padding(.xy(10, 8))
+                        .pointer()
+                        .background(if (f.is_null) .palette(.text_color) else .transparent)
+                        .textColor(if (f.is_null) .palette(.background) else .palette(.text_color))
+                        .border(.thin(.palette(.border_color_light)))
+                        .children({
+                        Text("NULL").fontFamily(mono).font(12, 400, null).end();
+                    });
+                }
+            });
+        }
+    });
+}
+
+/// One of a boolean's values; null for NULL.
+fn Choice(i: usize, value: ?[]const u8, f: RowField) void {
+    const chosen = if (value) |v| !f.is_null and std.mem.eql(u8, f.draft, v) else f.is_null;
+    Button(setBoolean, .{ i, value })
+        .ariaLabel(Vapor.fmtln("{s}: {s}", .{ f.column, value orelse "NULL" }))
+        .padding(.xy(12, 6))
+        .pointer()
+        .background(if (chosen) .palette(.text_color) else .transparent)
+        .textColor(if (chosen) .palette(.background) else .palette(.text_color))
+        .border(.thin(.palette(.border_color_light)))
+        .children({
+        Text(value orelse "NULL").fontFamily(mono).font(13, 400, null).end();
+    });
+}
+
+const Look = enum { solid, plain, danger };
+
+fn RowButton(comptime action: anytype, args: anytype, label: []const u8, icon: Vapor.IconTokens, look: Look) void {
+    const color: Vapor.Types.Color = switch (look) {
+        .danger => .palette(.danger),
+        else => .palette(.text_color),
+    };
+    Button(action, args)
+        .ariaLabel(label)
+        .layout(.center)
+        .spacing(6)
+        .padding(.xy(12, 8))
+        .pointer()
+        .background(if (look == .solid) color else .transparent)
+        .textColor(if (look == .solid) .palette(.background) else color)
+        .border(.thin(if (look == .plain) .palette(.border_color_light) else color))
+        .children({
+        Icon(icon).font(13, 400, null).end();
+        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+    });
 }
