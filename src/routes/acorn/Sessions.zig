@@ -269,7 +269,25 @@ fn Sessions(a: Answer) void {
     });
 }
 
-/// Each session others wait on, with the ones waiting under it.
+/// Whether `pid` waits, directly or down a chain, on `root`.
+fn waitsOn(a: Answer, pid: i64, root: i64, depth: usize) bool {
+    if (depth > 16) return false;
+    for (a.rows) |row| {
+        if ((int(a.get(row, "pid")) orelse continue) != pid) continue;
+        if (blockedBy(a, row, root)) return true;
+        var pids = std.mem.splitScalar(u8, text(a.get(row, "blocked_by")), ',');
+        while (pids.next()) |p| {
+            const next = std.fmt.parseInt(i64, p, 10) catch continue;
+            if (waitsOn(a, next, root, depth + 1)) return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+/// Each chain's head (a session others wait on, waiting on no one), with
+/// every session waiting on it, directly or behind another. A session in
+/// the middle of a chain shows once, under its head.
 fn Locks(a: Answer) void {
     Stack()
         .width(.percent(100))
@@ -286,20 +304,25 @@ fn Locks(a: Answer) void {
             Text("Waiting on a lock").font(16, 400, .palette(.text_color)).end();
         });
         for (a.rows) |row| {
-            if (blocking(a, row) == 0) continue;
+            if (blocking(a, row) == 0 or isWaiting(a, row)) continue;
             const pid = int(a.get(row, "pid")) orelse continue;
+            var behind: usize = 0;
+            for (a.rows) |other| {
+                if (waitsOn(a, int(a.get(other, "pid")) orelse continue, pid, 0)) behind += 1;
+            }
             Stack()
                 .width(.percent(100))
                 .spacing(8)
                 .children({
-                Text(Vapor.fmtln("pid {d} · {s} · in its transaction {s}, blocks {d}", .{
+                Text(Vapor.fmtln("pid {d} · {s} · in its transaction {s}, holding up {d}", .{
                     pid,
                     who(a, row),
                     seconds(a, row, "transaction_seconds"),
-                    blocking(a, row),
+                    behind,
                 })).fontFamily(mono).font(13, 400, .palette(.text_color)).end();
                 for (a.rows) |other| {
-                    if (!blockedBy(a, other, pid)) continue;
+                    const other_pid = int(a.get(other, "pid")) orelse continue;
+                    if (!waitsOn(a, other_pid, pid, 0)) continue;
                     Text(Vapor.fmtln("└ pid {d} · {s} · waiting {s} for {s}", .{
                         int(a.get(other, "pid")) orelse 0,
                         who(a, other),
