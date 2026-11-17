@@ -35,7 +35,7 @@ const Toast = Opaque.Toast;
 const Deserializer = @import("../acorn/DeSe_rializer.zig");
 const SqlInsert = @import("sql_insert.zig"); // adjust path to wherever you put it
 const ResultStore = @import("ResultStore.zig");
-const JsonEditor = @import("../ryven/JsonEditor.zig");
+const JsonEditor = @import("JsonEditor.zig");
 
 const Select = Opaque.Select;
 const Sheet = Opaque.Sheet;

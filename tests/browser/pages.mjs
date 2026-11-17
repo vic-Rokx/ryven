@@ -203,16 +203,13 @@ const pages = [
   // Postgres's own statistics, from GET /stats/*: the table this test
   // made, and pg_stat_statements, which the test database lacks.
   ["/", ["PostgreSQL", "Connections", "Cache hits", "public.ryven_browser", "pg_stat_statements is not installed"]],
-  // The schema, from GET /sql_schemas: the first table, alphabetically.
-  ["/tables", ["error_groups", "fingerprint", "timestamp with time zone", "gen_random_uuid()"]],
+  // What is worth fixing, from GET /stats/advisors.
+  ["/advisors", ["Advisors", "Check again"]],
   // The first table's rows, from POST /sql_raw.
   ["/database", ["Page 1 of"]],
-  ["/profiles", []],
   // The seeded reports, from GET /errors/groups; the latest group's stack,
   // from /errors/groups/:id/frames.
   ["/errors", ["RuntimeError in drafts.save", "2 events", "TypeError in exporter.download", "drafts.onSaveClick"]],
-  ["/router", ["Router"]],
-  ["/settings", []],
   ["/auth/login", ["Sign in to Ryven"]],
   ["/sql_editor", ["Submit ⌘ + Enter"]],
 ];

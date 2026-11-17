@@ -135,3 +135,152 @@ pub const stats_queries =
     \\ORDER BY total_exec_time DESC
     \\LIMIT 20
 ;
+
+/// `GET /stats/advisors`: what is worth fixing, from the catalogs and statistics
+/// alone (no extension, nothing written). One row per finding: its level
+/// (`critical`, `warning` or `info`), the check, a title, the object, a
+/// sentence on why, and, where there is one, the SQL that fixes it, for the
+/// user to read and run in the editor. The most urgent first.
+pub const advisors =
+    \\WITH findings AS (
+    \\  -- An index of 1 MB or more that nothing has read in the day or more the
+    \\  -- statistics cover: every write pays for it.
+    \\  SELECT 'warning' AS level, 'unused_index' AS check_name, 'Unused index' AS title,
+    \\    format('%I.%I', s.schemaname, s.indexrelname) AS object,
+    \\    format('Not read once in the %s days the statistics cover; %s on disk, kept up on every write to %I.',
+    \\      extract(day FROM now() - st.since)::int, pg_size_pretty(pg_relation_size(s.indexrelid)), s.relname) AS detail,
+    \\    format('DROP INDEX CONCURRENTLY %I.%I;', s.schemaname, s.indexrelname) AS fix
+    \\  FROM pg_stat_user_indexes s
+    \\  JOIN pg_index i ON i.indexrelid = s.indexrelid
+    \\  CROSS JOIN (SELECT coalesce(stats_reset, pg_postmaster_start_time()) AS since
+    \\              FROM pg_stat_database WHERE datname = current_database()) st
+    \\  WHERE s.idx_scan = 0 AND NOT i.indisunique AND NOT i.indisprimary
+    \\    AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = s.indexrelid)
+    \\    AND pg_relation_size(s.indexrelid) >= 1024 * 1024
+    \\    AND now() - st.since >= interval '1 day'
+    \\  UNION ALL
+    \\  -- Two indexes over the same columns, expressions and predicate.
+    \\  SELECT 'warning', 'duplicate_index', 'Duplicate index',
+    \\    format('%I.%I', n.nspname, ci.relname),
+    \\    format('Indexes the same as %s on %I; one of them is enough.', d.first, ct.relname),
+    \\    format('DROP INDEX CONCURRENTLY %I.%I;', n.nspname, ci.relname)
+    \\  FROM (
+    \\    SELECT i.indexrelid, i.indrelid,
+    \\      first_value(i.indexrelid::regclass::text) OVER w AS first,
+    \\      row_number() OVER w AS nth
+    \\    FROM pg_index i
+    \\    JOIN pg_class c ON c.oid = i.indrelid
+    \\    JOIN pg_namespace n ON n.oid = c.relnamespace
+    \\    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+    \\    WINDOW w AS (PARTITION BY i.indrelid, i.indkey::text, i.indclass::text, coalesce(i.indexprs::text, ''), coalesce(i.indpred::text, '')
+    \\                 ORDER BY i.indisprimary DESC, i.indisunique DESC, i.indexrelid)
+    \\  ) d
+    \\  JOIN pg_class ci ON ci.oid = d.indexrelid
+    \\  JOIN pg_class ct ON ct.oid = d.indrelid
+    \\  JOIN pg_namespace n ON n.oid = ci.relnamespace
+    \\  JOIN pg_index i ON i.indexrelid = d.indexrelid
+    \\  WHERE d.nth > 1 AND NOT i.indisprimary
+    \\  UNION ALL
+    \\  -- A foreign key whose columns lead no index: deleting a referenced row scans this table.
+    \\  SELECT 'warning', 'unindexed_foreign_key', 'Foreign key without an index',
+    \\    format('%I.%I', n.nspname, c.relname),
+    \\    format('%s (%s) has no index; a delete or key change in %s scans all of %I.', con.conname, cols.list, con.confrelid::regclass, c.relname),
+    \\    format('CREATE INDEX CONCURRENTLY ON %I.%I (%s);', n.nspname, c.relname, cols.list)
+    \\  FROM pg_constraint con
+    \\  JOIN pg_class c ON c.oid = con.conrelid
+    \\  JOIN pg_namespace n ON n.oid = c.relnamespace
+    \\  CROSS JOIN LATERAL (
+    \\    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY k.ord) AS list
+    \\    FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord)
+    \\    JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+    \\  ) cols
+    \\  WHERE con.contype = 'f'
+    \\    AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    \\    AND NOT EXISTS (
+    \\      SELECT 1 FROM pg_index i
+    \\      WHERE i.indrelid = con.conrelid
+    \\        AND (i.indkey::int2[])[0:cardinality(con.conkey) - 1] @> con.conkey
+    \\    )
+    \\  UNION ALL
+    \\  -- A table with no primary key: rows can't be told apart, and logical replication refuses its updates.
+    \\  SELECT 'info', 'no_primary_key', 'Table without a primary key',
+    \\    format('%I.%I', s.schemaname, s.relname),
+    \\    'Rows cannot be told apart for editing, and logical replication cannot send its updates or deletes.',
+    \\    NULL
+    \\  FROM pg_stat_user_tables s
+    \\  WHERE NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conrelid = s.relid AND con.contype = 'p')
+    \\  UNION ALL
+    \\  -- A large table read mostly by sequential scans.
+    \\  SELECT 'info', 'sequential_scans', 'Read mostly by full scans',
+    \\    format('%I.%I', s.schemaname, s.relname),
+    \\    format('%s sequential scans and %s index scans over %s rows; a query on it may want an index. The Queries on the overview show which.', s.seq_scan, coalesce(s.idx_scan, 0), s.n_live_tup),
+    \\    NULL
+    \\  FROM pg_stat_user_tables s
+    \\  WHERE s.n_live_tup >= 10000 AND s.seq_scan >= 100 AND s.seq_scan > 10 * coalesce(s.idx_scan, 0)
+    \\  UNION ALL
+    \\  -- Dead rows waiting for a vacuum.
+    \\  SELECT 'warning', 'dead_rows', 'Dead rows piling up',
+    \\    format('%I.%I', s.schemaname, s.relname),
+    \\    format('%s dead rows beside %s live; last vacuumed %s.', s.n_dead_tup, s.n_live_tup,
+    \\      coalesce(to_char(greatest(s.last_vacuum, s.last_autovacuum), 'YYYY-MM-DD HH24:MI'), 'never')),
+    \\    format('VACUUM (ANALYZE) %I.%I;', s.schemaname, s.relname)
+    \\  FROM pg_stat_user_tables s
+    \\  WHERE s.n_dead_tup >= 1000 AND s.n_dead_tup > 0.2 * s.n_live_tup
+    \\  UNION ALL
+    \\  -- Never analyzed: the planner guesses its sizes.
+    \\  SELECT 'info', 'never_analyzed', 'Never analyzed',
+    \\    format('%I.%I', s.schemaname, s.relname),
+    \\    format('The planner has no statistics for its %s rows, so it guesses.', s.n_live_tup),
+    \\    format('ANALYZE %I.%I;', s.schemaname, s.relname)
+    \\  FROM pg_stat_user_tables s
+    \\  WHERE s.last_analyze IS NULL AND s.last_autoanalyze IS NULL AND s.n_live_tup >= 1000
+    \\  UNION ALL
+    \\  -- A sequence past three quarters of its range: inserts fail when it runs out.
+    \\  SELECT CASE WHEN q.last_value::numeric / q.max_value >= 0.9 THEN 'critical' ELSE 'warning' END,
+    \\    'sequence_running_out', 'Sequence running out',
+    \\    format('%I.%I', q.schemaname, q.sequencename),
+    \\    format('At %s of %s (%s%%); inserts fail when it runs out.', q.last_value, q.max_value, round(100 * q.last_value::numeric / q.max_value, 1)),
+    \\    format('ALTER SEQUENCE %I.%I AS bigint;  -- and the column it fills: ALTER TABLE … ALTER COLUMN … TYPE bigint;', q.schemaname, q.sequencename)
+    \\  FROM pg_sequences q
+    \\  WHERE q.last_value IS NOT NULL AND q.last_value::numeric / q.max_value >= 0.75
+    \\  UNION ALL
+    \\  -- A session that opened a transaction and went quiet: it holds its locks and stops vacuum.
+    \\  SELECT 'warning', 'idle_in_transaction', 'Idle in a transaction',
+    \\    format('pid %s', a.pid),
+    \\    format('%s from %s, idle in a transaction for %s; it holds its locks and keeps vacuum from cleaning up.',
+    \\      coalesce(nullif(a.usename, ''), '?'), coalesce(nullif(a.application_name, ''), a.client_addr::text, 'a local client'),
+    \\      date_trunc('second', now() - a.state_change)),
+    \\    format('SELECT pg_terminate_backend(%s);', a.pid)
+    \\  FROM pg_stat_activity a
+    \\  WHERE a.datname = current_database() AND a.state LIKE 'idle in transaction%'
+    \\    AND now() - a.state_change > interval '5 minutes'
+    \\  UNION ALL
+    \\  -- Transaction IDs used up since the last freeze: at two billion Postgres stops taking writes.
+    \\  SELECT CASE WHEN age(d.datfrozenxid) >= 1500000000 THEN 'critical' ELSE 'warning' END,
+    \\    'transaction_id_age', 'Transaction IDs ageing',
+    \\    d.datname,
+    \\    format('%s transactions since the oldest freeze; Postgres stops taking writes near 2 billion.', age(d.datfrozenxid)),
+    \\    'VACUUM (FREEZE);'
+    \\  FROM pg_database d
+    \\  WHERE d.datname = current_database() AND age(d.datfrozenxid) >= 500000000
+    \\  UNION ALL
+    \\  -- No pg_stat_statements: the overview cannot show the slowest statements.
+    \\  SELECT 'info', 'no_pg_stat_statements', 'pg_stat_statements is not installed',
+    \\    current_database(),
+    \\    'Without it the overview cannot show which statements take the time. It needs shared_preload_libraries = ''pg_stat_statements'' and a restart first.',
+    \\    'CREATE EXTENSION pg_stat_statements;'
+    \\  WHERE NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements')
+    \\  UNION ALL
+    \\  -- The dashboard connects as a superuser: anything typed in the editor runs with every right.
+    \\  SELECT 'info', 'superuser', 'Connected as a superuser',
+    \\    current_user::text,
+    \\    'Every statement from the SQL editor runs with every right. A role of its own, with only what you need (or READ_ONLY=1), is safer.',
+    \\    NULL
+    \\  FROM pg_roles r
+    \\  WHERE r.rolname = current_user AND r.rolsuper
+    \\)
+    \\SELECT level, check_name AS "check", title, object, detail, fix
+    \\FROM findings
+    \\ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, check_name, object
+    \\LIMIT 200
+;

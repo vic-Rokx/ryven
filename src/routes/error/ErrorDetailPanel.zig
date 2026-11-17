@@ -26,10 +26,6 @@ fn onReplay(err: *ErrorStore.ErrorEvent) void {
     ReplayStore.replayRequest(err);
 }
 
-fn onOpenInRouter(err: *ErrorStore.ErrorEvent) void {
-    ReplayStore.openInRouter(err);
-}
-
 fn onResolve(err: *ErrorStore.ErrorEvent) void {
     ErrorStore.resolveError(err);
 }
@@ -359,30 +355,11 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
                     .children({
                     Icon(.arrow_repeat)
                         .fontSize(14)
-                        .textColor(.white)
+                        .textColor(.palette(.background))
                         .end();
                     Text("Replay Request")
                         .fontSize(13)
-                        .textColor(.white)
-                        .end();
-                });
-            });
-
-            // Open in Router
-            Button(onOpenInRouter, .{err})
-                .padding(.xy(12, 6))
-                .pointer()
-                .background(.palette(.tint))
-                .children({
-                Box()
-                    .layout(.left_center)
-                    .spacing(6)
-                    .children({
-                    Icon(.send)
-                        .font(14, 300, .palette(.background))
-                        .end();
-                    Text("Open in API Tester")
-                        .font(13, 400, .palette(.background))
+                        .textColor(.palette(.background))
                         .end();
                 });
             });
@@ -882,7 +859,7 @@ fn renderEventsTab(err: *ErrorStore.ErrorEvent) void {
                 .font(14, 400, .palette(.text_color))
                 .end();
             if (err.events_loaded) {
-                TextFmt("{d} events", .{err.trace_events.len})
+                TextFmt("{d} event{s}", .{ err.trace_events.len, if (err.trace_events.len == 1) "" else "s" })
                     .font(12, 300, .palette(.text_color))
                     .end();
             }
@@ -1122,9 +1099,11 @@ pub fn render() void {
                             .padding(.xy(8, 4))
                             .height(.px(36))
                             .pointer()
-                            .border(.thin(.hex("#16f3b8")))
-                            .textColor(.hex("#16f3b8"))
-                            .hover(.{ .background = .hex("#16f3b8"), .text_color = .hex("#ffffff") })
+                            // The page's main action, in the theme's accent.
+                            .background(.palette(.tint))
+                            .border(.thin(.palette(.tint)))
+                            .textColor(.palette(.background))
+                            .hover(.{ .background = .palette(.background), .text_color = .palette(.tint) })
                             .children({
                             Text("Resolve")
                                 .font(12, 300, null)
@@ -1135,9 +1114,9 @@ pub fn render() void {
                             .padding(.xy(8, 4))
                             .height(.px(36))
                             .pointer()
-                            .border(.thin(.hex("#f59e0b")))
-                            .textColor(.hex("#f59e0b"))
-                            .hover(.{ .background = .hex("#f59e0b"), .text_color = .hex("#ffffff") })
+                            .border(.thin(.palette(.border_color_light)))
+                            .textColor(.palette(.text_color))
+                            .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
                             .children({
                             Text("Unresolve")
                                 .font(12, 300, null)

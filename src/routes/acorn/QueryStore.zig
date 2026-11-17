@@ -141,6 +141,13 @@ pub fn addQuery() []const u8 {
     return title;
 }
 
+/// Opens `sql` in a new query, selected, for the user to read and run.
+pub fn addQueryWith(sql: []const u8) void {
+    _ = addQuery();
+    updateCurrentSql(sql);
+    SQLEditor.editor.setTextAutoFmt(sql);
+}
+
 pub fn update(target: []const u8, title: []const u8) void {
     for (queries.items, 0..) |item, i| {
         if (std.mem.eql(u8, item.title, target)) {

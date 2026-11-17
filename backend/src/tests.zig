@@ -956,13 +956,51 @@ test "the query stats answer 42P01 when pg_stat_statements is not installed" {
     try bodyHas(response, "\"code\":\"42P01\"");
 }
 
+test "the advisors find a foreign key without an index and a table without a primary key" {
+    const db = try TestDb.open();
+    defer db.close();
+    _ = try db.pool.exec("DROP TABLE IF EXISTS ryven_advised, ryven_unkeyed", .{});
+    _ = try db.pool.exec("CREATE TABLE ryven_advised (id bigserial PRIMARY KEY, probe_id bigint REFERENCES ryven_probe)", .{});
+    _ = try db.pool.exec("CREATE TABLE ryven_unkeyed (note text)", .{});
+    defer _ = db.pool.exec("DROP TABLE IF EXISTS ryven_advised, ryven_unkeyed", .{}) catch {};
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    const response = try h.get("/stats/advisors", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var foreign_key = false;
+    var primary_key = false;
+    for (try namedRows(arena.allocator(), response.body)) |row| {
+        const check = row.get("check").?.string;
+        const object = row.get("object").?.string;
+        if (std.mem.eql(u8, check, "unindexed_foreign_key") and std.mem.eql(u8, object, "public.ryven_advised")) {
+            foreign_key = true;
+            try testing.expectEqualStrings("warning", row.get("level").?.string);
+            try testing.expectEqualStrings("CREATE INDEX CONCURRENTLY ON public.ryven_advised (probe_id);", row.get("fix").?.string);
+        }
+        if (std.mem.eql(u8, check, "no_primary_key") and std.mem.eql(u8, object, "public.ryven_unkeyed")) {
+            primary_key = true;
+            try testing.expectEqual(std.json.Value.null, row.get("fix").?);
+        }
+        // The probe table has its key and no foreign key.
+        try testing.expect(!std.mem.eql(u8, object, "public.ryven_probe"));
+    }
+    try testing.expect(foreign_key);
+    try testing.expect(primary_key);
+}
+
 test "the stats are behind the gate" {
     const db = try TestDb.open();
     defer db.close();
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");

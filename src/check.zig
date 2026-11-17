@@ -7,11 +7,14 @@ const std = @import("std");
 
 const files = .{
     @import("routes/Page.zig"),
+    @import("routes/acorn/Advisors.zig"),
+    @import("routes/acorn/BoundedArray.zig"),
     @import("routes/acorn/ChartPanel.zig"),
     @import("routes/acorn/Shell.zig"),
     @import("routes/acorn/Database.zig"),
     @import("routes/acorn/DeSe_rializer.zig"),
     @import("routes/acorn/HistoryPanel.zig"),
+    @import("routes/acorn/JsonEditor.zig"),
     @import("routes/acorn/Overview.zig"),
     @import("routes/acorn/QueryStore.zig"),
     @import("routes/acorn/ResultStore.zig"),
@@ -21,6 +24,7 @@ const files = .{
     @import("routes/acorn/SqlPanel.zig"),
     @import("routes/acorn/Sqleditorpage.zig"),
     @import("routes/acorn/sql_autocomplete.zig"),
+    @import("routes/acorn/json_syntax_highlighter.zig"),
     @import("routes/acorn/sql_insert.zig"),
     @import("routes/acorn/sql_syntax_highlighter.zig"),
     @import("routes/auth/callback/Page.zig"),
@@ -31,18 +35,6 @@ const files = .{
     @import("routes/error/ErrorListPanel.zig"),
     @import("routes/error/ErrorStore.zig"),
     @import("routes/error/ReplayStore.zig"),
-    @import("routes/profiles/Page.zig"),
-    @import("routes/ryven/BoundedArray.zig"),
-    @import("routes/ryven/HeadersEditor.zig"),
-    @import("routes/ryven/HistoryPanel.zig"),
-    @import("routes/ryven/JsonEditor.zig"),
-    @import("routes/ryven/RequestStore.zig"),
-    @import("routes/ryven/ResponseStore.zig"),
-    @import("routes/ryven/Router.zig"),
-    @import("routes/ryven/Sidebar.zig"),
-    @import("routes/ryven/json_syntax_highlighter.zig"),
-    @import("routes/settings/Page.zig"),
-    @import("routes/tables/Page.zig"),
 };
 
 /// References every public declaration of `T`, recursing into the route

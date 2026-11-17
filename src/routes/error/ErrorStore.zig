@@ -5,7 +5,6 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const backend = @import("../backend.zig");
-const RequestStore = @import("../ryven/RequestStore.zig");
 const ErrorDetailPanel = @import("ErrorDetailPanel.zig");
 
 const Opaque = @import("opaque-ui");
@@ -67,8 +66,35 @@ pub const Severity = enum {
     }
 };
 
-pub const Method = RequestStore.Method;
-pub const Header = RequestStore.Header;
+/// The HTTP method of a reported request.
+pub const Method = enum {
+    GET,
+    POST,
+    PUT,
+    DELETE,
+    PATCH,
+
+    pub fn label(self: Method) []const u8 {
+        return @tagName(self);
+    }
+
+    pub fn color(self: Method) Vapor.Types.Color {
+        return switch (self) {
+            .GET => .hex("#16F3B8"),
+            .POST => .hex("#186DF9"),
+            .PUT => .hex("#FB6C19"),
+            .DELETE => .hex("#F41F1F"),
+            .PATCH => .hex("#7D22F4"),
+        };
+    }
+};
+
+/// A header of a reported request.
+pub const Header = struct {
+    key: []const u8 = "",
+    value: []const u8 = "",
+    enabled: bool = true,
+};
 
 pub const StackFrame = struct {
     file: []const u8 = "",

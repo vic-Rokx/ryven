@@ -9,56 +9,51 @@ const Stack = Vapor.Stack;
 const Icon = Vapor.Icon;
 const Button = Vapor.Button;
 const toggleTheme = @import("theme").toggleTheme;
-const Router = @import("../ryven/Router.zig");
 const font_family: []const u8 = "Barlow";
 
 const NavItem = enum {
     overview,
+    advisors,
     errors,
     database,
-    router,
     sql_editor,
-    profiles,
-    tables,
-    settings,
 
     pub fn label(self: NavItem) []const u8 {
         return switch (self) {
             .overview => "Overview",
+            .advisors => "Advisors",
             .errors => "Errors",
             .database => "Database",
-            .router => "Router",
             .sql_editor => "Sql Editor",
-            .profiles => "Profiles",
-            .tables => "Tables",
-            .settings => "Settings",
         };
     }
 
     pub fn route(self: NavItem) []const u8 {
         return switch (self) {
             .overview => "/",
+            .advisors => "/advisors",
             .errors => "/errors",
             .database => "/database",
-            .router => "/router",
             .sql_editor => "/sql_editor",
-            .profiles => "/profiles",
-            .tables => "/tables",
-            .settings => "/settings",
         };
     }
 
     pub fn icon(self: NavItem) Vapor.IconTokens {
         return switch (self) {
             .overview => .camera2,
-            .errors => .bar_chart_line,
+            .advisors => .lightbulb,
+            .errors => .bug,
             .database => .database,
-            .router => .router,
             .sql_editor => .braces,
-            .profiles => .lock,
-            .tables => .table,
-            .settings => .gear,
         };
+    }
+
+    /// The item for `path`; any other path is the overview's.
+    pub fn fromPath(path: []const u8) NavItem {
+        for (std.enums.values(NavItem)) |item| {
+            if (std.mem.eql(u8, path, item.route())) return item;
+        }
+        return .overview;
     }
 };
 
@@ -130,7 +125,6 @@ fn SmallMenu() void {
         .layout(.top_left)
         .children({
         for (std.enums.values(NavItem)) |nav_item| {
-            if (nav_item == .settings) continue;
             const is_active = selected_nav == nav_item;
             Vapor.Button(selectNav, .{nav_item})
                 .ariaLabel(nav_item.label())
@@ -197,71 +191,6 @@ fn SmallMenu() void {
             });
         }
     });
-    const is_active = selected_nav == .settings;
-    const nav_item = NavItem.settings;
-    Vapor.Button(openSettings, .{})
-        .ariaLabel(nav_item.label())
-        .attribute("aria-current", if (is_active) "page" else "false")
-        .layout(.left_center)
-        .width(.px(40))
-        .height(.px(40))
-        .pointer()
-        .duration(150)
-        .background(if (is_active) .transparentize(.palette(.tint), 1) else .transparent)
-        .pos(.relative)
-        .children({
-        Row()
-            .height(.px(40))
-            .width(.px(40))
-            .layout(.center)
-            .children({
-            Icon(nav_item.icon())
-                .font(14, 100, if (nav_item == selected_nav) .palette(.background) else Theme.text_secondary)
-                .end();
-        });
-        if (is_active) {
-            const border_tl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
-            const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
-            Row()
-                .pos(border_tl_pos)
-                .width(.px(6))
-                .height(.px(6))
-                .border(border_tl)
-                .children({});
-
-            const border_tr: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
-            const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
-
-            Row()
-                .pos(border_tr_pos)
-                .width(.px(6))
-                .height(.px(6))
-                .border(border_tr)
-                .children({});
-
-            const border_bl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
-            const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
-
-            Row()
-                .pos(border_bl_pos)
-                .width(.px(6))
-                .height(.px(6))
-                .border(border_bl)
-                .children({});
-
-            const border_br: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
-            const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
-
-            Row()
-                .pos(border_br_pos)
-                .width(.px(6))
-                .height(.px(6))
-                .border(border_br)
-                .children({});
-        } else {
-            Vapor.Null();
-        }
-    });
 }
 
 fn hover(_: *Vapor.Event) void {
@@ -304,35 +233,9 @@ fn onHoverNav(is_active: bool, _: *Vapor.Event) void {
     }
 }
 
-fn openSettings() void {
-    phone_menu_open = false;
-    Vapor.navigate(NavItem.settings.route());
-    Vapor.lib.store("selected_nav", @tagName(NavItem.settings));
-    selected_nav = NavItem.settings;
-    is_hovered = true;
-}
-
 pub fn renderNavigation() void {
     const path = Vapor.currentPath();
-    selected_nav = blk: {
-        if (std.mem.eql(u8, path, "/")) {
-            break :blk .overview;
-        } else if (std.mem.eql(u8, path, "/errors")) {
-            break :blk .errors;
-        } else if (std.mem.eql(u8, path, "/database")) {
-            break :blk .database;
-        } else if (std.mem.eql(u8, path, "/router")) {
-            break :blk .router;
-        } else if (std.mem.eql(u8, path, "/sql_editor")) {
-            break :blk .sql_editor;
-        } else if (std.mem.eql(u8, path, "/profiles")) {
-            break :blk .profiles;
-        } else if (std.mem.eql(u8, path, "/tables")) {
-            break :blk .tables;
-        } else {
-            break :blk .settings;
-        }
-    };
+    selected_nav = NavItem.fromPath(path);
 
     const expanded = hover_expanded or phone_menu_open;
     const sidebar_width: Vapor.Types.Sizing = if (expanded) .px(SIDEBAR_EXPANDED) else .px(SIDEBAR_COLLAPSED);
@@ -413,7 +316,6 @@ pub fn renderNavigation() void {
                     .layout(.top_left)
                     .children({
                     for (std.enums.values(NavItem)) |nav_item| {
-                        if (nav_item == .settings) continue;
                         const is_active = selected_nav == nav_item;
                         Vapor.Button(selectNav, .{nav_item})
                             .attribute("aria-current", if (is_active) "page" else "false")
@@ -484,7 +386,7 @@ pub fn renderNavigation() void {
                                 .layout(.center)
                                 .children({
                                 Icon(nav_item.icon())
-                                    .font(14, 100, if (nav_item == selected_nav) .white else Theme.text_secondary)
+                                    .font(14, 100, if (nav_item == selected_nav) .palette(.background) else Theme.text_secondary)
                                     .end();
                             });
 
@@ -497,100 +399,11 @@ pub fn renderNavigation() void {
                                     .animationEnter("opaque-fade-in")
                                     .animationExit("opaque-fade-out")
                                     .fontFamily(font_family)
-                                    .font(14, 100, if (is_active) .white else Theme.text_secondary)
+                                    .font(14, 100, if (is_active) .palette(.background) else Theme.text_secondary)
                                     .end();
                             });
                         });
                     }
-                });
-
-                const is_active = selected_nav == .settings;
-                const nav_item = NavItem.settings;
-                Vapor.Button(openSettings, .{})
-                    .attribute("aria-current", if (is_active) "page" else "false")
-                    .pos(.relative)
-                    .layout(.left_center)
-                    .spacing(12)
-                    .width(.percent(100))
-                    .height(.px(40))
-                    .pointer()
-                    .duration(150)
-                    .background(if (is_active) .transparentize(.palette(.tint), 1) else .transparent)
-                    .hover(.{
-                        // .color_mix = if (is_active) .darken(.background_color, .palette(.tint), 0.5) else .darken(.background_color, .palette(.highlight_color), 0),
-                        .background = if (is_active) .darken(.palette(.tint), 0.5) else .palette(.highlight_color),
-                    })
-                    .onHover(onHoverNav, .{is_active})
-                    .children({
-                    if (is_active) {
-                        const border_tl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
-                        const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
-                        Row()
-                            .id("nav-button-top-left")
-                            .pos(border_tl_pos)
-                            .width(.px(6))
-                            .height(.px(6))
-                            .border(border_tl)
-                            .children({});
-
-                        const border_tr: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
-                        const border_tr_pos: Vapor.Types.Position = if (!is_hovered) .tr(.px(-6), .px(-6), .absolute) else .tr(.px(-1), .px(-1), .absolute);
-
-                        Row()
-                            .id("nav-button-top-right")
-                            .pos(border_tr_pos)
-                            .width(.px(6))
-                            .height(.px(6))
-                            .border(border_tr)
-                            .children({});
-
-                        const border_bl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
-                        const border_bl_pos: Vapor.Types.Position = if (!is_hovered) .bl(.px(-6), .px(-6), .absolute) else .bl(.px(-1), .px(-1), .absolute);
-
-                        Row()
-                            .id("nav-button-bottom-left")
-                            .pos(border_bl_pos)
-                            .width(.px(6))
-                            .height(.px(6))
-                            .border(border_bl)
-                            .children({});
-
-                        const border_br: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .top = 1, .left = 1 }, .palette(.tint)) else .sharp(.{ .bottom = 1, .right = 1 }, .darken(.palette(.tint), 0.5));
-                        const border_br_pos: Vapor.Types.Position = if (!is_hovered) .br(.px(-6), .px(-6), .absolute) else .br(.px(-1), .px(-1), .absolute);
-
-                        Row()
-                            .id("nav-button-bottom-right")
-                            .pos(border_br_pos)
-                            .width(.px(6))
-                            .height(.px(6))
-                            .border(border_br)
-                            .children({});
-                    } else {
-                        Vapor.Null();
-                    }
-
-                    Row()
-                        .height(.px(40))
-                        .width(.px(40))
-                        .layout(.center)
-                        .children({
-                        Icon(nav_item.icon())
-                            .font(14, 100, if (nav_item == selected_nav) .white else Theme.text_secondary)
-                            .end();
-                    });
-
-                    Stack()
-                        .width(.percent(100))
-                        .layout(.left_center)
-                        .children({
-                        Text(nav_item.label())
-                            .layout(.left_center)
-                            .animationEnter("opaque-fade-in")
-                            .animationExit("opaque-fade-out")
-                            .fontFamily(font_family)
-                            .font(14, 100, if (is_active) .white else Theme.text_secondary)
-                            .end();
-                    });
                 });
             }
         });
@@ -662,22 +475,6 @@ pub fn renderHeader() void {
                     .font(18, 700, .palette(.text_color))
                     .end();
             });
-
-            if (selected_nav == .router) {
-                Button(Router.toggleView, .{})
-                    .ariaLabel(if (Router.view == .global) "Switch to the multi view" else "Switch to the global view")
-                    .background(.palette(.background))
-                    .width(.px(40))
-                    .height(.px(40))
-                    .layout(.center)
-                    .pointer()
-                    .children({
-                    Icon(if (Router.view == .global) .global else .router)
-                        .inheritHover(&.{.text_color})
-                        .font(18, 700, .palette(.text_color))
-                        .end();
-                });
-            }
         });
     });
 }

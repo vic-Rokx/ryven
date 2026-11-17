@@ -3,9 +3,11 @@
 A dashboard for your Postgres that you run yourself: one binary, pointed
 at your database, in your browser. It shows the database at a glance
 (size, connections, cache hits, the last hour of its activity in charts,
-what is running now, each table's upkeep, the slowest statements), browses schemas and rows, runs SQL with
-`EXPLAIN ANALYZE`, shows the crashes your vapor app reports, and has an
-HTTP request tool.
+what is running now, each table's upkeep, the slowest statements), points
+out what is worth fixing (unused and duplicate indexes, foreign keys
+without one, dead rows, sequences running out, sessions idle in a
+transaction), browses schemas and rows, runs SQL with `EXPLAIN ANALYZE`,
+and shows the crashes your vapor app reports.
 
 ![The SQL editor, with a query's results](docs/sql-editor.png)
 

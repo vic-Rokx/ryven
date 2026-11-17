@@ -34,13 +34,13 @@ const State = union(enum) {
 };
 
 /// One of the `/stats` answers, as it last came back.
-const Section = struct {
+pub const Section = struct {
     path: []const u8,
     /// Holds `state`; reset for each answer.
     arena: std.heap.ArenaAllocator = undefined,
     state: State = .loading,
 
-    fn take(result: Vapor.Fetch.Result, section: *Section) void {
+    pub fn take(result: Vapor.Fetch.Result, section: *Section) void {
         _ = section.arena.reset(.retain_capacity);
         const arena = section.arena.allocator();
         section.state = switch (result) {
@@ -65,7 +65,7 @@ const Section = struct {
 };
 
 /// A `{columns, rows}` answer, read by column name.
-const Answer = struct {
+pub const Answer = struct {
     columns: []const []const u8,
     rows: []const []const std.json.Value,
 
@@ -80,7 +80,7 @@ const Answer = struct {
         return .{ .columns = columns, .rows = rows };
     }
 
-    fn get(answer: Answer, row: []const std.json.Value, name: []const u8) std.json.Value {
+    pub fn get(answer: Answer, row: []const std.json.Value, name: []const u8) std.json.Value {
         for (answer.columns, 0..) |column, i| {
             if (std.mem.eql(u8, column, name)) return row[i];
         }
@@ -106,7 +106,7 @@ fn float(value: std.json.Value) ?f64 {
     };
 }
 
-fn text(value: std.json.Value) []const u8 {
+pub fn text(value: std.json.Value) []const u8 {
     return switch (value) {
         .string, .number_string => |s| s,
         else => "",
@@ -211,7 +211,7 @@ const Plot = struct {
 };
 
 var transactions_plot: Plot = .{};
-var connections_plot: Plot = .{};
+var rows_written_plot: Plot = .{};
 var rows_read_plot: Plot = .{};
 var rollbacks_plot: Plot = .{};
 var cache_plot: Plot = .{};
@@ -219,7 +219,7 @@ var active_plot: Plot = .{};
 var temp_plot: Plot = .{};
 var locks_plot: Plot = .{};
 var operations_plot: Plot = .{};
-const plots = [_]*Plot{ &transactions_plot, &connections_plot, &rows_read_plot, &rollbacks_plot, &cache_plot, &active_plot, &temp_plot, &locks_plot, &operations_plot };
+const plots = [_]*Plot{ &transactions_plot, &rows_written_plot, &rows_read_plot, &rollbacks_plot, &cache_plot, &active_plot, &temp_plot, &locks_plot, &operations_plot };
 
 /// The bar charts show the window in this many bars.
 const buckets = 30;
@@ -247,9 +247,6 @@ fn commits(s: Sample) ?f64 {
 fn rollbacks(s: Sample) ?f64 {
     return s.rollbacks_per_second;
 }
-fn connections(s: Sample) ?f64 {
-    return @floatFromInt(s.connections);
-}
 fn active(s: Sample) ?f64 {
     return @floatFromInt(s.active);
 }
@@ -271,14 +268,19 @@ fn rowsInserted(s: Sample) ?f64 {
 fn rowsUpdated(s: Sample) ?f64 {
     return s.rows_updated_per_second;
 }
+/// Inserted, updated and deleted together; beside rows read, the hour's
+/// writes against its reads.
+fn rowsWritten(s: Sample) ?f64 {
+    return s.rows_inserted_per_second + s.rows_updated_per_second + s.rows_deleted_per_second;
+}
 fn rowsDeleted(s: Sample) ?f64 {
     return s.rows_deleted_per_second;
 }
 
 fn drawCharts() void {
     drawBars(&transactions_plot, "Commits", commits, perSecond);
-    drawBars(&connections_plot, "Connections", connections, whole);
     drawBars(&rows_read_plot, "Rows read", rowsRead, perSecond);
+    drawBars(&rows_written_plot, "Rows written", rowsWritten, perSecond);
     drawBars(&rollbacks_plot, "Rollbacks", rollbacks, perSecond);
     drawLines(&cache_plot, &.{.{ .name = "Cache hits", .color = .hex("#0062d1"), .of = cacheHits }}, percent, false);
     drawLines(&active_plot, &.{.{ .name = "Active", .color = .hex("#0062d1"), .of = active }}, whole, false);
@@ -812,26 +814,16 @@ fn Server() void {
             .drop(0, 1, 3, .transparentize(.black, 0.1)))
         .spacing(8)
         .children({
+        // The host is in the connection line above; the card is the server.
         Box()
-            .layout(.x_between_center)
-            .width(.percent(100))
+            .layout(.left_center)
             .spacing(12)
             .items(.{
             Icon(.geo).font(24, 300, .palette(.text_color)),
-            Text(serverAddress()).font(16, 300, .palette(.text_color)),
+            Text(version).font(18, 300, .palette(.text_color)),
         });
-        Text(version).font(18, 300, .palette(.text_color)).end();
         Text(tables_line).font(14, 300, Theme.text_muted).end();
     });
-}
-
-/// "127.0.0.1:5432", from the connection.
-fn serverAddress() []const u8 {
-    const scheme_end = std.mem.indexOf(u8, connection, "://") orelse return "–";
-    const after_scheme = connection[scheme_end + 3 ..];
-    const after_user = if (std.mem.indexOfScalar(u8, after_scheme, '@')) |i| after_scheme[i + 1 ..] else after_scheme;
-    const end = std.mem.indexOfScalar(u8, after_user, '/') orelse after_user.len;
-    return after_user[0..end];
 }
 
 /// The four bar charts: the hour at a glance.
@@ -842,8 +834,8 @@ fn Activity() void {
         .spacing(8)
         .children({
         Panel("Transactions", latestValue(commits, perSecond), &transactions_plot, .broadcast);
-        Panel("Connections", latestValue(connections, whole), &connections_plot, .activity);
         Panel("Rows read", latestValue(rowsRead, perSecond), &rows_read_plot, .database);
+        Panel("Rows written", latestValue(rowsWritten, perSecond), &rows_written_plot, .pencil);
         Panel("Rollbacks", latestValue(rollbacks, perSecond), &rollbacks_plot, .bug);
     });
 }
@@ -892,7 +884,7 @@ fn Panel(title: []const u8, value: []const u8, plot: *Plot, icon: Vapor.IconToke
     });
 }
 
-fn Heading(title: []const u8) void {
+pub fn Heading(title: []const u8) void {
     Text(title)
         .fontFamily("Bruno Ace")
         .font(28, 300, .palette(.text_color))
@@ -956,7 +948,7 @@ fn Operations() void {
             .width(.percent(100))
             .spacing(2)
             .children({
-            Text("ROWS by Operation")
+            Text("Rows by operation")
                 .font(22, 300, Theme.text)
                 .end();
             Text("Per second. Click a name to hide it.").font(14, 300, Theme.text_muted).end();
@@ -1069,7 +1061,7 @@ fn SectionTable(title: []const u8, description: []const u8, section: *Section, c
     });
 }
 
-fn Problem(message: []const u8) void {
+pub fn Problem(message: []const u8) void {
     Row()
         .spacing(8)
         .layout(.left_center)

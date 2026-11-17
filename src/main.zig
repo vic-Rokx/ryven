@@ -17,11 +17,8 @@ const Row = Vapor.Row;
 const Stack = Vapor.Stack;
 const Toast = Opaque.Toast;
 const Overview = @import("routes/acorn/Overview.zig");
-const Router = @import("routes/ryven/Router.zig");
+const Advisors = @import("routes/acorn/Advisors.zig");
 const ErrorDashboard = @import("routes/error/ErrorDashboard.zig");
-const TablesPage = @import("routes/tables/Page.zig");
-const ProfilesPage = @import("routes/profiles/Page.zig");
-const SettingsPage = @import("routes/settings/Page.zig");
 const LoginPage = @import("routes/auth/login/Page.zig");
 const CallbackPage = @import("routes/auth/callback/Page.zig");
 
@@ -88,14 +85,11 @@ pub export fn init() void {
 
     LoginPage.init();
     CallbackPage.init();
-    Router.init();
     ErrorDashboard.init();
     Overview.init();
-    SettingsPage.init();
+    Advisors.init();
     SqlEditorPage.init();
     Database.init(); // Must be after SqlEditorPage.init()
-    TablesPage.init();
-    ProfilesPage.init();
 
     Vapor.lib.registerLayout("/", layout, .{}) catch unreachable;
     Vapor.lib.registerLayout("/auth", loginLayout, .{ .reset = true }) catch unreachable;

@@ -1,8 +1,11 @@
 # ryven
 
 A vapor app: a dashboard for Postgres. It has an overview of the database,
-a table browser with row editing, a SQL editor with EXPLAIN, an error
-dashboard, and an HTTP request tool ("router"). A hosted copy has lived at
+advisors (what is worth fixing), a table browser with row editing, a SQL
+editor with EXPLAIN, and an error dashboard. The HTTP request tool
+("router"), and the tables, profiles and settings pages, were removed on
+2026-11-16: off-topic, broken on most databases (profiles read a `users`
+table) or backed by nothing (settings). A hosted copy has lived at
 `ryven.kyber.run`; senet.run's docs show it off as the "Ryven SQL Editor".
 
 Written 2026-10-21 from the assembler-backend session, so a session here
@@ -37,7 +40,7 @@ database.
 ## The frontend (this repo)
 
 - Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`).
-- Dependencies are pinned by URL and hash: vapor `v3.12.0`, vaporize
+- Dependencies are pinned by URL and hash: vapor `v3.12.2`, vaporize
   `v1.1.3`, opaque-ui `v0.1.25` (tag tarballs). To develop against a sibling checkout,
   swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch https://github.com/senet-toolbox/opaque/archive/refs/tags/<tag>.tar.gz`
@@ -56,9 +59,9 @@ database.
     gives the backend (a lazy path dependency) the site, for one binary,
     `zig-out/bin/ryven`; `-Dryven-target` cross-compiles it (static musl
     on Linux), `-Dryven-optimize` sets the server's mode (ReleaseSafe).
-  Every backend fetch goes through `routes/backend.zig`'s `url()`. The
-  router tool and error replay keep `localhost:8080` as the default host
-  for *relative* URLs; those aim at the user's own API, not this backend.
+  Every backend fetch goes through `routes/backend.zig`'s `url()`. Error
+  replay keeps `localhost:8080` as the default host for *relative* URLs;
+  those aim at the user's own API, not this backend.
 - `routes/acorn/Shell.zig` is the layout's nav rail and header, and the
   `Theme` palette the pages share. The sample pages and data it grew out
   of (`Dashboard.zig`, `/dashboard`, `/insights`) were removed in
@@ -73,11 +76,9 @@ database.
   |---|---|---|
   | `/` | `routes/acorn/Overview.zig` | `GET /stats/{database,activity,tables,queries,history}`, every 5 s while open; `/stats/connection` once |
   | `/database` | `routes/acorn/Database.zig` | `GET /sql_schemas`, `POST /sql_raw`: a table browser, 1,000 rows at a time (`LIMIT 1001 OFFSET n`; the backend's `truncated` says more follow) |
-  | tables, profiles (`.src = @src()` routes) | `routes/tables/Page.zig`, `routes/profiles/Page.zig` | `/sql_schemas`, `/dashboard/overview`, `/sql_raw` |
+  | `/advisors` | `routes/acorn/Advisors.zig` | `GET /stats/advisors`, on opening and on "Check again": read-only checks of the catalogs (`catalog.advisors`), each with its fix as SQL to copy or open in the editor (`QueryStore.addQueryWith`), never run. An API path under `/stats`, since a page's own path answers the page in the one binary |
   | `/errors` | `routes/error/*` | `GET /errors/groups`, `/errors/groups/:id/{frames,events,args}`, `/errors/timeseries`, `POST /errors/groups/:id/status?status=`, `DELETE /errors/groups/:id`, `DELETE /errors/groups/resolved` |
   | `/sql_editor` | `routes/acorn/Sqleditorpage.zig` (+ `SqlPanel`, `ResultStore`, `SchemaPanel`, `HistoryPanel`, `ChartPanel`) | `POST /sql_raw`, `POST /sql_explain`, `GET /sql_schemas`, `GET /dashboard/overview` |
-  | `/router` | `routes/ryven/*` | an HTTP client the user aims at their own API |
-  | `/settings` | `routes/settings/Page.zig` | `POST /users/profile/settings` (no backend has it) |
   | `/auth/login`, `/auth/callback` | `routes/auth/*` | Google sign-in through KeyStone, as assembler-chat `a320530` |
 
 - **The SQL editor is `/sql_editor`** (`Sqleditorpage.zig`): the editor,

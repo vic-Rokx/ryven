@@ -204,7 +204,7 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
                     Icon(.graph_up)
                         .fontSize(10)
                         .end();
-                    TextFmt("{s} events", .{formatCount(err.occurrence_count)})
+                    TextFmt("{s} event{s}", .{ formatCount(err.occurrence_count), if (err.occurrence_count == 1) "" else "s" })
                         .fontSize(11)
                         .end();
                 });
