@@ -137,6 +137,44 @@ pub fn deleteCounted(gpa: Allocator, schema: []const u8, name: []const u8, key: 
     return out.toOwnedSlice();
 }
 
+/// `INSERT INTO … (…) VALUES (…);`: the columns given, the rest left to
+/// their defaults; `DEFAULT VALUES` when none is given.
+pub fn insert(gpa: Allocator, schema: []const u8, name: []const u8, values: []const Pair) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    try writeInsert(&out.writer, schema, name, values);
+    try out.writer.writeByte(';');
+    return out.toOwnedSlice();
+}
+
+fn writeInsert(w: *std.Io.Writer, schema: []const u8, name: []const u8, values: []const Pair) !void {
+    try w.writeAll("INSERT INTO ");
+    try table(w, schema, name);
+    if (values.len == 0) return w.writeAll(" DEFAULT VALUES");
+    try w.writeAll(" (");
+    for (values, 0..) |v, i| {
+        if (i > 0) try w.writeAll(", ");
+        try ident(w, v.column);
+    }
+    try w.writeAll(") VALUES (");
+    for (values, 0..) |v, i| {
+        if (i > 0) try w.writeAll(", ");
+        try literal(w, v.value);
+    }
+    try w.writeByte(')');
+}
+
+/// `insert`, as it runs: answers one row, `changed`.
+pub fn insertCounted(gpa: Allocator, schema: []const u8, name: []const u8, values: []const Pair) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.writeAll("WITH changed AS (");
+    try writeInsert(w, schema, name, values);
+    try w.writeAll(" RETURNING 1) SELECT count(*) AS changed FROM changed");
+    return out.toOwnedSlice();
+}
+
 // ── Structure ───────────────────────────────────────────────────────────
 //
 // A type and a default are SQL as the user wrote them (`varchar(20)`,
@@ -324,6 +362,50 @@ pub fn dropConstraint(gpa: Allocator, name: []const u8, constraint: []const u8) 
     return out.toOwnedSlice();
 }
 
+/// A column of a table to be made; `primary` columns make its key.
+pub const NewColumn = struct {
+    spec: ColumnSpec,
+    primary: bool = false,
+};
+
+/// `CREATE TABLE "public"."name" (…);`, a column to a line and the
+/// primary key, if any, last.
+pub fn createTable(gpa: Allocator, name: []const u8, columns: []const NewColumn) ![]u8 {
+    if (name.len == 0) return error.NoTableName;
+    if (columns.len == 0) return error.NoColumns;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.writeAll("CREATE TABLE ");
+    try table(w, "public", name);
+    try w.writeAll(" (");
+    var keys: usize = 0;
+    for (columns, 0..) |c, i| {
+        if (c.spec.name.len == 0) return error.NoName;
+        if (c.spec.data_type.len == 0) return error.NoType;
+        if (i > 0) try w.writeByte(',');
+        try w.writeAll("\n  ");
+        try ident(w, c.spec.name);
+        try w.print(" {s}", .{c.spec.data_type});
+        if (c.spec.default.len > 0) try w.print(" DEFAULT {s}", .{c.spec.default});
+        if (!c.spec.nullable and !c.primary) try w.writeAll(" NOT NULL");
+        if (c.primary) keys += 1;
+    }
+    if (keys > 0) {
+        try w.writeAll(",\n  PRIMARY KEY (");
+        var n: usize = 0;
+        for (columns) |c| {
+            if (!c.primary) continue;
+            if (n > 0) try w.writeAll(", ");
+            try ident(w, c.spec.name);
+            n += 1;
+        }
+        try w.writeByte(')');
+    }
+    try w.writeAll("\n);");
+    return out.toOwnedSlice();
+}
+
 const testing = std.testing;
 
 test "names and values are quoted, and their quotes doubled" {
@@ -436,4 +518,46 @@ test "the structure query names the table as a literal" {
     const sql = try structure(testing.allocator, "it's");
     defer testing.allocator.free(sql);
     try testing.expect(std.mem.indexOf(u8, sql, "c.relname = 'it''s'\n") != null);
+}
+
+test "a table is made a column to a line, its primary key last" {
+    const sql = try createTable(testing.allocator, "gift \"cards\"", &.{
+        .{ .spec = .{ .name = "id", .data_type = "bigint GENERATED ALWAYS AS IDENTITY", .nullable = false, .default = "" }, .primary = true },
+        .{ .spec = .{ .name = "code", .data_type = "text", .nullable = false, .default = "" } },
+        .{ .spec = .{ .name = "created_at", .data_type = "timestamptz", .nullable = false, .default = "now()" } },
+        .{ .spec = .{ .name = "note", .data_type = "text", .nullable = true, .default = "" } },
+    });
+    defer testing.allocator.free(sql);
+    try testing.expectEqualStrings(
+        \\CREATE TABLE "public"."gift ""cards""" (
+        \\  "id" bigint GENERATED ALWAYS AS IDENTITY,
+        \\  "code" text NOT NULL,
+        \\  "created_at" timestamptz DEFAULT now() NOT NULL,
+        \\  "note" text,
+        \\  PRIMARY KEY ("id")
+        \\);
+    , sql);
+}
+
+test "a table needs a name, and each column a name and a type" {
+    const ok: NewColumn = .{ .spec = .{ .name = "a", .data_type = "text", .nullable = true, .default = "" } };
+    try testing.expectError(error.NoTableName, createTable(testing.allocator, "", &.{ok}));
+    try testing.expectError(error.NoColumns, createTable(testing.allocator, "t", &.{}));
+    try testing.expectError(error.NoType, createTable(testing.allocator, "t", &.{.{ .spec = .{ .name = "a", .data_type = "", .nullable = true, .default = "" } }}));
+}
+
+test "a row is inserted with the columns given, or with every default" {
+    const sql = try insert(testing.allocator, "public", "t", &.{
+        .{ .column = "code", .value = "it's" },
+        .{ .column = "note", .value = null },
+    });
+    defer testing.allocator.free(sql);
+    try testing.expectEqualStrings(
+        \\INSERT INTO "public"."t" ("code", "note") VALUES ('it''s', NULL);
+    , sql);
+    const none = try insertCounted(testing.allocator, "public", "t", &.{});
+    defer testing.allocator.free(none);
+    try testing.expectEqualStrings(
+        \\WITH changed AS (INSERT INTO "public"."t" DEFAULT VALUES RETURNING 1) SELECT count(*) AS changed FROM changed
+    , none);
 }

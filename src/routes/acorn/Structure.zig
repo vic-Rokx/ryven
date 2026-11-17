@@ -26,6 +26,8 @@ const mono = "IBM Plex Mono,monospace";
 
 /// Called once a change has run, so the page reads the table again.
 pub var on_changed: ?*const fn () void = null;
+/// Called with a new table's name once it is made, so the page shows it.
+pub var on_created: ?*const fn ([]const u8) void = null;
 
 var answer: Overview.Section = .{ .path = "/sql_raw" };
 /// The table `answer` is about.
@@ -39,7 +41,21 @@ const Form = union(enum) {
     /// The column's name, as it was read.
     column: []const u8,
     add_index,
+    create_table,
 };
+
+/// A column of the table being made, as its row of the form holds it.
+const NewDraft = struct {
+    name: []const u8 = "",
+    data_type: []const u8 = "",
+    default: []const u8 = "",
+    primary: bool = false,
+    not_null: bool = false,
+};
+/// Fixed, so the fields bound to them keep their addresses.
+var new_columns: [24]NewDraft = @splat(.{});
+var new_count: usize = 0;
+var new_table_name: []const u8 = "";
 var form: Form = .none;
 /// Holds the form's drafts; reset when a form opens.
 var form_arena: std.heap.ArenaAllocator = undefined;
@@ -133,6 +149,44 @@ pub fn editColumn(name: []const u8) void {
     }
 }
 
+/// Opens the form for a new table: an `id` key and a `created_at` to start.
+pub fn createTable() void {
+    _ = form_arena.reset(.retain_capacity);
+    new_table_name = "";
+    new_columns = @splat(.{});
+    new_columns[0] = .{ .name = "id", .data_type = "bigint GENERATED ALWAYS AS IDENTITY", .primary = true };
+    new_columns[1] = .{ .name = "created_at", .data_type = "timestamptz", .default = "now()", .not_null = true };
+    new_count = 2;
+    confirming = "";
+    form = .create_table;
+}
+
+fn addNewColumn() void {
+    if (new_count >= new_columns.len) return;
+    new_columns[new_count] = .{ .data_type = "text" };
+    new_count += 1;
+}
+
+fn removeNewColumn(i: usize) void {
+    if (i >= new_count) return;
+    var n = i;
+    while (n + 1 < new_count) : (n += 1) new_columns[n] = new_columns[n + 1];
+    new_count -= 1;
+    new_columns[new_count] = .{};
+}
+
+fn togglePrimary(i: usize) void {
+    new_columns[i].primary = !new_columns[i].primary;
+}
+
+fn toggleNotNull(i: usize) void {
+    new_columns[i].not_null = !new_columns[i].not_null;
+}
+
+fn trim(v: []const u8) []const u8 {
+    return std.mem.trim(u8, v, " \t\r\n");
+}
+
 fn openIndexForm() void {
     _ = form_arena.reset(.retain_capacity);
     index_columns = .empty;
@@ -163,6 +217,14 @@ fn formSql() ![]const u8 {
         .add_column => sql_edit.addColumn(arena, table_name, after()),
         .column => sql_edit.alterColumn(arena, table_name, before, after()),
         .add_index => sql_edit.createIndex(arena, table_name, index_columns.items, index_unique),
+        .create_table => blk: {
+            const columns = try arena.alloc(sql_edit.NewColumn, new_count);
+            for (new_columns[0..new_count], columns) |d, *c| c.* = .{
+                .spec = .{ .name = trim(d.name), .data_type = trim(d.data_type), .nullable = !d.not_null, .default = trim(d.default) },
+                .primary = d.primary,
+            };
+            break :blk sql_edit.createTable(arena, trim(new_table_name), columns);
+        },
     };
 }
 
@@ -233,6 +295,13 @@ fn ran(result: Vapor.Fetch.Result) void {
     running = false;
     switch (result) {
         .ok => {
+            if (form == .create_table) {
+                const name = trim(new_table_name);
+                Toast.success(.{ .title = "Made", .description = Vapor.fmtln("{s} was made", .{name}) });
+                form = .none;
+                if (on_created) |f| f(name);
+                return;
+            }
             Toast.success(.{ .title = "Done", .description = Vapor.fmtln("{s} was changed", .{table_name}) });
             form = .none;
             reload();
@@ -276,7 +345,18 @@ fn isConstraint(kind: []const u8) bool {
 // ── View ────────────────────────────────────────────────────────────────
 
 pub fn render(name: []const u8) void {
-    if (name.len == 0) return Text("No table to show.").font(14, 300, Theme.text_secondary).end();
+    if (form == .create_table) return Stack()
+        .width(.percent(100))
+        .height(.expand)
+        .scroll(.scrollY())
+        .padding(.{ .top = 16, .bottom = 64 })
+        .children({
+        CreateTableForm();
+    });
+    if (name.len == 0) return Stack().spacing(12).padding(.{ .top = 16 }).children({
+        Text("No tables yet.").font(15, 300, .palette(.text_color)).end();
+        if (!Overview.read_only) Action(createTable, .{}, .plus, "New table", .solid);
+    });
     Stack()
         .width(.percent(100))
         .height(.expand)
@@ -557,6 +637,49 @@ fn Label(label: []const u8) void {
     Text(label).font(13, 300, Theme.text_muted).end();
 }
 
+fn CreateTableForm() void {
+    Stack()
+        .width(.percent(100))
+        .spacing(16)
+        .padding(.all(16))
+        .border(.thin(.palette(.text_color)))
+        .children({
+        Text("New table").font(16, 400, .palette(.text_color)).end();
+        Stack().width(.percent(100)).spacing(6).children({
+            Label("Name, in public");
+            Input(&new_table_name, "gift_cards", "Table name");
+        });
+        Stack().width(.percent(100)).spacing(10).children({
+            Label("Columns: a name, a type (SQL, as written), a default if any");
+            for (0..new_count) |i| {
+                Row()
+                    .width(.percent(100))
+                    .layout(.left_center)
+                    .wrap(.wrap)
+                    .spacing(8)
+                    .children({
+                    Box().inlineStyle("flex: 1 1 140px; min-width: 0;", .{}).children({
+                        Input(&new_columns[i].name, "name", Vapor.fmtln("Column {d} name", .{i + 1}));
+                    });
+                    Box().inlineStyle("flex: 2 1 220px; min-width: 0;", .{}).children({
+                        Input(&new_columns[i].data_type, "text, bigint, jsonb…", Vapor.fmtln("Column {d} type", .{i + 1}));
+                    });
+                    Box().inlineStyle("flex: 1 1 140px; min-width: 0;", .{}).children({
+                        Input(&new_columns[i].default, "no default", Vapor.fmtln("Column {d} default", .{i + 1}));
+                    });
+                    ChoiceNamed(togglePrimary, .{i}, "key", Vapor.fmtln("Column {d} key", .{i + 1}), new_columns[i].primary);
+                    ChoiceNamed(toggleNotNull, .{i}, "not null", Vapor.fmtln("Column {d} not null", .{i + 1}), new_columns[i].not_null or new_columns[i].primary);
+                    Named(removeNewColumn, .{i}, .trash, "", Vapor.fmtln("Remove column {d}", .{i + 1}), .plain);
+                });
+            }
+            if (new_count < new_columns.len) Row().children({
+                Action(addNewColumn, .{}, .plus, "Add a column", .plain);
+            });
+        });
+        FormFooter(null);
+    });
+}
+
 /// The SQL, and the buttons: run it, open it in the editor, cancel; for a
 /// column, drop it.
 fn FormFooter(column: ?[]const u8) void {
@@ -564,7 +687,8 @@ fn FormFooter(column: ?[]const u8) void {
         Text(switch (err) {
             error.NoName => "A column needs a name.",
             error.NoType => "A column needs a type.",
-            error.NoColumns => "Choose the columns to index.",
+            error.NoColumns => if (form == .create_table) "A table needs a column." else "Choose the columns to index.",
+            error.NoTableName => "The table needs a name.",
             else => "This cannot be written as SQL.",
         }).font(13, 300, Theme.text_secondary).end();
         Row().spacing(8).children({
@@ -615,8 +739,13 @@ fn Input(value: *[]const u8, placeholder: []const u8, label: []const u8) void {
 }
 
 fn Choice(comptime f: anytype, args: anytype, label: []const u8, chosen: bool) void {
+    ChoiceNamed(f, args, label, label, chosen);
+}
+
+/// `Choice`, named `aria` where several say the same.
+fn ChoiceNamed(comptime f: anytype, args: anytype, label: []const u8, aria: []const u8, chosen: bool) void {
     Button(f, args)
-        .ariaLabel(label)
+        .ariaLabel(aria)
         .padding(.xy(10, 5))
         .pointer()
         .background(if (chosen) .palette(.text_color) else .transparent)

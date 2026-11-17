@@ -33,9 +33,7 @@ const Toast = Opaque.Toast;
 // const RyvenButton = @import("../../components/RyvenButton.zig").Button;
 // const Wrap = @import("../../components/RyvenButton.zig").Wrap;
 const Deserializer = @import("../acorn/DeSe_rializer.zig");
-const SqlInsert = @import("sql_insert.zig"); // adjust path to wherever you put it
 const ResultStore = @import("ResultStore.zig");
-const JsonEditor = @import("JsonEditor.zig");
 const QueryStore = @import("QueryStore.zig");
 const Overview = @import("Overview.zig");
 const sql_edit = @import("sql_edit.zig");
@@ -43,8 +41,6 @@ const Structure = @import("Structure.zig");
 
 const Select = Opaque.Select;
 const Sheet = Opaque.Sheet;
-const Switch = Opaque.Switch;
-const DatePicker = Opaque.DatePicker;
 const StringSelect = Opaque.StringSelect;
 
 // ============================================================================
@@ -62,8 +58,6 @@ var query: []const u8 = "";
 var search_select_columns: StringSelect = undefined;
 var new_columns: Vapor.Array(DataColumn) = undefined;
 var rows: Vapor.Array(DynamicRow) = undefined;
-var sheet: Sheet = .{ .content = AddRowEditor, .size = 512 };
-var date_picker: DatePicker = undefined;
 /// Empty until the schema arrives, when there are no tables.
 var current_table_name: []const u8 = "";
 
@@ -86,18 +80,8 @@ var select_columns: Vapor.Array([]const u8) = undefined;
 
 var select_table: Opaque.StringSelect = undefined;
 
-pub const ColumnValue = union(enum) {
-    field: Field.Value,
-    json: *JsonEditor,
-    interval: *Opaque.Interval,
-    empty: void,
-};
 
-var values: Vapor.Array(ColumnValue) = undefined;
 
-/// Local arena for AddRowEditor state (values, json editors, etc.).
-/// Cleared every time the editor is opened so we don't leak across uses.
-var editor_arena: std.heap.ArenaAllocator = undefined;
 
 const SchemaColumn = struct {
     name: []const u8,
@@ -127,7 +111,6 @@ pub var schemas: ?std.StringHashMap(Schema) = null;
 pub fn init() void {
     Vapor.Page(.{ .route = "/database" }, render, null);
 
-    editor_arena = std.heap.ArenaAllocator.init(Vapor.arena(.persist));
 
     current_table_name = Vapor.lib.getStore([]const u8, "ryven.current_selected_table") orelse "";
     std.log.info("current_table_name: {s}", .{current_table_name});
@@ -178,15 +161,12 @@ pub fn init() void {
     select_table.height = .px(32);
     select_table.on_select = onSelectTable;
 
-    // values array itself uses the editor arena — it gets reset on each open
-    values = Vapor.Array(ColumnValue).init(editor_arena.allocator());
 
-    json_editor = JsonEditor.init();
 
-    date_picker.init();
 
     Structure.init();
     Structure.on_changed = fetchSchemas;
+    Structure.on_created = tableCreated;
 
     schemas = std.StringHashMap(Schema).init(allocator);
 }
@@ -218,6 +198,21 @@ fn onEditColumn(column: DataColumn) void {
 const View = enum { rows, structure };
 var view: View = .rows;
 
+/// A table just made: shown, on the structure tab, once the schema is read
+/// again with it.
+fn tableCreated(name: []const u8) void {
+    current_table_name = Vapor.persist.dupe(name);
+    Vapor.lib.store("ryven.current_selected_table", current_table_name);
+    row_offset = 0;
+    showView(.structure);
+    fetchSchemas();
+}
+
+fn newTable() void {
+    view = .structure;
+    Structure.createTable();
+}
+
 /// The rows wait for the rows tab: the table measures itself once they
 /// are in, and on the structure tab it is not there to measure.
 var rows_stale = false;
@@ -233,71 +228,9 @@ fn showView(v: View) void {
     }
 }
 
-var selected_schema: ?Schema = null;
 fn onSelectInsert(item: *Select(Insert).Item) void {
-    const sc = schemas orelse {
-        std.log.err("onSelectInsert: schemas not loaded", .{});
-        return;
-    };
-    // Reset the editor arena — frees all previous values, json editors, etc.
-    _ = editor_arena.reset(.retain_capacity);
-    const alloc = editor_arena.allocator();
-
-    // Re-init values with the freshly-reset arena
-    values = Vapor.Array(ColumnValue).init(alloc);
-
-    selected_schema = sc.get(current_table_name);
-
-    for (new_columns.items) |col| {
-        switch (col.type) {
-            .string => {
-                const string = alloc.create([]const u8) catch unreachable;
-                string.* = "";
-                values.append(ColumnValue{ .field = .{ .string = string } }) catch unreachable;
-            },
-            .uuid => {
-                const string = alloc.create([]const u8) catch unreachable;
-                string.* = "";
-                values.append(ColumnValue{ .field = .{ .string = string } }) catch unreachable;
-            },
-            .int => {
-                const int = alloc.create(i32) catch unreachable;
-                int.* = 0;
-                values.append(ColumnValue{ .field = .{ .number = int } }) catch unreachable;
-            },
-            .float => {
-                const float = alloc.create(f32) catch unreachable;
-                float.* = 0;
-                values.append(ColumnValue{ .field = .{ .float = float } }) catch unreachable;
-            },
-            .datetime => {
-                const date = alloc.create(Vapor.DateTime) catch unreachable;
-                date.* = Vapor.DateTime.now();
-                values.append(ColumnValue{ .field = .{ .date = date } }) catch unreachable;
-            },
-            .json => {
-                const editor = alloc.create(JsonEditor) catch unreachable;
-                editor.* = JsonEditor.init();
-                values.append(.{ .json = editor }) catch unreachable;
-            },
-            .jsonb => {
-                const editor = alloc.create(JsonEditor) catch unreachable;
-                editor.* = JsonEditor.init();
-                values.append(.{ .json = editor }) catch unreachable;
-            },
-            .interval => {
-                const interval = alloc.create(Opaque.Interval) catch unreachable;
-                interval.* = Opaque.Interval{ .months = 0, .days = 0, .microseconds = 0 };
-                values.append(.{ .interval = interval }) catch unreachable;
-            },
-            else => {
-                values.append(.{ .empty = {} }) catch unreachable;
-            },
-        }
-    }
-
     switch (item.value.type) {
-        .row => sheet.open(),
+        .row => openInsert(),
         .column => {
             showView(.structure);
             Structure.addColumn();
@@ -305,185 +238,10 @@ fn onSelectInsert(item: *Select(Insert).Item) void {
     }
 }
 
-fn toggleRowCol() void {
-    std.log.info("toggleRowCol", .{});
-}
 
-var json_editor: JsonEditor = undefined;
 
-fn AddRowEditor(_: *Sheet) void {
-    const sc = selected_schema orelse return;
-    Stack()
-        .width(.percent(100))
-        .height(.percent(100))
-        .layout(.top_left)
-        .padding(.all(12))
-        .spacing(32)
-        .children({
-        Stack()
-            .width(.percent(100))
-            .height(.expand)
-            .layout(.top_left)
-            .scroll(.scrollY())
-            .spacing(24)
-            .children({
-            for (new_columns.items, 0..) |col, i| {
-                const schema_val = sc.rows.items[i];
-                Stack()
-                    .width(.percent(100))
-                    .spacing(8)
-                    .layout(.left_center)
-                    .children({
-                    Row().spacing(8).children({
-                        if (schema_val.is_primary_key) Icon(.plugin).fontSize(16).end() else Vapor.Null();
-                        Text(col.name).font(16, 300, .palette(.text_color)).end();
-                        Text(@tagName(col.type)).font(16, 300, .palette(.tint)).end();
-                    });
-                    switch (col.type) {
-                        .string => {
-                            Field.create(.{
-                                .label = "string",
-                                .type = .string,
-                                .value = values.items[i].field,
-                                .placeholder = .{ .string = schema_val.default },
-                            })
-                                .Component(FieldComp);
-                        },
-                        .int => {
-                            Field.create(.{ .label = "int", .type = .number, .value = values.items[i].field })
-                                .Component(FieldComp);
-                        },
-                        .float => {
-                            Field.create(.{ .label = "float", .type = .float, .value = values.items[i].field })
-                                .Component(FieldComp);
-                        },
-                        .boolean => {
-                            Switch.render("row-bool-switch", toggleRowCol, .{});
-                        },
-                        .datetime => {
-                            Row()
-                                .pos(.relative)
-                                .width(.percent(100))
-                                .children({
-                                Row()
-                                    .layout(.left_center)
-                                    .width(.percent(100))
-                                    .children({
-                                    Field.create(.{
-                                        .label = "date",
-                                        .value = values.items[i].field,
-                                        .placeholder = .{ .string = "dd/mm/yyyy, --:--:--" },
-                                        .type = .date,
-                                    })
-                                        .Component(FieldComp);
-                                });
-                            });
-                        },
-                        .jsonb => {
-                            Row()
-                                .width(.percent(100))
-                                .height(.px(256))
-                                .children({
-                                values.items[i].json.render();
-                            });
-                        },
-                        .interval => {
-                            Row()
-                                .width(.percent(100))
-                                .height(.px(256))
-                                .children({
-                                values.items[i].interval.render(FieldComp);
-                            });
-                        },
-                        .uuid => {
-                            Field.create(.{
-                                .label = "uuid",
-                                .type = .string,
-                                .value = values.items[i].field,
-                                .placeholder = .{ .string = schema_val.default },
-                            })
-                                .Component(FieldComp);
-                        },
-                        else => {},
-                    }
-                });
-            }
-        });
-        Row()
-            .width(.percent(100))
-            .layout(.bottom_right)
-            .spacing(8)
-            .mb(32)
-            .children({
-            Button(submitNewRow, .{})
-                .background(.palette(.tint))
-                .textColor(.palette(.background))
-                .height(.px(36))
-                .layout(.center)
-                .pointer()
-                .spacing(8)
-                .items(.{
-                Text("Submit ⌘ + Enter")
-                    .fontSize(14),
-            });
-            Button(Sheet.close, .{&sheet})
-                .background(.palette(.text))
-                .textColor(.palette(.background))
-                .height(.px(36))
-                .layout(.center)
-                .pointer()
-                .spacing(8)
-                .items(.{
-                Text("Cancel")
-                    .fontSize(14),
-            });
-        });
-    });
-}
 
-fn submitNewRow() void {
-    if (new_columns.items.len == 0) return;
-    if (values.items.len != new_columns.items.len) {
-        std.log.err("submitNewRow: column/value count mismatch", .{});
-        return;
-    }
 
-    const allocator = Vapor.arena(.frame);
-
-    const sql = SqlInsert.buildInsertSql(
-        allocator,
-        current_table_name,
-        new_columns.items,
-        values.items,
-    ) orelse {
-        std.log.err("submitNewRow: no insertable columns", .{});
-        return;
-    };
-
-    std.log.info("INSERT SQL: {s}", .{sql});
-
-    fetch(backend.url("/sql_raw"), .{
-        .method = .POST,
-        .use_credentials = true,
-        .body = sql,
-    }).handle(handleInsertResponse, .{});
-
-    sheet.close();
-}
-
-fn handleInsertResponse(response: Vapor.Fetch.Result) void {
-    switch (response) {
-        .ok => {
-            std.log.info("Row inserted successfully", .{});
-            // Re-fetch the current table to show the new row
-            fetchTable(current_table_name);
-        },
-        .err => |resp| {
-            std.log.err("Insert failed: {s}", .{resp.body});
-            handleError(resp);
-        },
-    }
-}
 fn onSelectTable(_: *Opaque.StringSelect, item: *Opaque.StringSelect.Item) void {
     current_table_name = item.value; // ← NEW: remember which table
     Vapor.lib.store("ryven.current_selected_table", current_table_name);
@@ -549,6 +307,8 @@ pub const ErrResponse = struct {
     detail: ?[]const u8 = null,
 };
 var err_response: ?ErrResponse = null;
+/// The table read has no rows: its columns show, and a way to add one.
+var table_empty = false;
 
 var requesting: bool = false;
 
@@ -607,17 +367,15 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
                 .type = col.oid.columnType(),
             }) catch unreachable;
         }
-        // Not regenerated: the box below shows instead of the table, and a
+        // Not regenerated: `EmptyTable` shows instead of the table, and a
         // regenerated table measures itself on the next layout, reading an
         // element that is not drawn.
-        err_response = .{
-            .message = "No results found",
-            .code = "200",
-            .severity = "INFO",
-        };
+        err_response = null;
+        table_empty = true;
         return;
     } else {
         err_response = null;
+        table_empty = false;
     }
 
     for (result.rows, 0..) |row, row_idx| {
@@ -1136,6 +894,8 @@ pub fn render() void {
                         .size(.squarePx(42))
                         .end();
                 });
+            } else if (table_empty and err_response == null) {
+                EmptyTable();
             } else if (err_response) |err| {
                 Row()
                     .layout(.center)
@@ -1163,7 +923,6 @@ pub fn render() void {
             }
         }
     });
-    sheet.render();
     row_sheet.render();
 }
 
@@ -1194,8 +953,12 @@ const RowField = struct {
     original: ?[]const u8,
     draft: []const u8,
     is_null: bool,
+    /// The column's default, as Postgres writes it; empty for none.
+    default: []const u8 = "",
 
     fn changed(f: RowField) bool {
+        // A new row's column is given a value, or left to its default.
+        if (row_mode == .insert) return f.is_null or f.draft.len > 0;
         if (f.is_null) return f.original != null;
         const o = f.original orelse return true;
         return !std.mem.eql(u8, o, f.draft);
@@ -1206,6 +969,9 @@ const RowField = struct {
     }
 };
 
+/// Changing a row that is there, or making one.
+const RowMode = enum { edit, insert };
+var row_mode: RowMode = .edit;
 var row_table: []const u8 = "";
 var row_key: []sql_edit.Pair = &.{};
 var row_fields: []RowField = &.{};
@@ -1224,7 +990,35 @@ fn onCellOpen(value: *Value) void {
     }
 }
 
+/// The row editor, for a new row of the table shown: each column empty,
+/// for its default, until given a value or NULL.
+fn openInsert() void {
+    const sc = schemas orelse return;
+    const schema = sc.get(current_table_name) orelse return;
+    _ = row_arena.reset(.retain_capacity);
+    const arena = row_arena.allocator();
+    row_mode = .insert;
+    row_table = arena.dupe(u8, current_table_name) catch return;
+    row_key = &.{};
+    confirm_delete = false;
+    row_sending = false;
+    const fields = arena.alloc(RowField, schema.rows.items.len) catch return;
+    for (schema.rows.items, fields) |col, *f| f.* = .{
+        .column = col.name,
+        .data_type = col.type,
+        .primary = col.is_primary_key,
+        .nullable = col.nullable,
+        .original = null,
+        .draft = "",
+        .is_null = false,
+        .default = if (std.mem.eql(u8, col.default, "NULL")) "" else col.default,
+    };
+    row_fields = fields;
+    row_sheet.open();
+}
+
 fn openRow(row: *DynamicRow) void {
+    row_mode = .edit;
     const sc = schemas orelse return;
     const schema = sc.get(current_table_name) orelse return;
     _ = row_arena.reset(.retain_capacity);
@@ -1312,12 +1106,17 @@ fn changes(arena: std.mem.Allocator) []sql_edit.Pair {
     return set.items;
 }
 
-const RowWrite = enum { update, delete };
+const RowWrite = enum { update, delete, insert };
 
 fn saveRow() void {
     const arena = Vapor.arena(.frame);
     const set = changes(arena);
-    if (set.len == 0 or row_sending) return;
+    if (row_sending) return;
+    if (row_mode == .insert) {
+        const sql = sql_edit.insertCounted(arena, "public", row_table, set) catch return;
+        return sendRow(sql, .insert);
+    }
+    if (set.len == 0) return;
     const sql = sql_edit.updateCounted(arena, "public", row_table, set, row_key) catch return;
     sendRow(sql, .update);
 }
@@ -1353,7 +1152,11 @@ fn rowWritten(result: Vapor.Fetch.Result, write: RowWrite) void {
                 Toast.err(.{ .title = "Nothing changed", .description = "The row was changed or deleted since it was opened. Refresh the table." });
                 return;
             }
-            Toast.success(.{ .title = if (write == .update) "Saved" else "Deleted", .description = if (write == .update) "The row was changed" else "The row was deleted" });
+            Toast.success(switch (write) {
+                .update => .{ .title = "Saved", .description = "The row was changed" },
+                .delete => .{ .title = "Deleted", .description = "The row was deleted" },
+                .insert => .{ .title = "Inserted", .description = "The row was added" },
+            });
             row_sheet.close();
             fetchTable(current_table_name);
         },
@@ -1387,9 +1190,10 @@ fn RowEditor(_: *Sheet) void {
         Stack()
             .spacing(6)
             .children({
-            Text(Vapor.fmtln("Row in {s}", .{row_table})).font(18, 400, .palette(.text_color)).end();
-            Text(keyText()).fontFamily(mono).font(13, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            Text(Vapor.fmtln("{s} {s}", .{ if (row_mode == .insert) "New row in" else "Row in", row_table })).font(18, 400, .palette(.text_color)).end();
+            Text(if (row_mode == .insert) "A column left empty takes its default." else keyText()).fontFamily(mono).font(13, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
         });
+        if (row_mode == .insert) return RowFields();
         switch (row_read.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
             .failed => |f| Overview.Problem(f.message),
@@ -1421,8 +1225,11 @@ fn RowFields() void {
         .children({
         for (row_fields, 0..) |f, i| FieldEditor(f, i);
     });
-    if (set.len > 0) {
-        if (sql_edit.update(Vapor.arena(.frame), "public", row_table, set, row_key)) |sql|
+    if (set.len > 0 or row_mode == .insert) {
+        if (if (row_mode == .insert)
+            sql_edit.insert(Vapor.arena(.frame), "public", row_table, set)
+        else
+            sql_edit.update(Vapor.arena(.frame), "public", row_table, set, row_key)) |sql|
             Text(sql)
                 .fontFamily(mono)
                 .font(12, 400, .palette(.background))
@@ -1451,10 +1258,16 @@ fn RowFields() void {
         .spacing(8)
         .mb(24)
         .children({
-        RowButton(deleteRow, .{}, if (confirm_delete) "Delete? Press again" else "Delete row", .trash, .danger);
+        if (row_mode == .edit)
+            RowButton(deleteRow, .{}, if (confirm_delete) "Delete? Press again" else "Delete row", .trash, .danger)
+        else
+            Vapor.Box().end();
         Row().spacing(8).children({
             RowButton(closeRow, .{}, "Cancel", .x_circle, .plain);
-            RowButton(saveRow, .{}, if (row_sending) "Saving…" else if (set.len == 0) "No changes" else Vapor.fmtln("Save {d} change{s}", .{ set.len, if (set.len == 1) "" else "s" }), .check, if (set.len == 0) .plain else .solid);
+            if (row_mode == .insert)
+                RowButton(saveRow, .{}, if (row_sending) "Inserting…" else "Insert row", .check, .solid)
+            else
+                RowButton(saveRow, .{}, if (row_sending) "Saving…" else if (set.len == 0) "No changes" else Vapor.fmtln("Save {d} change{s}", .{ set.len, if (set.len == 1) "" else "s" }), .check, if (set.len == 0) .plain else .solid);
         });
     });
 }
@@ -1472,7 +1285,7 @@ fn FieldEditor(f: RowField, i: usize) void {
             Text(f.column).fontFamily(mono).font(14, 400, .palette(.text_color)).end();
             Text(f.data_type).font(12, 300, Theme.text_muted).end();
             if (f.primary) Text("primary key").font(11, 400, .palette(.tint)).end();
-            if (f.changed()) Text("changed").font(11, 400, .palette(.danger)).end();
+            if (f.changed()) Text(if (row_mode == .insert) "given" else "changed").font(11, 400, .palette(.danger)).end();
         });
         if (f.isBoolean()) {
             Row().spacing(8).children({
@@ -1492,7 +1305,7 @@ fn FieldEditor(f: RowField, i: usize) void {
                     .ariaLabel(f.column)
                     .attribute("spellcheck", "false")
                     .attribute("rows", if (f.draft.len > 60) "4" else "1")
-                    .attribute("placeholder", if (f.is_null) "NULL" else "")
+                    .attribute("placeholder", if (f.is_null) "NULL" else if (row_mode == .insert) (if (std.mem.eql(u8, f.default, "generated")) "generated" else if (f.default.len > 0) Vapor.fmtln("default: {s}", .{f.default}) else "") else "")
                     .width(.expand)
                     .padding(.xy(10, 8))
                     .fontFamily(mono)
@@ -1579,9 +1392,14 @@ fn ViewTabs() void {
                 });
             }
         });
-        if (view == .structure) {
-            Row()
-                .width(.percent(25))
+        Row()
+            .layout(.right_center)
+            .spacing(16)
+            .wrap(.wrap)
+            .children({
+            if (!Overview.read_only) RowButton(newTable, .{}, "New table", .plus, .plain);
+            if (view == .structure) Row()
+                .width(.px(320))
                 .responsive(.mobile, .{ .size = .w(.grow) })
                 .layout(.right_center)
                 .spacing(16)
@@ -1601,6 +1419,51 @@ fn ViewTabs() void {
                         .end();
                 });
             });
-        }
+        });
+    });
+}
+
+/// The row-insert sheet, as the Insert menu opens it.
+fn insertRow() void {
+    openInsert();
+}
+
+fn openStructure() void {
+    showView(.structure);
+}
+
+/// A table with no rows: its columns, and the ways to fill or change it.
+fn EmptyTable() void {
+    Stack()
+        .width(.percent(100))
+        .spacing(20)
+        .padding(.all(24))
+        .border(.thin(.palette(.border_color_light)))
+        .children({
+        Row()
+            .width(.percent(100))
+            .wrap(.wrap)
+            .spacing(8)
+            .children({
+            for (new_columns.items) |col| {
+                Row()
+                    .layout(.left_center)
+                    .spacing(6)
+                    .padding(.xy(10, 6))
+                    .border(.thin(.palette(.border_color_light)))
+                    .children({
+                    Text(col.name).fontFamily(mono).font(13, 400, .palette(.text_color)).end();
+                    Text(@tagName(col.type)).fontFamily(mono).font(12, 300, Theme.text_muted).end();
+                });
+            }
+        });
+        Text(Vapor.fmtln("No rows in {s} yet.", .{current_table_name})).font(15, 300, .palette(.text_color)).end();
+        Row()
+            .spacing(8)
+            .wrap(.wrap)
+            .children({
+            if (!Overview.read_only) RowButton(insertRow, .{}, "Insert a row", .plus, .solid);
+            RowButton(openStructure, .{}, "Its structure", .diagram_3, .plain);
+        });
     });
 }

@@ -27,7 +27,6 @@ const files = .{
     @import("routes/acorn/Sqleditorpage.zig"),
     @import("routes/acorn/sql_autocomplete.zig"),
     @import("routes/acorn/json_syntax_highlighter.zig"),
-    @import("routes/acorn/sql_insert.zig"),
     @import("routes/acorn/sql_syntax_highlighter.zig"),
     @import("routes/auth/callback/Page.zig"),
     @import("routes/auth/login/Page.zig"),

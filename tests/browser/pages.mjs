@@ -462,6 +462,41 @@ try {
   }
   for (const p of [...new Set(problems)]) fail(p);
 
+  // A new table from the structure tab's form: its CREATE TABLE shown
+  // first; then, empty, its columns and an Insert; a row inserted with
+  // its key and timestamp left to their defaults.
+  console.log("── /database, a new table and its first row");
+  problems.length = 0;
+  await sql("DROP TABLE IF EXISTS ryven_made");
+  try {
+    await send("Page.navigate", { url: site + "/database" });
+    await sleep(1500);
+    await pressButton("New table");
+    await waitFor(`!!document.querySelector('input[aria-label="Table name"]')`, "the new table form");
+    const typeIn = (selector, value) => evaluate(`(() => { const t = document.querySelector(${JSON.stringify(selector)}); t.value = ${JSON.stringify(value)}; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await typeIn('input[aria-label="Table name"]', "ryven_made");
+    await pressButton("Add a column");
+    await waitFor(`!!document.querySelector('input[aria-label="Column 3 name"]')`, "a third column");
+    await typeIn('input[aria-label="Column 3 name"]', "code");
+    await pressButton("Column 3 not null");
+    await expectText([`CREATE TABLE "public"."ryven_made" ( "id" bigint GENERATED ALWAYS AS IDENTITY, "created_at" timestamptz DEFAULT now() NOT NULL, "code" text NOT NULL, PRIMARY KEY ("id") );`]);
+    await pressButton("Run");
+    await expectText(["ryven_made was made"]);
+    await pressButton("rows");
+    await expectText(["No rows in ryven_made yet."]);
+    await pressButton("Insert a row");
+    await waitFor(`!!document.querySelector('textarea[aria-label="code"]')`, "the new row's fields");
+    await evaluate(`(() => { const t = document.querySelector('textarea[aria-label="code"]'); t.value = "GC-1"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await expectText([`INSERT INTO "public"."ryven_made" ("code") VALUES ('GC-1');`]);
+    await pressButton("Insert row");
+    await expectText(["The row was added"]);
+    const made = JSON.stringify((await sql("SELECT id, code, created_at IS NOT NULL FROM ryven_made")).rows);
+    if (made !== '[[1,"GC-1",true]]') fail(`the insert left ${made}`);
+  } finally {
+    await sql("DROP TABLE IF EXISTS ryven_made");
+  }
+  for (const p of [...new Set(problems)]) fail(p);
+
   // /database reads a table 1,000 rows at a time; past the first batch,
   // the next is a click away. It once showed the first 1,000 and no more.
   console.log("── /database, a table of 2,500 rows");

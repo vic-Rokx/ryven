@@ -20,9 +20,10 @@ const counted_statements =
 
 /// `GET /sql_schemas`: every column of every table, in order, and whether
 /// it is part of the table's primary key (the row editor finds a row by
-/// all of them).
+/// all of them). An identity column's default reads `generated`.
 pub const schemas = tag ++
-    \\SELECT c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default,
+    \\SELECT c.table_name, c.column_name, c.data_type, c.is_nullable,
+    \\  coalesce(c.column_default, CASE WHEN c.is_identity = 'YES' THEN 'generated' END) AS column_default,
     \\  EXISTS (
     \\    SELECT 1 FROM information_schema.table_constraints tc
     \\    JOIN information_schema.key_column_usage k
