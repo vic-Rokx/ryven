@@ -24,7 +24,7 @@ pub const serves_site = site.files.len > 0;
 /// The dashboard's pages. Each answers with the app's shell,
 /// `template.html`, and the app shows the page for the path. A page added
 /// to the frontend needs its route here too.
-pub const pages = [_][]const u8{ "/", "/queries", "/sessions", "/advisors", "/roles", "/database", "/sql_editor", "/errors", "/auth/login", "/auth/callback" };
+pub const pages = [_][]const u8{ "/", "/queries", "/sessions", "/advisors", "/roles", "/database", "/sql_editor", "/router", "/errors", "/auth/login", "/auth/callback" };
 
 pub const Config = struct {
     host: []const u8 = "127.0.0.1",
@@ -58,7 +58,7 @@ const Job = struct {
 /// One of the `/errors` routes: reverb-errors' tables, written by the app
 /// being watched.
 const ErrorsCall = struct {
-    what: enum { groups, frames, events, args, timeseries, set_status, delete_group, delete_resolved },
+    what: enum { groups, frames, events, args, request, timeseries, set_status, delete_group, delete_resolved },
     /// A group's id, from the path.
     id: [36]u8 = @splat(0),
     status: errors.read.Status = .unresolved,
@@ -136,6 +136,7 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.post("/sql_explain", postExplain, &.{});
     try server.get("/errors/groups", getErrorGroups, &.{});
     try server.get("/errors/groups/:id/frames", getErrorFrames, &.{});
+    try server.get("/errors/groups/:id/request", getErrorRequest, &.{});
     try server.get("/errors/groups/:id/events", getErrorEvents, &.{});
     try server.get("/errors/groups/:id/args", getErrorArgs, &.{});
     try server.get("/errors/timeseries", getErrorTimeseries, &.{});
@@ -406,6 +407,10 @@ fn getErrorGroups(ctx: *Context) !void {
     try deferErrors(ctx, .{ .what = .groups });
 }
 
+fn getErrorRequest(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .request });
+}
+
 fn getErrorFrames(ctx: *Context) !void {
     try deferErrors(ctx, .{ .what = .frames });
 }
@@ -488,6 +493,38 @@ fn runJob(job: Job) void {
     }
 }
 
+/// The request behind a group's latest report that had one, as a JSON
+/// object (`method`, `url`, `body`, `status_code`, `elapsed_ms`), or
+/// `null`: reverb-errors keeps those of a request, not its headers. The
+/// errors page shows it, replays it, and opens it in the API tester.
+fn latestRequest(conn: *pg.Conn, arena: Allocator, id: []const u8) ![]const u8 {
+    if (!isUuid(id)) return error.InvalidId;
+    var row = (conn.row(
+        \\SELECT coalesce((
+        \\  SELECT json_build_object('method', request_method, 'url', request_url, 'body', request_body,
+        \\    'status_code', request_status_code, 'elapsed_ms', request_elapsed_ms)::text
+        \\  FROM error_reports
+        \\  WHERE group_id = $1::uuid AND request_url IS NOT NULL
+        \\  ORDER BY timestamp DESC LIMIT 1
+        \\), 'null')
+    , .{id}) catch |err| {
+        // Before the app has recorded anything, there are no tables.
+        if (conn.err) |pg_err| if (std.mem.eql(u8, pg_err.code, "42P01")) return "null";
+        return err;
+    }) orelse return "null";
+    defer row.deinit() catch {};
+    return arena.dupe(u8, try row.get([]const u8, 0));
+}
+
+fn isUuid(id: []const u8) bool {
+    if (id.len != 36) return false;
+    for (id, 0..) |c, i| switch (i) {
+        8, 13, 18, 23 => if (c != '-') return false,
+        else => if (!std.ascii.isHex(c)) return false,
+    };
+    return true;
+}
+
 /// On a connection reset as for a query, so nothing an earlier query set
 /// (a `search_path`, say) changes what is read.
 fn runErrors(arena: Allocator, call: ErrorsCall) ![]const u8 {
@@ -503,6 +540,7 @@ fn runErrors(arena: Allocator, call: ErrorsCall) ![]const u8 {
         .frames => errors.read.frames(conn, arena, id),
         .events => errors.read.events(conn, arena, id),
         .args => errors.read.args(conn, arena, id),
+        .request => latestRequest(conn, arena, id),
         .timeseries => errors.read.timeseries(conn, arena),
         .set_status => {
             try errors.read.setStatus(conn, id, call.status);

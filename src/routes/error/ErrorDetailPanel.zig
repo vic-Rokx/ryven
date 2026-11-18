@@ -26,6 +26,10 @@ fn onReplay(err: *ErrorStore.ErrorEvent) void {
     ReplayStore.replayRequest(err);
 }
 
+fn onOpenInRouter(err: *ErrorStore.ErrorEvent) void {
+    ReplayStore.openInRouter(err);
+}
+
 fn onResolve(err: *ErrorStore.ErrorEvent) void {
     ErrorStore.resolveError(err);
 }
@@ -361,6 +365,24 @@ fn renderRequestTab(err: *ErrorStore.ErrorEvent) void {
                         .fontSize(13)
                         .textColor(.palette(.background))
                         .end();
+                });
+            });
+
+            // The request, in the API tester, to change and send.
+            Button(onOpenInRouter, .{err})
+                .ariaLabel("Open in API Tester")
+                .padding(.xy(12, 6))
+                .pointer()
+                .background(.transparent)
+                .border(.thin(.palette(.text_color)))
+                .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
+                .children({
+                Box()
+                    .layout(.left_center)
+                    .spacing(6)
+                    .children({
+                    Icon(.send).font(14, 300, null).end();
+                    Text("Open in API Tester").font(13, 400, null).end();
                 });
             });
         });

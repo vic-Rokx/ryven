@@ -9,6 +9,7 @@ const Stack = Vapor.Stack;
 const Icon = Vapor.Icon;
 const Button = Vapor.Button;
 const toggleTheme = @import("theme").toggleTheme;
+const Router = @import("../router/Router.zig");
 const font_family: []const u8 = "Barlow";
 
 const NavItem = enum {
@@ -20,6 +21,7 @@ const NavItem = enum {
     errors,
     database,
     sql_editor,
+    router,
 
     pub fn label(self: NavItem) []const u8 {
         return switch (self) {
@@ -31,6 +33,7 @@ const NavItem = enum {
             .errors => "Errors",
             .database => "Database",
             .sql_editor => "Sql Editor",
+            .router => "API Tester",
         };
     }
 
@@ -44,6 +47,7 @@ const NavItem = enum {
             .errors => "/errors",
             .database => "/database",
             .sql_editor => "/sql_editor",
+            .router => "/router",
         };
     }
 
@@ -57,6 +61,7 @@ const NavItem = enum {
             .errors => .bug,
             .database => .database,
             .sql_editor => .braces,
+            .router => .send,
         };
     }
 
@@ -487,6 +492,22 @@ pub fn renderHeader() void {
                     .font(18, 700, .palette(.text_color))
                     .end();
             });
+            // The API tester's two layouts: one request, or several.
+            if (selected_nav == .router) {
+                Button(Router.toggleView, .{})
+                    .ariaLabel(if (Router.view == .global) "Switch to the multi view" else "Switch to the global view")
+                    .background(.palette(.background))
+                    .width(.px(40))
+                    .height(.px(40))
+                    .layout(.center)
+                    .pointer()
+                    .children({
+                    Icon(if (Router.view == .global) .global else .router)
+                        .inheritHover(&.{.text_color})
+                        .font(18, 700, .palette(.text_color))
+                        .end();
+                });
+            }
         });
     });
 }

@@ -55,12 +55,12 @@ fn isClosingChar(c: u8) bool {
     return false;
 }
 
+/// `text` starts empty, not in `buffer`: the editor is returned by value,
+/// and a slice into its own buffer would point into the copy left behind.
 pub fn init() JsonEditor {
-    var editor = JsonEditor{
+    return JsonEditor{
         .highlighter = JSONHighlighter.init(Vapor.arena(.persist)),
     };
-    editor.text = std.fmt.bufPrint(&editor.buffer, "{s}", .{editor.text}) catch unreachable;
-    return editor;
 }
 
 pub fn throttle(delay: i64) bool {
@@ -70,9 +70,16 @@ pub fn throttle(delay: i64) bool {
     return false;
 }
 
+/// Every keystroke's text is kept, in the editor's own buffer when it fits,
+/// highlighted, and the height fitted while the editor is surely on the
+/// page. Keystrokes were once dropped (at most one every 60 ms), so a
+/// request could go out with the text before the last of them.
 fn onChange(self: *JsonEditor, evt: *Vapor.Event) void {
-    if (throttle(60)) return;
-    self.text = evt.text();
+    const typed = evt.text();
+    self.text = if (typed.len <= self.buffer.len)
+        std.fmt.bufPrint(&self.buffer, "{s}", .{typed}) catch typed
+    else
+        Vapor.persist.dupe(typed);
     self.recompile();
     Vapor.onLayout(updateHeight, .{self});
     if (self.on_change) |callback| callback(evt);

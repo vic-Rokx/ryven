@@ -66,35 +66,11 @@ pub const Severity = enum {
     }
 };
 
-/// The HTTP method of a reported request.
-pub const Method = enum {
-    GET,
-    POST,
-    PUT,
-    DELETE,
-    PATCH,
-
-    pub fn label(self: Method) []const u8 {
-        return @tagName(self);
-    }
-
-    pub fn color(self: Method) Vapor.Types.Color {
-        return switch (self) {
-            .GET => .hex("#16F3B8"),
-            .POST => .hex("#186DF9"),
-            .PUT => .hex("#FB6C19"),
-            .DELETE => .hex("#F41F1F"),
-            .PATCH => .hex("#7D22F4"),
-        };
-    }
-};
-
-/// A header of a reported request.
-pub const Header = struct {
-    key: []const u8 = "",
-    value: []const u8 = "",
-    enabled: bool = true,
-};
+const RequestStore = @import("../router/RequestStore.zig");
+/// A reported request's method and headers, as the API tester has them, so
+/// a request opens there as it was.
+pub const Method = RequestStore.Method;
+pub const Header = RequestStore.Header;
 
 pub const StackFrame = struct {
     file: []const u8 = "",
@@ -154,6 +130,7 @@ pub const ErrorEvent = struct {
     trace_events: []const TraceEvent = &.{},
     frames_loaded: bool = false,
     events_loaded: bool = false,
+    request_loaded: bool = false,
 
     // Request context (the fetch call that triggered the error)
     request: ?RequestSnapshot = null,
@@ -448,6 +425,44 @@ pub fn fetchGroupDetail(err: *ErrorEvent) void {
         fetch(backend.url(events_url), .{ .method = .GET, .use_credentials = true })
             .handle(handleEventsResponse, .{});
     }
+
+    if (!err.request_loaded) {
+        fetch(backend.url(Vapor.fmtArena("/errors/groups/{s}/request", .{err.id}, .frame)), .{ .method = .GET, .use_credentials = true })
+            .handle(handleRequestResponse, .{err.id});
+    }
+}
+
+/// The request behind the group's latest report that had one, or `null`:
+/// its method, URL, body, status and time (reverb-errors keeps no headers).
+/// For the request tab, its replay, and the API tester.
+fn handleRequestResponse(response: Vapor.Fetch.Result, group_id: []const u8) void {
+    const body = switch (response) {
+        .ok => |resp| resp.body,
+        .err => |resp| {
+            std.log.err("Failed to fetch the request: {s}", .{resp.body});
+            return;
+        },
+    };
+    const err = for (error_groups.items) |*g| {
+        if (std.mem.eql(u8, g.id, group_id)) break g;
+    } else return;
+    err.request_loaded = true;
+    const Json = struct {
+        method: []const u8 = "GET",
+        url: []const u8 = "",
+        body: ?[]const u8 = null,
+        status_code: ?u32 = null,
+        elapsed_ms: ?i64 = null,
+    };
+    const parsed = std.json.parseFromSliceLeaky(?Json, alloc, body, .{ .ignore_unknown_fields = true }) catch return;
+    const req = parsed orelse return;
+    err.request = .{
+        .method = std.meta.stringToEnum(Method, req.method) orelse .GET,
+        .url = alloc.dupe(u8, req.url) catch return,
+        .body = if (req.body) |b| alloc.dupe(u8, b) catch return else "",
+        .status_code = req.status_code,
+        .elapsed_ms = req.elapsed_ms,
+    };
 }
 
 fn handleFramesResponse(response: Vapor.Fetch.Result) void {

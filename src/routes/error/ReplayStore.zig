@@ -1,6 +1,8 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const ErrorStore = @import("ErrorStore.zig");
+const Router = @import("../router/Router.zig");
+const RequestStore = @import("../router/RequestStore.zig");
 const Opaque = @import("opaque-ui");
 const Toast = Opaque.Toast;
 
@@ -256,3 +258,40 @@ pub fn reset() void {
     error_message = null;
     current_error = null;
 }
+
+// ── Open in the API tester ──────────────────────────────────────────
+
+pub var serialized_error: ?SerRequest = null;
+
+pub const SerRequest = struct {
+    method: []const u8,
+    url: []const u8,
+    body: []const u8,
+    headers: []const RequestStore.Header = &.{},
+    error_id: []const u8,
+    error_title: []const u8,
+};
+
+/// The API tester, with this error's request in it to change and send.
+pub fn openInRouter(err: *ErrorStore.ErrorEvent) void {
+    const req = err.request orelse return;
+    const key = "ryven.error_to_router";
+
+    var writer = std.Io.Writer.fixed(&serialize_buf);
+    defer writer.flush() catch unreachable;
+    serialized_error = SerRequest{
+        .method = req.method.label(),
+        .url = req.url,
+        .body = req.body,
+        .headers = req.headers,
+        .error_id = err.id,
+        .error_title = err.title,
+    };
+    std.json.Stringify.value(serialized_error.?, .{}, &writer) catch unreachable;
+    Vapor.lib.store(key, writer.buffer[0..writer.end]);
+
+    Router.openErrorRequest(serialized_error);
+    Vapor.navigate("/router");
+}
+
+var serialize_buf: [16384]u8 = undefined;

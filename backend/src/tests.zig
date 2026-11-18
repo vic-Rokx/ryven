@@ -670,6 +670,7 @@ fn seedErrors(db: TestDb) ![36]u8 {
         .events = &.{.{ .timestamp = 1_771_446_261_000_000, .event_type = "click", .element_id = "save" }},
         .timestamp = 1_771_446_261_500_000,
         .route = "/drafts",
+        .request_context = .{ .method = "POST", .url = "/api/drafts/7", .status_code = 500, .body = "{\"title\":\"x\"}", .elapsed_ms = 41 },
     });
     _ = try errors.record(db.pool, arena.allocator(), .{
         .wasmError = .{ .type = "TypeError", .message = "x is not a function" },
@@ -731,6 +732,25 @@ test "the /errors routes read reverb-errors' tables" {
         defer bad.deinit();
         try bad.expectStatus("400");
     }
+}
+
+test "an error group's request comes back as it was reported, or null" {
+    const db = try TestDb.open();
+    defer db.close();
+    const id = try seedErrors(db);
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    var buf: [128]u8 = undefined;
+    const with = try h.get(groupPath(&buf, &id, "/request"), from_frontend);
+    defer with.deinit();
+    try with.expectStatus("200");
+    try bodyHas(with, "\"method\" : \"POST\"");
+    try bodyHas(with, "\"url\" : \"/api/drafts/7\"");
+    try bodyHas(with, "\"status_code\" : 500");
+    const bad = try h.get("/errors/groups/not-a-uuid-not-a-uuid-not-a-uuid-xxxx/request", from_frontend);
+    defer bad.deinit();
+    try bad.expectStatus("400");
 }
 
 test "the /errors routes resolve, ignore and delete groups" {

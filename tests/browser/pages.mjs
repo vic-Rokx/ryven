@@ -211,6 +211,8 @@ const pages = [
   // pg_stat_statements.
   ["/queries", ["Queries", "pg_stat_statements is not installed"]],
   ["/sessions", ["Sessions", "[busy", "[all"]],
+  // A quick HTTP client for the app being built.
+  ["/router", ["Requests", "Send", "Send a request to see the response"]],
   // Each role and what it may do, from GET /stats/roles; the test
   // database's own is a superuser, so the read-only role is offered.
   ["/roles", ["Roles", "the dashboard", "SUPERUSER", "CREATE ROLE ryven_reader"]],
@@ -227,6 +229,13 @@ const pages = [
 
 // Clicks the innermost visible element whose whole text is `text`,
 // waiting up to two seconds for it to render.
+// The table of rows is on screen with a width, not only in the page's
+// text: it was once drawn 0 px wide, its rows in the DOM and unseen.
+const tableShown = async (what) => {
+  const width = await evaluate(`Math.round(document.querySelector('[role="grid"]')?.getBoundingClientRect().width ?? 0)`);
+  if (width < 200) fail(`${what}: the table is ${width}px wide`);
+};
+
 // A real double-click, where `text` is shown.
 const doubleClick = async (text) => {
   const at = await evaluate(`(() => {
@@ -379,6 +388,7 @@ try {
     await send("Page.navigate", { url: site + "/database" });
     await sleep(1500);
     await expectText(wanted);
+    await tableShown(`/database, remembering ${remembered}`);
     const text = await pageText();
     if (text.includes("does not exist")) fail(`/database queried a missing table: ${text.slice(0, 300)}`);
     for (const p of [...new Set(problems)]) fail(p);
@@ -458,6 +468,7 @@ try {
     if ((await columns()) !== '[["id,name"]]') fail(`dropping the column left ${await columns()}`);
     await pressButton("rows");
     await sleep(1000);
+    await tableShown("the rows tab, back from the structure tab");
     const headers = await pageText();
     if (headers.split("name string").length !== 2) fail(`the rows tab shows its columns more than once: ${headers.slice(0, 200)}`);
   } finally {
@@ -493,6 +504,8 @@ try {
     await expectText([`INSERT INTO "public"."ryven_made" ("code") VALUES ('GC-1');`]);
     await pressButton("Insert row");
     await expectText(["The row was added"]);
+    await sleep(1000);
+    await tableShown("a new table's first row");
     const made = JSON.stringify((await sql("SELECT id, code, created_at IS NOT NULL FROM ryven_made")).rows);
     if (made !== '[[1,"GC-1",true]]') fail(`the insert left ${made}`);
   } finally {
@@ -522,6 +535,66 @@ try {
   }
   for (const p of [...new Set(problems)]) fail(p);
 
+  // The API tester sends a GET and a POST with a body and a header turned
+  // on, and shows each answer. The body once went out as NUL bytes, the
+  // headers not at all, and an answer without readable headers showed
+  // nothing.
+  console.log("── /router, a GET and a POST");
+  problems.length = 0;
+  {
+    await send("Page.navigate", { url: site + "/router" });
+    await sleep(1500);
+    const typeInto = (selector, value) => evaluate(`(() => { const t = ${selector}; t.focus(); t.value = ${JSON.stringify(value)}; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    const urlField = `[...document.querySelectorAll("input")].find((i) => i.placeholder.startsWith("http"))`;
+    await typeInto(urlField, `${api}/stats/connection`);
+    await click("Send");
+    await expectText(['"read_only"', "200"]);
+    // POST: pick it, then a body and a header.
+    await evaluate(`(() => { const all = [...document.querySelectorAll("button")].filter((b) => b.getClientRects().length && b.innerText.trim() === "GET" && b.getBoundingClientRect().y < 220); all[all.length - 1].click(); })()`);
+    await sleep(500);
+    await evaluate(`(() => { const all = [...document.querySelectorAll("button, div, span, p")].filter((e) => e.getClientRects().length && e.innerText.trim() === "POST" && e.getBoundingClientRect().y > 160); all[all.length - 1].click(); })()`);
+    await sleep(500);
+    await typeInto(urlField, `${api}/sql_raw`);
+    await typeInto(`document.querySelector('textarea[aria-label="JSON"]')`, "SELECT current_setting('application_name') <> '' AS answered, 41 + 1 AS answer");
+    // The editor fits its height on the next layout; a tab switched within
+    // two frames leaves it measuring an element that is gone (vapor reads
+    // its scrollHeight unchecked). A person takes longer.
+    await sleep(300);
+    await click("{headers}");
+    await click("Add Header");
+    await waitFor(`!!document.querySelector('input[aria-label="Header 1 name"]')`, "a header's fields");
+    await typeInto(`document.querySelector('input[aria-label="Header 1 name"]')`, "X-Ryven-Test");
+    await typeInto(`document.querySelector('input[aria-label="Header 1 value"]')`, "on");
+    const sent = [];
+    const watch = (e) => { const m = JSON.parse(e.data); if (m.method === "Network.requestWillBeSent" && m.params.request.url.endsWith("/sql_raw")) sent.push(m.params.request); };
+    ws.addEventListener("message", watch);
+    await send("Network.enable");
+    await click("Send");
+    await expectText(['"answer"', "[[true,42]]"]);
+    ws.removeEventListener("message", watch);
+    const post = sent.find((r) => r.method === "POST");
+    if (!post) fail("the POST was not sent");
+    else {
+      if (!/41 \+ 1/.test(post.postData ?? "")) fail(`the POST's body was ${JSON.stringify(post.postData)}`);
+      if (post.headers["X-Ryven-Test"] !== "on") fail(`the POST's headers were ${JSON.stringify(post.headers)}`);
+    }
+  }
+  for (const p of [...new Set(problems)]) fail(p);
+
+  // A reported request opens in the API tester from its error, to change
+  // and send again.
+  console.log("── /errors, a request opened in the API tester");
+  problems.length = 0;
+  await send("Page.navigate", { url: site + "/errors" });
+  await sleep(1500);
+  await click("TypeError in exporter.download");
+  await click("{request}");
+  await expectText(["/api/reports/export.csv"]);
+  await click("Open in API Tester");
+  await waitFor(`location.pathname === "/router"`, "Open in API Tester did not open /router");
+  await waitFor(`[...document.querySelectorAll("input")].some((i) => i.value === "/api/reports/export.csv")`, "the API tester did not get the request's URL");
+  for (const p of [...new Set(problems)]) fail(p);
+
   // The error dashboard shows a group's callback arguments, and resolves it.
   console.log("── /errors, a group");
   problems.length = 0;
@@ -546,7 +619,7 @@ try {
   await send("Page.navigate", { url: site + "/database" });
   await sleep(1500);
   const items = await evaluate(`[...${rail}.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent.trim(), b.getAttribute("aria-current")].join(":")).join(" ")`);
-  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Roles:false Errors:false Database:page Sql Editor:false";
+  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Roles:false Errors:false Database:page Sql Editor:false API Tester:false";
   if (items !== wantItems) fail(`the rail's items: ${items}`);
   for (let i = 0; i < 6; i++) await press("Tab", "Tab", 9);
   const focused = await evaluate(`[document.activeElement.getAttribute("aria-label"), getComputedStyle(document.activeElement).outlineStyle].join(" ")`);
