@@ -147,7 +147,7 @@ fn Findings(a: Answer) void {
 
     Stack()
         .width(.percent(100))
-        .spacing(16)
+        .spacing(28)
         .children({
         for (a.rows) |row| {
             if (shown != .all and levelOf(a, row) != shown) continue;
@@ -156,14 +156,15 @@ fn Findings(a: Answer) void {
     });
 }
 
+/// A finding, open under a rule, as the Overview's sections are: red
+/// when it is critical.
 fn Finding(a: Answer, row: []const std.json.Value) void {
     const fix = text(a.get(row, "fix"));
     Stack()
         .width(.percent(100))
-        .padding(.all(20))
-        .responsive(.mobile, .{ .padding = .all(14) })
+        .padding(.{ .top = 16 })
         .spacing(12)
-        .border(.thin(.palette(.border_color_light)))
+        .border(.sharp(.{ .top = 1 }, if (levelOf(a, row) == .critical) .palette(.danger) else .palette(.border_color_light)))
         .children({
         Row()
             .layout(.left_center)
@@ -171,7 +172,7 @@ fn Finding(a: Answer, row: []const std.json.Value) void {
             .spacing(12)
             .children({
             LevelTag(levelOf(a, row));
-            Text(text(a.get(row, "title"))).font(17, 500, .palette(.text_color)).end();
+            Text(text(a.get(row, "title"))).font(18, 300, .palette(.text_color)).end();
             Text(text(a.get(row, "object")))
                 .fontFamily(mono)
                 .font(13, 300, Theme.text_muted)
@@ -203,7 +204,7 @@ fn LevelTag(level: Level) void {
         })
         .padding(.xy(8, 3))
         .background(fill)
-        .border(.thin(if (level == .info) .palette(.text_color) else fill))
+        .border(.thin(if (level == .info) .palette(.border_color_light) else fill))
         .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em;", .{})
         .end();
 }
