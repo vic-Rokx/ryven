@@ -14,11 +14,14 @@ const Toast = Opaque.Toast;
 const ErrorStore = @import("ErrorStore.zig");
 const ReplayStore = @import("ReplayStore.zig");
 const Theme = @import("../acorn/Overview.zig").Theme;
+const mono = "IBM Plex Mono,monospace";
 
 // ── State ────────────────────────────────────────────────────────────
 
 var detail_tab: usize = 0;
-var stack_show_all: bool = false;
+/// The stack's filter: your code alone, or every frame.
+var stack_filter: StackFilter = .yours;
+const StackFilter = enum { yours, all };
 
 // ── Actions ─────────────────────────────────────────────────────────
 
@@ -46,8 +49,15 @@ fn onDelete(err: *ErrorStore.ErrorEvent) void {
     ErrorStore.deleteError(err);
 }
 
-fn toggleStackAll() void {
-    stack_show_all = !stack_show_all;
+fn showFrames(filter: StackFilter) void {
+    stack_filter = filter;
+}
+
+/// Puts a frame's place on the clipboard, for an editor's go-to-file.
+fn copyPlace(frame: *const ErrorStore.StackFrame) void {
+    const at = place(frame.*);
+    Vapor.Clipboard.copy(at);
+    Toast.success(.{ .title = "Copied", .description = at });
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -145,178 +155,170 @@ fn TagBadge(tag: []const u8) void {
 
 // ── Stack Trace Tab ─────────────────────────────────────────────────
 
-var stack_view: StackView = .stack;
-
-const StackView = enum {
-    tree,
-    stack,
-
-    pub fn label(self: StackView) []const u8 {
-        return switch (self) {
-            .tree => "Tree",
-            .stack => "Stack",
-        };
+/// "src/routes/drafts/Page.zig:118", with the column when there is one;
+/// "wasm function 412 at 0x1a3f" for a frame with no file.
+fn place(frame: ErrorStore.StackFrame) []const u8 {
+    if (frame.file.len > 0) {
+        if (frame.column > 0) return Vapor.fmtln("{s}:{d}:{d}", .{ frame.file, frame.line, frame.column });
+        if (frame.line > 0) return Vapor.fmtln("{s}:{d}", .{ frame.file, frame.line });
+        return frame.file;
     }
-
-    pub fn toggle(self: *StackView) void {
-        switch (self.*) {
-            .tree => self.* = .stack,
-            .stack => self.* = .tree,
-        }
+    if (frame.wasm_function_index) |index| {
+        if (frame.wasm_offset.len > 0) return Vapor.fmtln("wasm function {d} at {s}", .{ index, frame.wasm_offset });
+        return Vapor.fmtln("wasm function {d}", .{index});
     }
-};
+    return "somewhere unknown";
+}
 
+/// Where it crashed, and how it got there: the crash on top, each frame
+/// beneath what it was called by. Your code alone at first; a run of
+/// library frames left out shows as one line, to show them.
 fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
+    var yours: usize = 0;
+    for (err.stack_frames) |frame| {
+        if (frame.is_app_code) yours += 1;
+    }
+    const total = err.stack_frames.len;
     Stack()
         .width(.percent(100))
-        .spacing(2)
-        .padding(.all(12))
+        .spacing(16)
+        .padding(.all(16))
         .children({
-
-        // Toggle app-only vs all
         Box()
             .width(.percent(100))
             .layout(.x_between_center)
-            .padding(.xy(0, 8))
+            .wrap(.wrap)
+            .spacing(12)
             .children({
-            Text("Stack Trace")
-                .font(14, 400, .palette(.text_color))
-                .end();
+            Stack()
+                .spacing(4)
+                .children({
+                Text("Stack").font(18, 300, .palette(.text_color)).end();
+                Text(if (total == 0)
+                    "No stack came with this report."
+                else
+                    Vapor.fmtln("{d} frame{s}, {d} in your code. Press one to copy its place.", .{ total, if (total == 1) "" else "s", yours }))
+                    .font(13, 300, Theme.text_muted)
+                    .end();
+            });
             Box()
                 .layout(.right_center)
-                .spacing(8)
+                .spacing(16)
                 .children({
-                Vapor.Button(toggleStackAll, .{})
-                    .padding(.xy(8, 4))
-                    .pointer()
-                    .border(.thin(.palette(.border_color_light)))
-                    .textColor(.palette(.text_color))
-                    .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
-                    .children({
-                    Text(if (stack_show_all) "App Only" else "Show All")
-                        .font(11, 300, null)
-                        .end();
-                });
-                Vapor.Button(StackView.toggle, .{&stack_view})
-                    .padding(.xy(8, 4))
-                    .pointer()
-                    .border(.thin(.palette(.border_color_light)))
-                    .textColor(.palette(.text_color))
-                    .hover(.{ .background = .palette(.tint), .text_color = .palette(.background) })
-                    .children({
-                    Text(stack_view.label())
-                        .font(11, 300, null)
-                        .end();
-                });
+                StackChoice(.yours, Vapor.fmtln("[yours {d}]", .{yours}));
+                StackChoice(.all, Vapor.fmtln("[all {d}]", .{total}));
             });
         });
-
-        if (stack_view == .stack) {
+        if (!err.frames_loaded) {
+            Text("Loading…").font(14, 300, Theme.text_secondary).end();
+        } else if (total > 0) {
             Stack()
                 .width(.percent(100))
-                .spacing(12)
+                .border(.sharp(.{ .top = 1 }, .palette(.text_color)))
                 .children({
-
-                // Frames
-                for (err.stack_frames) |frame| {
-                    if (!stack_show_all and !frame.is_app_code) continue;
-                    Box()
-                        .width(.percent(100))
-                        // On a phone the file goes under the function.
-                        .responsive(.mobile, .{ .direction = .column })
-                        .border(.sharp(.all(1), .palette(.text_color)))
-                        .shadow(.card(.palette(.text_color)))
-                        .padding(.all(10))
-                        .spacing(4)
-                        .children({
-
-                        // Function name
-                        Box()
-                            .width(.expand)
-                            .layout(.left_center)
-                            .spacing(6)
-                            .children({
-                            if (!frame.is_app_code) {
-                                Box()
-                                    .padding(.xy(4, 1))
-                                    .background(.palette(.border_color_light))
-                                    .radius(.all(2))
-                                    .children({
-                                    Text("lib")
-                                        .font(9, 300, .palette(.text_color))
-                                        .end();
-                                });
-                            }
-                            Text(frame.function)
-                                .font(13, 400, .palette(.text_color))
-                                .fontFamily("IBM Plex Mono,monospace")
-                                .end();
-                        });
-
-                        // File + line
-                        TextFmt("{s}:{d}:{d}", .{ frame.file, frame.line, frame.column })
-                            .font(13, 400, .palette(.text_color))
-                            .fontFamily("IBM Plex Mono,monospace")
-                            .inlineStyle("overflow-wrap: anywhere;", .{})
-                            .end();
-                    });
+                var hidden: usize = 0;
+                for (err.stack_frames, 0..) |*frame, i| {
+                    if (stack_filter == .yours and !frame.is_app_code) {
+                        hidden += 1;
+                        continue;
+                    }
+                    if (hidden > 0) LibraryGap(hidden);
+                    hidden = 0;
+                    FrameRow(frame, i);
                 }
-            });
-        } else {
-            Box()
-                .width(.percent(100))
-                .layer(.dot(0.5, 12, .transparentize(.palette(.border_color), 0.3)))
-                .border(.thin(.palette(.border_color_light)))
-                .layout(.center)
-                .pos(.relative)
-                .children({
-                Box()
-                    .width(.percent(100))
-                    .scroll(.scrollX())
-                    .layout(.center)
-                    .children({
-                    ErrorStore.st.render();
-                });
-                if (ErrorStore.st.selectedNode()) |selected_node| {
-                    Stack()
-                        .pos(.tr(.px(0), .px(0), .absolute))
-                        .width(.percent(20))
-                        .height(.percent(100))
-                        .padding(.all(12))
-                        .spacing(12)
-                        .background(.palette(.background))
-                        .border(.left(1, .palette(.border_color_light)))
-                        .children({
-                        // if (ErrorStore.st.selectedNode()) |selected_node| {
-                        Text(selected_node.name).fontSize(16).end();
-                        TextFmt("Moduler: {?s}", .{selected_node.module}).fontSize(12).end();
-                        TextFmt("{?s}:{?d}", .{ selected_node.file, selected_node.line }).fontSize(12).end();
-                        // } else {
-                        //     // for (ErrorStore.st.root.?.children) |child| {
-                        //     //     renderStack(child);
-                        //     // }
-                        // }
-                    });
-                }
+                if (hidden > 0) LibraryGap(hidden);
             });
         }
     });
 }
 
-fn renderStack(node: Opaque.StackNode) void {
-    if (ErrorStore.st.hovered_node) |hovered| {
-        if (std.mem.eql(u8, hovered.name, node.name)) {
-            Text(node.name).font(13, 400, .palette(.tint)).end();
-        } else {
-            Text(node.name).font(13, 400, .palette(.text_color)).end();
-        }
-    } else {
-        Text(node.name).font(13, 400, .palette(.text_color)).end();
-    }
+fn StackChoice(filter: StackFilter, label: []const u8) void {
+    Vapor.Button(showFrames, .{filter})
+        .ariaLabel(Vapor.fmtln("Show {s} frames", .{@tagName(filter)}))
+        .attribute("aria-pressed", if (stack_filter == filter) "true" else "false")
+        .pointer()
+        .background(.transparent)
+        .padding(.all(0))
+        .children({
+        Text(label)
+            .fontFamily(mono)
+            .font(15, 300, if (stack_filter == filter) .palette(.text_color) else Theme.text_secondary)
+            .end();
+    });
+}
 
-    for (node.children) |child| {
-        renderStack(child);
-    }
+/// A frame: its number, its function, and its place, the file's name
+/// plain and its folder faint. The crash site, frame 0, under a red bar.
+fn FrameRow(frame: *const ErrorStore.StackFrame, index: usize) void {
+    const at = place(frame.*);
+    const cut = if (frame.file.len > 0) (std.mem.lastIndexOfScalar(u8, at, '/') orelse 0) else 0;
+    const folder = if (cut > 0) at[0 .. cut + 1] else "";
+    const crashed = index == 0;
+    Vapor.Button(copyPlace, .{frame})
+        .ariaLabel(Vapor.fmtln("Copy {s}", .{at}))
+        .width(.percent(100))
+        .layout(.left_center)
+        .wrap(.wrap)
+        .spacing(12)
+        .padding(.{ .top = 10, .bottom = 10, .right = 8 })
+        .pointer()
+        .background(.transparent)
+        .hoverBackground(.palette(.highlight_color))
+        .border(.bottom(1, .palette(.border_color_light)))
+        .children({
+        Box()
+            .width(.px(2))
+            .height(.px(18))
+            .background(if (crashed) .palette(.danger) else .transparent)
+            .end();
+        Text(Vapor.fmtln("{d}", .{index}))
+            .fontFamily(mono)
+            .font(12, 300, Theme.text_muted)
+            .inlineStyle("width: 1.5em; flex-shrink: 0;", .{})
+            .end();
+        Text(if (frame.function.len > 0) frame.function else "(anonymous)")
+            .fontFamily(mono)
+            .font(13, if (crashed) 500 else 300, if (frame.is_app_code) .palette(.text_color) else Theme.text_muted)
+            .inlineStyle("overflow-wrap: anywhere;", .{})
+            .end();
+        if (crashed) Text("crashed here").font(12, 300, .palette(.danger)).end();
+        if (!frame.is_app_code) Text("library").font(12, 300, Theme.text_muted).end();
+        Box()
+            .layout(.right_center)
+            .inlineStyle("flex: 1 1 auto; min-width: 0; text-align: right;", .{})
+            .children({
+            Text(folder)
+                .fontFamily(mono)
+                .font(12, 300, Theme.text_muted)
+                .inlineStyle("overflow-wrap: anywhere;", .{})
+                .end();
+            Text(at[folder.len..])
+                .fontFamily(mono)
+                .font(12, 400, if (frame.is_app_code) .palette(.text_color) else Theme.text_muted)
+                .inlineStyle("white-space: nowrap;", .{})
+                .end();
+        });
+    });
+}
+
+/// A run of library frames left out, a press from shown.
+fn LibraryGap(count: usize) void {
+    Vapor.Button(showFrames, .{StackFilter.all})
+        .ariaLabel("Show all frames")
+        .width(.percent(100))
+        .layout(.x_between_center)
+        .padding(.{ .top = 10, .bottom = 10, .left = 14, .right = 8 })
+        .pointer()
+        .background(.transparent)
+        .hoverBackground(.palette(.highlight_color))
+        .border(.bottom(1, .palette(.border_color_light)))
+        .children({
+        Text(Vapor.fmtln("⋯  {d} library frame{s}", .{ count, if (count == 1) "" else "s" }))
+            .fontFamily(mono)
+            .font(12, 300, Theme.text_muted)
+            .end();
+        Text("show").font(12, 300, .palette(.text_color)).end();
+    });
 }
 
 // ── Request Tab ─────────────────────────────────────────────────────

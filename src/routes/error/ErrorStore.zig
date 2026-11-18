@@ -8,8 +8,6 @@ const backend = @import("../backend.zig");
 const ErrorDetailPanel = @import("ErrorDetailPanel.zig");
 
 const Opaque = @import("opaque-ui");
-const StackTrace = Opaque.StackTrace;
-const StackNode = Opaque.StackNode;
 const Chart = Opaque.Chart;
 
 // ============================================================================
@@ -226,19 +224,6 @@ pub var selected_index: ?usize = null;
 /// detail once an error is tapped, the list again on Back.
 pub var phone_detail: bool = false;
 
-// StackTrace tree component
-pub var st: StackTrace = undefined;
-var node_storage: std.array_list.Managed(StackNode) = undefined;
-var root_node: StackNode = empty_root;
-
-const empty_root = StackNode{
-    .name = "(no error selected)",
-    .file = "",
-    .line = 0,
-    .samples = 0,
-    .self_samples = 0,
-};
-
 // Time-series for dashboard chart
 pub var timeseries_counts: [24]Chart.Point = undefined;
 pub var timeseries_fatal: [24]Chart.Point = undefined;
@@ -254,17 +239,6 @@ pub var timeseries_generation: u32 = 0;
 pub fn init(allocator: std.mem.Allocator) void {
     alloc = allocator;
     error_groups = std.array_list.Managed(ErrorEvent).init(allocator);
-    node_storage = std.array_list.Managed(StackNode).init(allocator);
-
-    const width: f32 = Vapor.lib.browser_width;
-
-    st = StackTrace.init(allocator, .{
-        .mode = .tree,
-        .width = @intFromFloat(width),
-        .height = 600,
-    });
-    st.setRoot(&empty_root);
-    st.build() catch unreachable;
 
     for (0..24) |i| {
         timeseries_counts[i] = .{ .x = @floatFromInt(i + 1), .y = 0 };
@@ -412,8 +386,6 @@ pub fn fetchGroupDetail(err: *ErrorEvent) void {
         );
         fetch(backend.url(frames_url), .{ .method = .GET, .use_credentials = true })
             .handle(handleFramesResponse, .{});
-    } else {
-        buildStackTree(err);
     }
 
     if (!err.events_loaded) {
@@ -496,7 +468,6 @@ fn handleFramesResponse(response: Vapor.Fetch.Result) void {
 
             err.stack_frames = frames.items;
             err.frames_loaded = true;
-            buildStackTree(err);
         },
         .err => |resp| {
             std.log.err("Failed to fetch frames: {s}", .{resp.body});
@@ -559,53 +530,6 @@ fn handleCallbackArgs(response: Vapor.Fetch.Result) void {
         .ok => |resp| ErrorDetailPanel.current_args = Vapor.dupe(resp.body, .persist),
         .err => |resp| std.log.err("Failed to fetch args: {s}", .{resp.body}),
     }
-}
-
-// ============================================================================
-// StackNode tree builder
-// ============================================================================
-
-fn buildStackTree(err: *ErrorEvent) void {
-    const frames = err.stack_frames;
-    if (frames.len == 0) {
-        root_node = empty_root;
-        st.setRoot(&root_node);
-        st.build() catch unreachable;
-        return;
-    }
-
-    node_storage.clearRetainingCapacity();
-    const total = frames.len;
-
-    for (frames) |frame| {
-        node_storage.append(.{
-            .name = if (frame.function.len > 0) frame.function else "(anonymous)",
-            .file = if (frame.file.len > 0) frame.file else null,
-            .line = if (frame.line > 0) frame.line else null,
-            .samples = @intCast(total),
-            .self_samples = 0,
-        }) catch unreachable;
-    }
-
-    // Crash site gets self_samples
-    if (node_storage.items.len > 0) {
-        node_storage.items[0].self_samples = @intCast(total);
-    }
-
-    // Wire: frame[i]'s child is frame[i-1] (closer to crash)
-    var i: usize = total;
-    while (i > 1) {
-        i -= 1;
-        node_storage.items[i].children = node_storage.items[i - 1 .. i];
-    }
-
-    for (node_storage.items) |*node| {
-        node.samples = @intCast(total);
-    }
-
-    root_node = node_storage.items[total - 1];
-    st.setRoot(&root_node);
-    st.build() catch unreachable;
 }
 
 // ============================================================================
@@ -726,10 +650,6 @@ pub fn deleteError(err: *ErrorEvent) void {
                     selected_index = new_idx;
                     selected_error = &error_groups.items[new_idx];
                     fetchGroupDetail(&error_groups.items[new_idx]);
-                } else {
-                    root_node = empty_root;
-                    st.setRoot(&root_node);
-                    st.build() catch unreachable;
                 }
             }
             break;
