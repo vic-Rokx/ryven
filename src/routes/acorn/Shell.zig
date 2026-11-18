@@ -20,6 +20,7 @@ const NavItem = enum {
     roles,
     errors,
     database,
+    extensions,
     sql_editor,
     router,
 
@@ -32,6 +33,7 @@ const NavItem = enum {
             .roles => "Roles",
             .errors => "Errors",
             .database => "Database",
+            .extensions => "Extensions",
             .sql_editor => "Sql Editor",
             .router => "API Tester",
         };
@@ -46,6 +48,7 @@ const NavItem = enum {
             .roles => "/roles",
             .errors => "/errors",
             .database => "/database",
+            .extensions => "/extensions",
             .sql_editor => "/sql_editor",
             .router => "/router",
         };
@@ -60,6 +63,7 @@ const NavItem = enum {
             .roles => .shield_check,
             .errors => .bug,
             .database => .database,
+            .extensions => .plugin,
             .sql_editor => .braces,
             .router => .send,
         };

@@ -1,7 +1,8 @@
 //! The SQL behind the Database page: the row editor's (read one row as
 //! text, change some of its columns, or delete it, each found by its whole
 //! primary key) and the structure tab's (a table's columns, indexes and
-//! constraints, and the ALTERs that change them). Names are quoted as identifiers and values as string
+//! constraints, and the ALTERs that change them); and the extensions
+//! page's (make, update and drop an extension). Names are quoted as identifiers and values as string
 //! literals, which Postgres reads as the column's type. That assumes
 //! `standard_conforming_strings`, on by default since Postgres 9.1 (a
 //! backslash is then an ordinary character).
@@ -385,6 +386,30 @@ pub fn dropIndex(gpa: Allocator, index: []const u8) ![]u8 {
     return out.toOwnedSlice();
 }
 
+/// What can be done to an extension.
+pub const ExtensionChange = enum { create, update, drop };
+
+/// `CREATE EXTENSION IF NOT EXISTS "x" CASCADE;` (with what it requires),
+/// `ALTER EXTENSION "x" UPDATE;` (to the newest available), or
+/// `DROP EXTENSION "x";`, without CASCADE: Postgres refuses while anything
+/// still uses it, and says what.
+pub fn extension(gpa: Allocator, change: ExtensionChange, name: []const u8) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    try out.writer.writeAll(switch (change) {
+        .create => "CREATE EXTENSION IF NOT EXISTS ",
+        .update => "ALTER EXTENSION ",
+        .drop => "DROP EXTENSION ",
+    });
+    try ident(&out.writer, name);
+    try out.writer.writeAll(switch (change) {
+        .create => " CASCADE;",
+        .update => " UPDATE;",
+        .drop => ";",
+    });
+    return out.toOwnedSlice();
+}
+
 /// `ALTER TABLE … DROP CONSTRAINT …;`
 pub fn dropConstraint(gpa: Allocator, name: []const u8, constraint: []const u8) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(gpa);
@@ -606,4 +631,22 @@ test "several rows are deleted at once, each by its whole key" {
         \\DELETE FROM "public"."stock" WHERE ("shop" = '7' AND "sku" = 'A-1') OR ("shop" = '8' AND "sku" = 'B-2');
     , sql);
     try testing.expectError(error.NoKey, deleteMany(testing.allocator, "public", "t", &.{}));
+}
+
+test "an extension is made with what it needs, updated, or dropped only when nothing uses it" {
+    const cases = [_]struct { ExtensionChange, []const u8, []const u8 }{
+        .{ .create, "earthdistance", \\CREATE EXTENSION IF NOT EXISTS "earthdistance" CASCADE;
+        },
+        .{ .update, "pg_stat_statements", \\ALTER EXTENSION "pg_stat_statements" UPDATE;
+        },
+        .{ .drop, "uuid-ossp", \\DROP EXTENSION "uuid-ossp";
+        },
+        .{ .drop, "odd\"name", \\DROP EXTENSION "odd""name";
+        },
+    };
+    for (cases) |c| {
+        const sql = try extension(testing.allocator, c[0], c[1]);
+        defer testing.allocator.free(sql);
+        try testing.expectEqualStrings(c[2], sql);
+    }
 }

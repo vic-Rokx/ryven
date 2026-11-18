@@ -189,6 +189,33 @@ pub fn signalSession(comptime function: []const u8) []const u8 {
         "WHERE pid = {d} AND datname = current_database() AND application_name <> 'ryven' AND backend_type = 'client backend'";
 }
 
+/// `GET /stats/extensions`: every extension this server has, installed
+/// first: its versions (the newest available, and the one installed), the
+/// schema it is in, whether making it needs a superuser or is trusted (a
+/// role with CREATE on the database may make it), what it needs and what
+/// needs it, and whether the role the dashboard connects as may make it or
+/// drop it.
+pub const extensions = tag ++
+    \\SELECT a.name, a.default_version, e.extversion AS installed_version,
+    \\  e.extname IS NOT NULL AS installed,
+    \\  n.nspname AS schema,
+    \\  coalesce(v.superuser, true) AS needs_superuser,
+    \\  coalesce(v.trusted, false) AS trusted,
+    \\  coalesce(array_to_string(v.requires, ', '), '') AS requires,
+    \\  coalesce((SELECT string_agg(o.extname, ', ' ORDER BY o.extname) FROM pg_extension o
+    \\    JOIN pg_depend d ON d.objid = o.oid AND d.classid = 'pg_extension'::regclass AND d.refclassid = 'pg_extension'::regclass
+    \\    WHERE d.refobjid = e.oid), '') AS required_by,
+    \\  coalesce(a.comment, '') AS comment,
+    \\  (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+    \\    OR (coalesce(v.trusted, false) AND has_database_privilege(current_database(), 'CREATE')) AS can_create,
+    \\  e.extname IS NOT NULL AND pg_has_role(e.extowner, 'USAGE') AS can_drop
+    \\FROM pg_available_extensions a
+    \\LEFT JOIN pg_extension e ON e.extname = a.name
+    \\LEFT JOIN pg_namespace n ON n.oid = e.extnamespace
+    \\LEFT JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+    \\ORDER BY e.extname IS NULL, a.name
+;
+
 /// `GET /stats/roles`: each role (Postgres's own `pg_*` left out), what it
 /// may do, which roles it is in, its sessions now, and how many of this
 /// database's `public` tables it can read, write and owns, of how many.

@@ -21,6 +21,7 @@ const Advisors = @import("routes/acorn/Advisors.zig");
 const Queries = @import("routes/acorn/Queries.zig");
 const Sessions = @import("routes/acorn/Sessions.zig");
 const Roles = @import("routes/acorn/Roles.zig");
+const Extensions = @import("routes/acorn/Extensions.zig");
 const Router = @import("routes/router/Router.zig");
 const ErrorDashboard = @import("routes/error/ErrorDashboard.zig");
 const LoginPage = @import("routes/auth/login/Page.zig");
@@ -95,6 +96,7 @@ pub export fn init() void {
     Queries.init();
     Sessions.init();
     Roles.init();
+    Extensions.init();
     Router.init();
     SqlEditorPage.init();
     Database.init(); // Must be after SqlEditorPage.init()

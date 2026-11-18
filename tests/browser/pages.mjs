@@ -216,6 +216,9 @@ const pages = [
   // Each role and what it may do, from GET /stats/roles; the test
   // database's own is a superuser, so the read-only role is offered.
   ["/roles", ["Roles", "the dashboard", "SUPERUSER", "CREATE ROLE ryven_reader"]],
+  // The extensions, from GET /stats/extensions: plpgsql is in every
+  // database, and not the user's to remove.
+  ["/extensions", ["Extensions", "plpgsql", "Postgres's own", "installed 1"]],
   // What is worth fixing, from GET /stats/advisors.
   ["/advisors", ["Advisors", "Check again"]],
   // The first table's rows, from POST /sql_raw.
@@ -568,6 +571,32 @@ try {
   }
   for (const p of [...new Set(problems)]) fail(p);
 
+  // An extension enabled from the available ones, found by a search, then
+  // removed on a second press.
+  console.log("── /extensions, enabling and removing one");
+  problems.length = 0;
+  await sql("DROP EXTENSION IF EXISTS citext");
+  const hasCitext = async () => (await sql("SELECT count(*) FROM pg_extension WHERE extname = 'citext'")).rows[0][0] === 1;
+  try {
+    await send("Page.navigate", { url: site + "/extensions" });
+    await pressButton("available");
+    await waitFor(`!!document.querySelector('input[aria-label="Search extensions"]')`, "no search field");
+    await evaluate(`(() => { const t = document.querySelector('input[aria-label="Search extensions"]'); t.value = "citext"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await expectText(["case-insensitive"]);
+    if ((await pageText()).includes("plpgsql")) fail("the available ones list an installed extension");
+    await pressButton("Enable citext");
+    await expectText(["citext was enabled"]);
+    if (!(await hasCitext())) fail("Enable did not make citext");
+    await pressButton("installed");
+    await pressButton("Remove citext");
+    await pressButton("Remove? Press again citext");
+    await expectText(["citext was removed"]);
+    if (await hasCitext()) fail("Remove did not drop citext");
+  } finally {
+    await sql("DROP EXTENSION IF EXISTS citext");
+  }
+  for (const p of [...new Set(problems)]) fail(p);
+
   // The API tester sends a GET and a POST with a body and a header turned
   // on, and shows each answer. The body once went out as NUL bytes, the
   // headers not at all, and an answer without readable headers showed
@@ -651,7 +680,7 @@ try {
   await send("Page.navigate", { url: site + "/database" });
   await sleep(1500);
   const items = await evaluate(`[...${rail}.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent.trim(), b.getAttribute("aria-current")].join(":")).join(" ")`);
-  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Roles:false Errors:false Database:page Sql Editor:false API Tester:false";
+  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Roles:false Errors:false Database:page Extensions:false Sql Editor:false API Tester:false";
   if (items !== wantItems) fail(`the rail's items: ${items}`);
   for (let i = 0; i < 6; i++) await press("Tab", "Tab", 9);
   const focused = await evaluate(`[document.activeElement.getAttribute("aria-label"), getComputedStyle(document.activeElement).outlineStyle].join(" ")`);

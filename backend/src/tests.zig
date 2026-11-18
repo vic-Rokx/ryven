@@ -1139,6 +1139,39 @@ test "the roles say what each may do, and which tables it can read and write" {
     try testing.expectEqual(@as(i64, 0), r.get("tables_owned").?.integer);
 }
 
+test "the extensions list what is installed first, and what the dashboard may make" {
+    const db = try TestDb.open();
+    defer db.close();
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    const response = try h.get("/stats/extensions", from_frontend);
+    defer response.deinit();
+    try response.expectStatus("200");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var seen_available = false;
+    var plpgsql: ?std.json.ObjectMap = null;
+    var earthdistance: ?std.json.ObjectMap = null;
+    for (try namedRows(arena.allocator(), response.body)) |row| {
+        const installed = row.get("installed").?.bool;
+        // Installed ones first.
+        if (installed) try testing.expect(!seen_available) else seen_available = true;
+        const name = row.get("name").?.string;
+        if (std.mem.eql(u8, name, "plpgsql")) plpgsql = row;
+        if (std.mem.eql(u8, name, "earthdistance")) earthdistance = row;
+    }
+    try testing.expect(seen_available);
+    const p = plpgsql.?;
+    try testing.expect(p.get("installed").?.bool);
+    try testing.expectEqualStrings("pg_catalog", p.get("schema").?.string);
+    // The tests connect as a superuser.
+    try testing.expect(p.get("can_drop").?.bool);
+    const e = earthdistance.?;
+    try testing.expectEqualStrings("cube", e.get("requires").?.string);
+    try testing.expect(e.get("can_create").?.bool);
+}
+
 test "read-only mode refuses to cancel or terminate a session, and the connection says so" {
     const db = try TestDb.open();
     defer db.close();
@@ -1295,7 +1328,7 @@ test "the stats are behind the gate" {
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/roles" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/roles", "/stats/extensions" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");

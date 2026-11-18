@@ -24,7 +24,7 @@ pub const serves_site = site.files.len > 0;
 /// The dashboard's pages. Each answers with the app's shell,
 /// `template.html`, and the app shows the page for the path. A page added
 /// to the frontend needs its route here too.
-pub const pages = [_][]const u8{ "/", "/queries", "/sessions", "/advisors", "/roles", "/database", "/sql_editor", "/router", "/errors", "/auth/login", "/auth/callback" };
+pub const pages = [_][]const u8{ "/", "/queries", "/sessions", "/advisors", "/roles", "/database", "/extensions", "/sql_editor", "/router", "/errors", "/auth/login", "/auth/callback" };
 
 pub const Config = struct {
     host: []const u8 = "127.0.0.1",
@@ -130,6 +130,7 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/stats/statements", getStatsStatements, &.{});
     try server.get("/stats/sessions", getStatsSessions, &.{});
     try server.get("/stats/roles", getStatsRoles, &.{});
+    try server.get("/stats/extensions", getStatsExtensions, &.{});
     try server.post("/stats/sessions/:pid/cancel", postCancelSession, &.{});
     try server.post("/stats/sessions/:pid/terminate", postTerminateSession, &.{});
     try server.post("/sql_raw", postSql, &.{});
@@ -231,6 +232,10 @@ fn getStatsStatements(ctx: *Context) !void {
 
 fn getStatsRoles(ctx: *Context) !void {
     try deferQuery(ctx, catalog.roles, false);
+}
+
+fn getStatsExtensions(ctx: *Context) !void {
+    try deferQuery(ctx, catalog.extensions, false);
 }
 
 fn getStatsSessions(ctx: *Context) !void {
