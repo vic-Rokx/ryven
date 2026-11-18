@@ -143,6 +143,7 @@ pub fn init() void {
     table.per_page = 16;
     table.on_edit_column = onEditColumn;
     table.on_select = onSelectRow;
+    table.on_select_all = selectionChanged;
     // A double-click on a cell opens its row in the row editor.
     table.on_item_click = onCellOpen;
     row_arena = std.heap.ArenaAllocator.init(Vapor.lib.allocator_global);
@@ -175,11 +176,78 @@ var selected_row: ?*DynamicRow = null;
 var show_row_options: bool = false;
 fn onSelectRow(row: *DynamicRow) void {
     selected_row = row;
-    show_row_options = true;
-    if (table.selection_mode == .none) {
-        show_row_options = false;
+    selectionChanged();
+}
+
+/// The bar for the picked rows shows while any is picked.
+fn selectionChanged() void {
+    show_row_options = table.selectedCount() > 0;
+    confirm_delete_many = false;
+}
+
+fn clearSelection() void {
+    table.clearSelection();
+    selectionChanged();
+}
+
+/// Delete was pressed once for the picked rows, to be pressed again.
+var confirm_delete_many = false;
+
+/// The picked rows, gone: one DELETE finding each by its whole primary key.
+fn deleteSelected() void {
+    if (row_sending) return;
+    if (!confirm_delete_many) {
+        confirm_delete_many = true;
+        return;
     }
-    // std.log.info("Selected row with data: {any}", .{row.get(key: []const u8)});
+    confirm_delete_many = false;
+    const arena = Vapor.arena(.frame);
+    const schema = (schemas orelse return).get(current_table_name) orelse return;
+    var keys: std.ArrayList([]const sql_edit.Pair) = .empty;
+    for (rows.items) |*row| {
+        if (!table.isSelected(row)) continue;
+        var key: std.ArrayList(sql_edit.Pair) = .empty;
+        for (schema.rows.items) |col| {
+            if (!col.is_primary_key) continue;
+            const v = row.get(col.name) orelse return;
+            key.append(arena, .{ .column = col.name, .value = arena.dupe(u8, v.toString()) catch return }) catch return;
+        }
+        if (key.items.len == 0) {
+            Toast.err(.{ .title = "No primary key", .description = "Its rows cannot be told apart, so they are not deleted here. The SQL editor can delete them." });
+            return;
+        }
+        keys.append(arena, key.items) catch return;
+    }
+    if (keys.items.len == 0) return;
+    deleting_count = keys.items.len;
+    const sql = sql_edit.deleteManyCounted(arena, "public", current_table_name, keys.items) catch return;
+    row_sending = true;
+    fetch(backend.url("/sql_raw"), .{
+        .method = .POST,
+        .use_credentials = true,
+        .body = sql,
+    }).handle(deletedSelected, .{});
+}
+
+/// How many rows the last delete of picked rows asked for.
+var deleting_count: usize = 0;
+
+fn deletedSelected(result: Vapor.Fetch.Result) void {
+    row_sending = false;
+    switch (result) {
+        .ok => |resp| {
+            const Answer = struct { rows: []const []const i64 = &.{} };
+            const a = std.json.parseFromSliceLeaky(Answer, Vapor.arena(.frame), resp.body, .{ .ignore_unknown_fields = true }) catch Answer{};
+            const gone: usize = if (a.rows.len > 0 and a.rows[0].len > 0) @intCast(@max(a.rows[0][0], 0)) else 0;
+            if (gone == deleting_count)
+                Toast.success(.{ .title = "Deleted", .description = Vapor.fmtln("{d} row{s} deleted", .{ gone, if (gone == 1) "" else "s" }) })
+            else
+                Toast.err(.{ .title = "Some had gone", .description = Vapor.fmtln("{d} of {d} deleted; the others were deleted or changed meanwhile", .{ gone, deleting_count }) });
+            clearSelection();
+            fetchTable(current_table_name);
+        },
+        .err => |resp| rowWritten(.{ .err = resp }, .delete),
+    }
 }
 
 /// The selection bar's button: the row last picked, in the row editor,
@@ -351,12 +419,15 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
     };
     defer result.deinit(allocator);
 
-    // Free previous result data before populating new data.
+    // Free previous result data before populating new data. The table,
+    // always drawn (`TableKept`), is given the new columns and rows before
+    // this returns: it must never draw rows freed here.
     freeResultData(allocator);
 
     // Rows went since this batch was chosen: back to the first.
     if (result.rows.len == 0 and row_offset > 0) {
         row_offset = 0;
+        table.regenerate(new_columns.items, &.{});
         fetchTable(current_table_name);
         return;
     }
@@ -367,9 +438,8 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
                 .type = col.oid.columnType(),
             }) catch unreachable;
         }
-        // Not regenerated: `EmptyTable` shows instead of the table, and a
-        // regenerated table measures itself on the next layout, reading an
-        // element that is not drawn.
+        // Hidden behind `EmptyTable`, but drawn: it holds no rows now.
+        table.regenerate(new_columns.items, &.{});
         err_response = null;
         table_empty = true;
         return;
@@ -804,6 +874,7 @@ pub fn render() void {
                     });
 
                     Button(downloadJson, .{})
+                        .ariaLabel("Download the picked rows as JSON")
                         .background(.palette(.tint))
                         .height(.px(36))
                         .width(.px(36))
@@ -815,6 +886,11 @@ pub fn render() void {
                             .font(14, 300, .palette(.background))
                             .end();
                     });
+                    if (!Overview.read_only) {
+                        const n = table.selectedCount();
+                        RowButton(deleteSelected, .{}, if (confirm_delete_many) "Delete? Press again" else Vapor.fmtln("Delete {d} row{s}", .{ n, if (n == 1) "" else "s" }), .trash, .danger);
+                    }
+                    RowButton(clearSelection, .{}, "Clear", .x_circle, .plain);
                 });
             } else {
                 // On a phone it wraps: the filter and the search, then the
@@ -917,11 +993,10 @@ pub fn render() void {
                             .end();
                     });
                 });
-            } else {
-                table.render();
-                if (row_offset > 0 or more_rows) Batches();
             }
         }
+        // Below the rest, on either tab: see `TableKept`.
+        TableKept();
     });
     row_sheet.render();
 }
@@ -1465,5 +1540,28 @@ fn EmptyTable() void {
             if (!Overview.read_only) RowButton(insertRow, .{}, "Insert a row", .plus, .solid);
             RowButton(openStructure, .{}, "Its structure", .diagram_3, .plain);
         });
+    });
+}
+
+/// Whether the table showed last frame: shown again, it is measured again.
+var table_was_shown = false;
+
+/// The table, always drawn, and hidden while something else shows (the
+/// structure tab, an empty table's box, the loader, an error). It
+/// measures itself on the next layout after its rows change (`regenerate`,
+/// `calcBounds`), and a table not drawn would be measured from an element
+/// an old frame drew. Hidden, it measures as nothing; shown again, it is
+/// measured again.
+fn TableKept() void {
+    const shown = view == .rows and !requesting and !table_empty and err_response == null;
+    if (shown and !table_was_shown) Vapor.onLayout(@TypeOf(table).calcBounds, .{&table});
+    table_was_shown = shown;
+    // A column, as the page is: the table fills its width.
+    Stack()
+        .width(.percent(100))
+        .inlineStyle("{s}", .{if (shown) "" else "display: none;"})
+        .children({
+        table.render();
+        if (shown and (row_offset > 0 or more_rows)) Batches();
     });
 }

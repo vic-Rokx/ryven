@@ -434,6 +434,39 @@ try {
   }
   for (const p of [...new Set(problems)]) fail(p);
 
+  // Rows picked by their checkboxes are deleted together, each by its
+  // primary key, on a second press. A pick was once lost a frame later
+  // (its key lived in the frame's memory), and Delete only hid the rows.
+  console.log("── /database, deleting the picked rows");
+  problems.length = 0;
+  await sql(`DROP TABLE IF EXISTS ryven_picks; CREATE TABLE ryven_picks (id int PRIMARY KEY, label text);
+    INSERT INTO ryven_picks VALUES (1, 'keep'), (2, 'pick'), (3, 'pick')`);
+  try {
+    await evaluate(`localStorage.setItem("ryven.current_selected_table", "ryven_picks")`);
+    await send("Page.navigate", { url: site + "/database" });
+    await sleep(1500);
+    await expectText(["keep", "pick"]);
+    const pick = (n) => evaluate(`document.querySelector('button[aria-label="Pick row ${n}"]').click()`);
+    await waitFor(`!!document.querySelector('button[aria-label="Pick row 2"]')`, "the rows' checkboxes");
+    await pick(2);
+    // Frames go by: the pick must last them.
+    await sleep(800);
+    await pick(3);
+    await sleep(500);
+    for (const n of [2, 3]) {
+      const on = await evaluate(`document.querySelector('button[aria-label="Pick row ${n}"]').getAttribute("aria-pressed")`);
+      if (on !== "true") fail(`row ${n} is not shown picked`);
+    }
+    await click("Delete 2 rows");
+    await click("Delete? Press again");
+    await expectText(["2 rows deleted"]);
+    const left = JSON.stringify((await sql("SELECT string_agg(id::text, ',' ORDER BY id) FROM ryven_picks")).rows);
+    if (left !== '[["1"]]') fail(`deleting the picked rows left ${left}`);
+  } finally {
+    await sql("DROP TABLE IF EXISTS ryven_picks");
+  }
+  for (const p of [...new Set(problems)]) fail(p);
+
   // The structure tab adds a column, showing its ALTER first, and drops it
   // on a second press; the rows tab then shows it once, not once per read.
   console.log("── /database, the structure tab");
@@ -556,10 +589,9 @@ try {
     await sleep(500);
     await typeInto(urlField, `${api}/sql_raw`);
     await typeInto(`document.querySelector('textarea[aria-label="JSON"]')`, "SELECT current_setting('application_name') <> '' AS answered, 41 + 1 AS answer");
-    // The editor fits its height on the next layout; a tab switched within
-    // two frames leaves it measuring an element that is gone (vapor reads
-    // its scrollHeight unchecked). A person takes longer.
-    await sleep(300);
+    // At once: the editor fits its height on the next layout, and a tab
+    // switched within two frames left it measuring an element gone, which
+    // threw until vapor 3.12.3.
     await click("{headers}");
     await click("Add Header");
     await waitFor(`!!document.querySelector('input[aria-label="Header 1 name"]')`, "a header's fields");

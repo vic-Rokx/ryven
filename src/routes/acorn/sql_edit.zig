@@ -137,6 +137,40 @@ pub fn deleteCounted(gpa: Allocator, schema: []const u8, name: []const u8, key: 
     return out.toOwnedSlice();
 }
 
+/// `DELETE FROM … WHERE (…) OR (…);`: every row `keys` finds, each by its
+/// whole primary key.
+pub fn deleteMany(gpa: Allocator, schema: []const u8, name: []const u8, keys: []const []const Pair) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    try writeDeleteMany(&out.writer, schema, name, keys);
+    try out.writer.writeByte(';');
+    return out.toOwnedSlice();
+}
+
+fn writeDeleteMany(w: *std.Io.Writer, schema: []const u8, name: []const u8, keys: []const []const Pair) !void {
+    if (keys.len == 0) return error.NoKey;
+    try w.writeAll("DELETE FROM ");
+    try table(w, schema, name);
+    try w.writeAll(" WHERE ");
+    for (keys, 0..) |key, i| {
+        if (i > 0) try w.writeAll(" OR ");
+        try w.writeByte('(');
+        try where(w, key);
+        try w.writeByte(')');
+    }
+}
+
+/// `deleteMany`, as it runs: answers one row, `changed`, how many went.
+pub fn deleteManyCounted(gpa: Allocator, schema: []const u8, name: []const u8, keys: []const []const Pair) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.writeAll("WITH changed AS (");
+    try writeDeleteMany(w, schema, name, keys);
+    try w.writeAll(" RETURNING 1) SELECT count(*) AS changed FROM changed");
+    return out.toOwnedSlice();
+}
+
 /// `INSERT INTO … (…) VALUES (…);`: the columns given, the rest left to
 /// their defaults; `DEFAULT VALUES` when none is given.
 pub fn insert(gpa: Allocator, schema: []const u8, name: []const u8, values: []const Pair) ![]u8 {
@@ -560,4 +594,16 @@ test "a row is inserted with the columns given, or with every default" {
     try testing.expectEqualStrings(
         \\WITH changed AS (INSERT INTO "public"."t" DEFAULT VALUES RETURNING 1) SELECT count(*) AS changed FROM changed
     , none);
+}
+
+test "several rows are deleted at once, each by its whole key" {
+    const sql = try deleteMany(testing.allocator, "public", "stock", &.{
+        &.{ .{ .column = "shop", .value = "7" }, .{ .column = "sku", .value = "A-1" } },
+        &.{ .{ .column = "shop", .value = "8" }, .{ .column = "sku", .value = "B-2" } },
+    });
+    defer testing.allocator.free(sql);
+    try testing.expectEqualStrings(
+        \\DELETE FROM "public"."stock" WHERE ("shop" = '7' AND "sku" = 'A-1') OR ("shop" = '8' AND "sku" = 'B-2');
+    , sql);
+    try testing.expectError(error.NoKey, deleteMany(testing.allocator, "public", "t", &.{}));
 }

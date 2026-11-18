@@ -201,8 +201,11 @@ fn onPaste(self: *JsonEditor) void {
     self.editor_container.scrollTo(.{ .top = self.text_area.scrollHeight() });
 }
 
+/// Fits the textarea to its text. A height of 0 is a textarea no longer on
+/// the page (a tab switched before this layout): left alone.
 fn updateHeight(self: *JsonEditor) void {
     const sh = self.text_area.scrollHeight();
+    if (sh == 0) return;
     self.text_area.mutateAttribute(.{ .height = .{ .value = sh, .unit = .px } });
 }
 
