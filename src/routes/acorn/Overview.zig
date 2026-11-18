@@ -248,7 +248,11 @@ fn bucketSeconds() i64 {
     return @divTrunc(windowMinutes() * 60, buckets);
 }
 
-const bar_color: Vapor.Types.Color = .transparentize(.palette(.text_color), 0.1);
+// The theme's chart colours: black in the light theme, orange in the dark,
+// as the header is; under the pointer a bar turns the other (orange in the
+// light theme, white in the dark).
+const accent: Vapor.Types.Color = .palette(.chart_1);
+const bar_color: Vapor.Types.Color = .transparentize(.palette(.chart_1), 0.85);
 const empty_text = "Collecting samples, one every 10 seconds";
 
 /// What a chart shows of a sample.
@@ -295,15 +299,15 @@ fn drawCharts() void {
     drawBars(&rows_read_plot, "Rows read", rowsRead, perSecond);
     drawBars(&rows_written_plot, "Rows written", rowsWritten, perSecond);
     drawBars(&rollbacks_plot, "Rollbacks", rollbacks, perSecond);
-    drawLines(&cache_plot, &.{.{ .name = "Cache hits", .color = .hex("#0062d1"), .of = cacheHits }}, percent, false);
-    drawLines(&active_plot, &.{.{ .name = "Active", .color = .hex("#0062d1"), .of = active }}, whole, false);
-    drawLines(&temp_plot, &.{.{ .name = "Temp files", .color = .hex("#ff990a"), .of = tempBytes }}, bytesPerSecond, false);
-    drawLines(&locks_plot, &.{.{ .name = "Waiting", .color = .hex("#ff990a"), .of = waitingLocks }}, whole, false);
+    drawLines(&cache_plot, &.{.{ .name = "Cache hits", .color = accent, .of = cacheHits }}, percent, false);
+    drawLines(&active_plot, &.{.{ .name = "Active", .color = accent, .of = active }}, whole, false);
+    drawLines(&temp_plot, &.{.{ .name = "Temp files", .color = accent, .of = tempBytes }}, bytesPerSecond, false);
+    drawLines(&locks_plot, &.{.{ .name = "Waiting", .color = accent, .of = waitingLocks }}, whole, false);
     drawLines(&operations_plot, &.{
-        .{ .name = "Read", .color = .hex("#222160"), .of = rowsRead },
-        .{ .name = "Inserted", .color = .hex("#10b981"), .of = rowsInserted },
-        .{ .name = "Updated", .color = .hex("#3344FF"), .of = rowsUpdated },
-        .{ .name = "Deleted", .color = .hex("#ff990a"), .of = rowsDeleted },
+        .{ .name = "Read", .color = accent, .of = rowsRead },
+        .{ .name = "Inserted", .color = .palette(.chart_2), .of = rowsInserted },
+        .{ .name = "Updated", .color = .palette(.chart_3), .of = rowsUpdated },
+        .{ .name = "Deleted", .color = .palette(.chart_4), .of = rowsDeleted },
     }, perSecond, true);
 }
 
@@ -334,7 +338,7 @@ fn drawBars(plot: *Plot, name: []const u8, of: Measure, format: Chart.Formatter)
     });
     chart.addSeries(.bar, name, points, .{
         .color = bar_color,
-        .hovered_color = .palette(.tint),
+        .hovered_color = .palette(.chart_2),
     }) catch return;
     chart.xAxis(.{ .formatter = bucketAgo, .show_axis_line = false, .show_axis_ticks = false, .grid = false, .tick_count = 0 });
     chart.yAxis(.{ .formatter = format, .show_axis_line = false, .show_axis_ticks = false, .grid = false, .tick_count = 0, .scale = .{ .domain = .auto_zero } });
@@ -368,10 +372,13 @@ fn drawLines(plot: *Plot, specs: []const LineSpec, format: Chart.Formatter, big:
             top = @max(top, y);
             points.append(arena, .{ .x = -@as(f64, @floatFromInt(s.seconds_ago)) / 60, .y = y }) catch return;
         }
-        chart.addSeries(.line, spec.name, points.items, .{
+        // A lone line is shaded beneath, faintly; several stay lines, so
+        // they can be told apart.
+        chart.addSeries(if (specs.len == 1) .area else .line, spec.name, points.items, .{
             .color = spec.color,
             .show_dots = false,
-            .stroke_width = 2,
+            .stroke_width = 1.5,
+            .fill_opacity = 0.08,
         }) catch return;
     }
     chart.xAxis(.{

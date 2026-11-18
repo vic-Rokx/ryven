@@ -56,6 +56,10 @@ pub const ThemeTokens = enum(u8) {
     text_muted,
     success,
     text_secondary,
+    chart_1,
+    chart_2,
+    chart_3,
+    chart_4,
 };
 
 pub const Colors = struct {
@@ -106,6 +110,12 @@ pub const Colors = struct {
     text_muted: Color,
     success: Color,
     text_secondary: Color,
+    /// The charts' series, in order: the first is the one a chart with one
+    /// series draws in, the site's accent; the rest step down from it.
+    chart_1: Color,
+    chart_2: Color,
+    chart_3: Color,
+    chart_4: Color,
 };
 
 pub const Light = Colors{
@@ -164,6 +174,11 @@ pub const Light = Colors{
     .text_muted = .hex("#71717a"),
     .success = .hex("#10b981"),
     .text_secondary = .hex("#a1a1aa"),
+    // Black and white, with the dark theme's orange for the second.
+    .chart_1 = .hex("#0a0a0a"),
+    .chart_2 = .hex("#ff5700"),
+    .chart_3 = .hex("#8a8a93"),
+    .chart_4 = .hex("#c8c8cd"),
 };
 
 pub const Dark = Colors{
@@ -217,6 +232,11 @@ pub const Dark = Colors{
     .text_muted = .hex("#71717a"),
     .success = .hex("#10b981"),
     .text_secondary = .hex("#a1a1aa"),
+    // Orange first, as the header is, then white and greys.
+    .chart_1 = .hex("#ff5700"),
+    .chart_2 = .hex("#EAEAEA"),
+    .chart_3 = .hex("#8a8a93"),
+    .chart_4 = .hex("#4a4a52"),
 };
 
 pub var mode: Mode = .light;

@@ -13,9 +13,11 @@ const Row = Vapor.Row;
 
 const AXIS_POINT_COUNT: usize = 100;
 
-const chart_color: Vapor.Types.Color = .transparentize(.palette(.tint), 0.5);
-const shadow_color: Vapor.Types.Color = .transparentize(.palette(.tint), 0.3);
-const hovered_color: Vapor.Types.Color = .hex("#222160");
+// As the overview's bars: black in the light theme, orange in the dark, and
+// the other under the pointer.
+const chart_color: Vapor.Types.Color = .transparentize(.palette(.chart_1), 0.85);
+const shadow_color: Vapor.Types.Color = .transparentize(.palette(.chart_1), 0.5);
+const hovered_color: Vapor.Types.Color = .palette(.chart_2);
 
 const series_options = Chart.SeriesOptions{
     .color = chart_color,
@@ -57,7 +59,6 @@ pub fn init(allocator: std.mem.Allocator, rows_ptr: *Vapor.Array(DynamicRow)) vo
     chart = Chart.init(allocator, .{
         .height = 300,
         .width = @intFromFloat(browser_width * 0.8 * 0.8),
-        .palette = .{ .colors = &.{ "#6366f1", "#10b981", "#f59e0b" } },
     });
     chart.addSeries(.bar, "Results", empty_points[0..], series_options) catch unreachable;
     chart.build() catch unreachable;

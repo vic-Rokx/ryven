@@ -17,9 +17,11 @@ const HistoryPanel = @import("HistoryPanel.zig");
 
 const AXIS_POINT_COUNT: usize = 100;
 
-const chart_color: Vapor.Types.Color = .transparentize(.palette(.tint), 0.5);
-const shadow_color: Vapor.Types.Color = .transparentize(.palette(.tint), 0.3);
-const hovered_color: Vapor.Types.Color = .hex("#222160");
+// As the overview's bars: black in the light theme, orange in the dark, and
+// the other under the pointer.
+const chart_color: Vapor.Types.Color = .transparentize(.palette(.chart_1), 0.85);
+const shadow_color: Vapor.Types.Color = .transparentize(.palette(.chart_1), 0.5);
+const hovered_color: Vapor.Types.Color = .palette(.chart_2);
 
 const series_options = Chart.SeriesOptions{
     .color = chart_color,
