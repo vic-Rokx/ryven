@@ -81,18 +81,32 @@ fn openInEditor(sql: []const u8) void {
 /// Its plan, in the editor, to run there. A statement Postgres counted with
 /// `$1` for its values needs `GENERIC_PLAN` (16 and later) to be planned
 /// without them; `version` is the server's number, 160000 for 16.0.
-fn explain(sql: []const u8, version: i64) []const u8 {
+pub fn explain(sql: []const u8, version: i64) []const u8 {
     const generic = std.mem.indexOfScalar(u8, sql, '$') != null and version >= 160000;
     return Vapor.fmtln("EXPLAIN {s}{s}", .{ if (generic) "(GENERIC_PLAN) " else "", sql });
 }
 
-fn openExplain(sql: []const u8, version: i64) void {
+pub fn openExplain(sql: []const u8, version: i64) void {
     openInEditor(explain(sql, version));
+}
+
+/// What a statement's time says to do, when it says something. Slow on
+/// every run and reading much (8 MB or more a run) wants its plan read: an
+/// index, often. Slow and reading little spends its time elsewhere: waiting
+/// on a lock, or in what it calls. Quick but run very often is, as a rule,
+/// the app asking in a loop: fetch together, or cache. `mean_ms` is the
+/// average run, `calls` the runs counted, `bytes` what a run read, from
+/// memory or disk.
+pub fn diagnosis(mean_ms: f64, calls: i64, bytes: i64) ?[]const u8 {
+    if (mean_ms >= 100 and bytes >= 8 << 20) return Vapor.fmtln("Slow on every run, reading {s} each time. Explain it: a Seq Scan over a large table usually wants an index.", .{Overview.bytes(bytes)});
+    if (mean_ms >= 100) return "Slow on every run, yet it reads little: the time goes to waiting, on a lock another transaction holds (see Sessions) or in what it calls.";
+    if (calls >= 1000 and mean_ms < 10) return Vapor.fmtln("Quick, but run {s} times. Often a loop in the app: fetch these together in one statement, or cache the answer.", .{Overview.count(calls)});
+    return null;
 }
 
 /// Milliseconds, as a person reads them: "0.04 ms", "12.3 ms", "4.8 s",
 /// "53 min".
-fn ms(value: ?f64) []const u8 {
+pub fn ms(value: ?f64) []const u8 {
     const v = value orelse return "–";
     if (v < 1) return Vapor.fmtln("{d:.2} ms", .{v});
     if (v < 1000) return Vapor.fmtln("{d:.1} ms", .{v});
@@ -244,6 +258,7 @@ fn Statement(a: Answer, row: []const std.json.Value) void {
             Figure("Cache hits", if (hit) |h| Vapor.fmtln("{d:.1}%", .{h * 100}) else "–");
             if (temp > 0) Figure("Spilled to disk", Overview.bytes(temp));
         });
+        if (diagnosis(float(a.get(row, "mean_ms")) orelse 0, calls, int(a.get(row, "bytes_per_call")) orelse 0)) |advice| Advice(advice);
         Row()
             .wrap(.wrap)
             .spacing(8)
@@ -252,6 +267,17 @@ fn Statement(a: Answer, row: []const std.json.Value) void {
             Action(openInEditor, .{sql}, .braces, "Open in editor");
             Action(openExplain, .{ sql, version }, .diagram_3, "Explain");
         });
+    });
+}
+
+/// What to do about it, beside a bulb.
+pub fn Advice(advice: []const u8) void {
+    Row()
+        .layout(.left_center)
+        .spacing(8)
+        .children({
+        Icon(.lightbulb).font(13, 400, .palette(.text_color)).end();
+        Text(advice).font(13, 300, .palette(.text_color)).end();
     });
 }
 

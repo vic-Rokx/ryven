@@ -1,7 +1,7 @@
 //! `/`: the database at a glance, from Postgres's own statistics
 //! (`GET /stats/*`). Its name and vitals up top, the last hour of its
 //! activity in charts (`/stats/history`, which the backend samples), the
-//! sessions running now, the slowest statements and each table's upkeep.
+//! sessions running now, where the time goes and each table's upkeep.
 //! It refreshes every few seconds while open.
 const std = @import("std");
 const Vapor = @import("vapor");
@@ -17,6 +17,7 @@ const Tooltip = Opaque.Tooltip;
 const Toast = Opaque.Toast;
 const Shell = @import("Shell.zig");
 const backend = @import("../backend.zig");
+const Queries = @import("Queries.zig");
 
 pub const Theme = Shell.Theme;
 
@@ -1334,19 +1335,27 @@ fn Operations() void {
     });
 }
 
+/// Where the database's time went: the five statements that took the
+/// most of it, each with its share, what to do about it, and its plan a
+/// press away. The Queries page has the rest.
 fn SlowQueries() void {
     Stack()
         .width(.percent(100))
-        .spacing(16)
+        .spacing(8)
         .layout(.top_left)
         .children({
         Row()
             .width(.percent(100))
             .layout(.x_between_center)
+            .wrap(.wrap)
+            .spacing(12)
             .children({
-            Text("Slowest Statements")
-                .font(16, 300, .palette(.text_color))
-                .end();
+            Stack()
+                .spacing(2)
+                .children({
+                Text("Where the time goes").font(22, 300, Theme.text).end();
+                Text("The statements that took the most of the database's time, since the statistics were reset.").font(14, 300, Theme.text_muted).end();
+            });
             Vapor.Link(.{ .url = "/queries" })
                 .layout(.left_center)
                 .spacing(6)
@@ -1364,61 +1373,87 @@ fn SlowQueries() void {
             .ready => |a| if (a.rows.len == 0)
                 Text("Nothing here yet.").font(14, 300, Theme.text_secondary).end()
             else
-                StatementList(a),
+                Stack()
+                    .width(.percent(100))
+                    .border(.top(1, .palette(.border_color_light)))
+                    .children({
+                    for (a.rows[0..@min(a.rows.len, 5)]) |row| TimeTaker(a, row);
+                }),
         }
     });
 }
 
-/// The statements as cards, the most time in all first; mean time and
-/// calls beside each.
-fn StatementList(a: Answer) void {
+/// A statement: its share of the time as a bar, the SQL on one line, what
+/// the time is made of, and what to do about it.
+fn TimeTaker(a: Answer, row: []const std.json.Value) void {
+    const sql = text(a.get(row, "query"));
+    const share = float(a.get(row, "percent_of_time")) orelse 0;
+    const mean = float(a.get(row, "mean_ms")) orelse 0;
+    const calls = int(a.get(row, "calls")) orelse 0;
     Stack()
         .width(.percent(100))
-        .pos(.relative)
+        .padding(.xy(0, 16))
+        .spacing(10)
+        .border(.bottom(1, .palette(.border_color_light)))
         .children({
-        Stack()
+        Row()
             .width(.percent(100))
-            .height(.px(420))
-            .padding(.{ .top = 12, .bottom = 48, .left = 8, .right = 8 })
-            .spacing(8)
-            .scroll(.scrollY())
+            .layout(.x_between_center)
+            .spacing(16)
             .children({
-            for (a.rows) |row| {
-                Box()
-                    .width(.percent(100))
-                    .padding(.xy(12, 10))
-                    .border(.thin(.palette(.text_color)))
-                    .duration(100)
-                    // Hover takes `new_shadow`; vapor ignores `shadow` there.
-                    .hover(.{
-                        .transform = .translate(-4, -4, .px),
-                        .new_shadow = .card(.palette(.text_color)),
-                    })
-                    .layout(.left_center)
-                    .spacing(12)
-                    .items(.{
-                    Icon(.sign_turn_slight_right)
-                        .fontSize(16),
-                    Text(text(a.get(row, "query")))
-                        .width(.grow)
-                        .inlineStyle("min-width: 0;", .{})
-                        .ellipsis(.dot)
-                        .font(14, 300, null),
-                    Text(Vapor.fmtln("{d:.2} ms × {s}", .{ float(a.get(row, "mean_ms")) orelse 0, count(int(a.get(row, "calls"))) }))
-                        .inlineStyle("white-space: nowrap; flex-shrink: 0;", .{})
-                        .fontFamily(mono)
-                        .font(13, 300, Theme.text_muted),
-                });
-            }
+            Text(sql)
+                .fontFamily(mono)
+                .font(13, 400, .palette(.text_color))
+                .inlineStyle("min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;", .{})
+                .end();
+            Text(if (share < 0.1) "<0.1%" else Vapor.fmtln("{d:.1}%", .{share}))
+                .fontFamily(mono)
+                .font(18, 300, .palette(.text_color))
+                .inlineStyle("flex-shrink: 0;", .{})
+                .end();
         });
-        // The list fades out at the bottom.
         Box()
-            .pos(.bl(.px(0), .px(0), .absolute))
             .width(.percent(100))
-            .height(.px(72))
-            .layer(.gradient(.linear, .to_bottom, &.{ .transparent, .palette(.background) }))
-            .inlineStyle("pointer-events: none;", .{})
-            .children({});
+            .height(.px(4))
+            .background(.palette(.highlight_color))
+            .children({
+            Box()
+                .height(.percent(100))
+                .background(.palette(.chart_1))
+                .inlineStyle("width: {d:.1}%;", .{@min(share, 100)})
+                .end();
+        });
+        Row()
+            .width(.percent(100))
+            .layout(.x_between_center)
+            .wrap(.wrap)
+            .spacing(12)
+            .children({
+            Stack()
+                .spacing(6)
+                .inlineStyle("min-width: 0; flex: 1 1 320px;", .{})
+                .children({
+                Text(Vapor.fmtln("{s} a run × {s} runs = {s}", .{ Queries.ms(mean), count(calls), Queries.ms(float(a.get(row, "total_ms"))) }))
+                    .fontFamily(mono)
+                    .font(12, 300, Theme.text_muted)
+                    .end();
+                if (Queries.diagnosis(mean, calls, int(a.get(row, "bytes_per_call")) orelse 0)) |advice| Queries.Advice(advice);
+            });
+            ButtonCtx(Queries.openExplain, .{ sql, int(a.get(row, "server_version_num")) orelse 0 })
+                .ariaLabel("Explain")
+                .layout(.center)
+                .spacing(6)
+                .padding(.xy(10, 6))
+                .pointer()
+                .background(.transparent)
+                .border(.thin(.palette(.border_color_light)))
+                .textColor(.palette(.text_color))
+                .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
+                .children({
+                Icon(.diagram_3).font(13, 400, null).end();
+                Text("Explain").font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+            });
+        });
     });
 }
 

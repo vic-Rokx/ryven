@@ -281,6 +281,8 @@ pub const stats_queries = tag ++
     \\  round(mean_exec_time::numeric, 2)::float8 AS mean_ms,
     \\  rows,
     \\  round((100 * total_exec_time / nullif(sum(total_exec_time) OVER (), 0))::numeric, 1)::float8 AS percent_of_time,
+    \\  (shared_blks_hit + shared_blks_read) * current_setting('block_size')::bigint / nullif(calls, 0) AS bytes_per_call,
+    \\  current_setting('server_version_num')::int AS server_version_num,
     \\  left(query, 500) AS query
     \\
 ++ counted_statements ++
@@ -458,6 +460,7 @@ fn statements(comptime order: []const u8) []const u8 {
         \\  round((100 * total_exec_time / nullif(sum(total_exec_time) OVER (), 0))::numeric, 1)::float8 AS percent_of_time,
         \\  round(shared_blks_hit::numeric / nullif(shared_blks_hit + shared_blks_read, 0), 4)::float8 AS cache_hit_ratio,
         \\  temp_blks_written * current_setting('block_size')::bigint AS temp_bytes,
+        \\  (shared_blks_hit + shared_blks_read) * current_setting('block_size')::bigint / nullif(calls, 0) AS bytes_per_call,
         \\  current_setting('server_version_num')::int AS server_version_num,
         \\  query
         \\
