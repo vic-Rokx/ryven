@@ -357,11 +357,11 @@ const LineSpec = struct {
 fn drawLines(plot: *Plot, specs: []const LineSpec, format: Chart.Formatter, big: bool) void {
     const arena = plot.begin();
     const chart = plot.chartFor(.{
-        .height = if (big) 320 else 160,
+        .height = if (big) 320 else 120,
         .width = 600,
         .show_line = true,
         .show_bottom_line = !big,
-        .margin = .{ .top = if (big) 20 else 8, .bottom = if (big) 28 else 0, .left = 64, .right = 8 },
+        .margin = .{ .top = if (big) 20 else 8, .bottom = if (big) 28 else 8, .left = if (big) 64 else 48, .right = 8 },
         .empty_text = empty_text,
         .tooltip_total = false,
     });
@@ -1269,49 +1269,59 @@ pub fn Heading(title: []const u8) void {
         .end();
 }
 
-/// The line charts, two to a row, and the sessions running now.
+/// Rows by operation, big; the four small charts beneath; and the
+/// sessions running now.
 fn Metrics() void {
     Stack()
         .width(.percent(100))
-        .spacing(16)
+        .spacing(24)
         .children({
         Heading("Metrics");
+        // The big one first, open, its legend to the right.
+        Stack()
+            .width(.percent(100))
+            .spacing(2)
+            .children({
+            Text("Rows by operation").font(18, 300, .palette(.text_color)).end();
+            Text("Per second. Click a name to hide it.").font(13, 300, Theme.text_muted).end();
+            operations_plot.chart.render();
+        });
+        // The small ones beneath, four to a row and fewer on a narrower
+        // screen; each under a rule, as the totals are.
         Box()
             .width(.percent(100))
             .wrap(.wrap)
-            .spacing(16)
+            .spacing(24)
+            .responsive(.mobile, .{ .spacing = 16 })
             .children({
             const latest = history.latest();
-            ChartPanel("Cache hits", "Reads served from memory", if (latest) |s|
+            SmallChart("Cache hits", "Reads served from memory", if (latest) |s|
                 (if (s.cache_hit_ratio) |r| Vapor.fmtln("{d:.1}%", .{r * 100}) else "no reads")
             else
                 "–", &cache_plot);
-            ChartPanel("Active sessions", "Running a statement", latestValue(active, whole), &active_plot);
-            ChartPanel("Temp files", "Spilled to disk by sorts and hashes", latestValue(tempBytes, bytesPerSecond), &temp_plot);
-            ChartPanel("Waiting locks", if (latest) |s|
-                Vapor.fmtln("Sessions waiting for another; {d} deadlocks in the last 10 seconds", .{s.deadlocks})
+            SmallChart("Active sessions", "Running a statement", latestValue(active, whole), &active_plot);
+            SmallChart("Temp files", "Spilled to disk by sorts and hashes", latestValue(tempBytes, bytesPerSecond), &temp_plot);
+            SmallChart("Waiting locks", if (latest) |s|
+                Vapor.fmtln("On another session; {d} deadlocks in the last 10 s", .{s.deadlocks})
             else
-                "Sessions waiting for another", latestValue(waitingLocks, whole), &locks_plot);
+                "On another session", latestValue(waitingLocks, whole), &locks_plot);
         });
-        ChartPanel("Rows by operation", "Per second. Click a name to hide it.", latestValue(rowsRead, perSecond), &operations_plot);
         SectionTable("Sessions", "On this database, the longest running first.", "/sessions", &activity, Sessions);
     });
 }
 
-fn ChartPanel(title: []const u8, sub_title: []const u8, value: []const u8, plot: *Plot) void {
+/// A small chart, open: a rule above, its name, its latest value as the
+/// totals show theirs, what it counts, then the hour.
+fn SmallChart(title: []const u8, sub_title: []const u8, value: []const u8, plot: *Plot) void {
     Stack()
-        // Two to a row, one on a narrow screen; rows by operation, the
-        // big one, a row of its own.
-        .inlineStyle("{s}", .{if (plot == &operations_plot) "flex: 1 1 100%; min-width: 0;" else "flex: 1 1 calc(50% - 16px); min-width: min(100%, 360px);"})
-        .layout(.left_center)
-        .border(.thin(.palette(.text_color)))
-        .borderStyle(.dashed)
-        .padding(.all(16))
-        .spacing(2)
+        .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+        .border(.sharp(.{ .top = 1 }, .palette(.border_color_light)))
+        .padding(.{ .top = 14 })
+        .spacing(4)
         .children({
-        Text(title).font(20, 600, .palette(.text_color)).end();
-        Text(sub_title).font(14, 300, .palette(.text_color)).end();
-        Text(value).fontFamily(mono).font(14, 600, .palette(.text_color)).end();
+        Text(title).font(13, 300, Theme.text_muted).end();
+        Text(value).fontFamily(mono).font(22, 300, .palette(.text_color)).end();
+        Text(sub_title).font(12, 300, Theme.text_muted).inlineStyle("min-height: 2.4em;", .{}).end();
         plot.chart.render();
     });
 }
