@@ -184,6 +184,7 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
         .spacing(16)
         .padding(.all(16))
         .children({
+        PathToCrash(err);
         Box()
             .width(.percent(100))
             .layout(.x_between_center)
@@ -229,6 +230,127 @@ fn renderStackTrace(err: *ErrorStore.ErrorEvent) void {
                 if (hidden > 0) LibraryGap(hidden);
             });
         }
+    });
+}
+
+/// How many of the last actions, and of your frames nearest the crash,
+/// the path shows.
+const path_actions = 3;
+const path_frames = 4;
+
+/// What the user did last, into your code, to the crash: one line of
+/// steps, read left to right, that wraps on a narrow screen. The latest
+/// report's, as the list beneath is.
+fn PathToCrash(err: *ErrorStore.ErrorEvent) void {
+    if (!err.frames_loaded or !err.events_loaded) return;
+    const events = err.trace_events;
+    const actions = events[events.len -| path_actions..];
+    // Your frames, the crash site first.
+    var yours: [path_frames]*const ErrorStore.StackFrame = undefined;
+    var count: usize = 0;
+    var more: usize = 0;
+    for (err.stack_frames) |*frame| {
+        if (!frame.is_app_code) continue;
+        if (count < path_frames) {
+            yours[count] = frame;
+            count += 1;
+        } else more += 1;
+    }
+    if (actions.len == 0 and count == 0) return;
+    Stack()
+        .width(.percent(100))
+        .spacing(10)
+        .children({
+        Text("How it got here").font(13, 300, Theme.text_muted).end();
+        Box()
+            .width(.percent(100))
+            .layout(.top_left)
+            .wrap(.wrap)
+            .spacing(8)
+            .attribute("role", "list")
+            .ariaLabel("How it got here")
+            .children({
+            for (actions) |event| {
+                Step(
+                    if (event.element_id.len > 0) Vapor.fmtln("{s} {s}", .{ event.event_type, event.element_id }) else event.event_type,
+                    before(event.delta_ms),
+                    .action,
+                );
+                StepArrow();
+            }
+            if (more > 0) {
+                Step(Vapor.fmtln("⋯ {d} more", .{more}), "", .frame);
+                StepArrow();
+            }
+            var i = count;
+            while (i > 0) {
+                i -= 1;
+                const frame = yours[i];
+                const at = place(frame.*);
+                Step(
+                    if (frame.function.len > 0) frame.function else "(anonymous)",
+                    at[if (std.mem.lastIndexOfScalar(u8, at, '/')) |cut| cut + 1 else 0 ..],
+                    .frame,
+                );
+                StepArrow();
+            }
+            Step(if (err.message.len > 0) err.message else err.title, "crashed", .crash);
+        });
+    });
+}
+
+/// "2.0 s before", "350 ms before".
+fn before(delta_ms: i32) []const u8 {
+    const ms: u32 = @abs(delta_ms);
+    if (ms < 1000) return Vapor.fmtln("{d} ms before", .{ms});
+    return Vapor.fmtln("{d:.1} s before", .{@as(f64, @floatFromInt(ms)) / 1000});
+}
+
+const StepKind = enum { action, frame, crash };
+
+/// A step of the path: what it is in a box, and beneath, when or where.
+fn Step(label: []const u8, caption: []const u8, kind: StepKind) void {
+    Stack()
+        .spacing(4)
+        .attribute("role", "listitem")
+        .inlineStyle("min-width: 0; max-width: 100%;", .{})
+        .children({
+        Box()
+            .height(.px(32))
+            .layout(.left_center)
+            .padding(.xy(10, 0))
+            .background(if (kind == .crash) .palette(.danger) else .transparent)
+            .border(.thin(switch (kind) {
+                .action => .palette(.border_color_light),
+                .frame => .palette(.text_color),
+                .crash => .palette(.danger),
+            }))
+            .children({
+            Text(label)
+                .fontFamily(mono)
+                .font(12, if (kind == .crash) 500 else 300, switch (kind) {
+                    .action => Theme.text_muted,
+                    .frame => .palette(.text_color),
+                    .crash => .white,
+                })
+                .inlineStyle("white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", .{})
+                .end();
+        });
+        Text(caption)
+            .fontFamily(mono)
+            .font(11, 300, if (kind == .crash) .palette(.danger) else Theme.text_muted)
+            .inlineStyle("white-space: nowrap; min-height: 1.3em;", .{})
+            .end();
+    });
+}
+
+fn StepArrow() void {
+    Box()
+        .height(.px(32))
+        .layout(.center)
+        .attribute("aria-hidden", "true")
+        .children({
+        Icon(.arrow_right).font(12, 300, Theme.text_muted).end();
     });
 }
 

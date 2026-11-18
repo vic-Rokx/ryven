@@ -661,6 +661,13 @@ try {
   problems.length = 0;
   await send("Page.navigate", { url: site + "/errors" });
   await sleep(1500);
+  // The stack: the path to the crash, the crash site marked, a library
+  // frame left out until asked for.
+  await click("RuntimeError in drafts.save");
+  await expectText(["How it got here", "click save-draft", "1.0 s before", "crashed here", "1 library frame"]);
+  await click("show");
+  await expectText(["vapor.dispatchEvent", "events.zig:210"]);
+  await click("[yours 2]");
   await click("TypeError in exporter.download");
   await click("{metadata}");
   await expectText(['"format": "csv"']);
