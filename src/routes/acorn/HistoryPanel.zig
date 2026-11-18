@@ -221,7 +221,7 @@ pub fn render() void {
 
             Row()
                 .width(.expand)
-                .border(.thin(if (is_error) .hex("#ef4444") else .palette(.border_color_light)))
+                .border(.thin(if (is_error) .palette(.danger) else .palette(.border_color_light)))
                 .padding(.xy(10, 8))
                 .spacing(8)
                 .wrap(.wrap)
@@ -239,7 +239,7 @@ pub fn render() void {
                         // Status dot
                         Row()
                             .size(.squarePx(8))
-                            .background(if (is_error) .hex("#ef4444") else .hex("#10b981"))
+                            .background(if (is_error) .palette(.danger) else .palette(.success))
                             .radius(.all(4))
                             .children({});
                         Text(if (is_error) "Error" else Vapor.fmtArena("{d} rows", .{entry.row_count}, .frame))
@@ -260,7 +260,7 @@ pub fn render() void {
                 // ── Error message (if any) ──
                 if (is_error and entry.error_message.len > 0) {
                     Text(entry.error_message)
-                        .font(12, 300, .hex("#ef4444"))
+                        .font(12, 300, .palette(.danger))
                         .end();
                 }
 
@@ -302,7 +302,7 @@ pub fn render() void {
                         .padding(.xy(8, 4))
                         .pointer()
                         .textColor(.palette(.text_color))
-                        .hover(.{ .background = .hex("#ef4444"), .text_color = .palette(.background) })
+                        .hover(.{ .background = .palette(.danger), .text_color = .palette(.background) })
                         .children({
                         Icon(.trash)
                             .fontSize(12)

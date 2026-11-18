@@ -90,15 +90,6 @@ const SchemaColumn = struct {
     default: []const u8 = "",
     is_primary_key: bool = false,
     nullable: bool = true,
-    fn color(self: SchemaColumn) Vapor.Types.Color {
-        const eql = std.mem.eql;
-        if (eql(u8, self.type, "integer") or eql(u8, self.type, "bigint")) return .hex("#E20CB0");
-        if (eql(u8, self.type, "text")) return .hex("#91B44E");
-        if (eql(u8, self.type, "boolean")) return .palette(.tint);
-        if (eql(u8, self.type, "json") or eql(u8, self.type, "jsonb")) return .hex("#F45128");
-        if (std.ascii.startsWithIgnoreCase(self.type, "timestamp")) return .hex("#23DFB3");
-        return .palette(.text_color);
-    }
 };
 
 const Schema = struct {
@@ -690,10 +681,10 @@ fn FilterBtn() void {
         Row()
             .width(.px(32))
             .height(.px(32))
-            .background(if (filtering) .hex("#222160") else .transparent)
+            .background(if (filtering) .palette(.text_color) else .transparent)
             .edges("divider")
             .border(.sharp(.all(1), .palette(.border_color_light)))
-            .textColor(if (filtering) .white else .palette(.text_color))
+            .textColor(if (filtering) .palette(.background) else .palette(.text_color))
             .layout(.center)
             .hover(.{
                 .background = .palette(.tint),

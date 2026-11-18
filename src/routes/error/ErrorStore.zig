@@ -33,10 +33,10 @@ pub const Status = enum {
 
     pub fn color(self: Status) Vapor.Types.Color {
         return switch (self) {
-            .unresolved => .hex("#ef4444"),
-            .resolved => .hex("#10b981"),
-            .ignored => .hex("#6b7280"),
-            .regressed => .hex("#f59e0b"),
+            .unresolved => .palette(.danger),
+            .resolved => .palette(.success),
+            .ignored => .palette(.text_muted),
+            .regressed => .palette(.danger),
         };
     }
 };
@@ -58,10 +58,10 @@ pub const Severity = enum {
 
     pub fn color(self: Severity) Vapor.Types.Color {
         return switch (self) {
-            .fatal => .hex("#dc2626"),
-            .error_ => .hex("#ef4444"),
-            .warning => .hex("#f59e0b"),
-            .info => .hex("#3b82f6"),
+            .fatal => .palette(.danger),
+            .error_ => .palette(.danger),
+            .warning => .palette(.text_color),
+            .info => .palette(.text_muted),
         };
     }
 };

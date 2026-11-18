@@ -91,13 +91,7 @@ pub const Theme = struct {
     pub const text = Vapor.Types.Color.palette(.text_color);
     pub const text_secondary = Vapor.Types.Color.hex("#a1a1aa");
     pub const text_muted = Vapor.Types.Color.hex("#71717a");
-    pub const accent = Vapor.Types.Color.hex("#6366f1");
-    pub const accent_hover = Vapor.Types.Color.hex("#818cf8");
-    pub const success = Vapor.Types.Color.hex("#10b981");
     pub const warning = Vapor.Types.Color.hex("#F5590B");
-    pub const err = Vapor.Types.Color.hex("#ef4444");
-    pub const gradient_start = Vapor.Types.Color.hex("#6366f1");
-    pub const gradient_end = Vapor.Types.Color.hex("#8b5cf6");
 };
 
 fn selectNav(item: NavItem) void {

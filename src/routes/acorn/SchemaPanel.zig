@@ -20,15 +20,6 @@ const Column = struct {
     type: []const u8 = "",
     value: i64 = 0,
     default: []const u8 = "",
-    fn color(self: Column) Vapor.Types.Color {
-        const eql = std.mem.eql;
-        if (eql(u8, self.type, "integer") or eql(u8, self.type, "bigint")) return .hex("#E20CB0");
-        if (eql(u8, self.type, "text")) return .hex("#91B44E");
-        if (eql(u8, self.type, "boolean")) return .palette(.tint);
-        if (eql(u8, self.type, "json") or eql(u8, self.type, "jsonb")) return .hex("#F45128");
-        if (std.ascii.startsWithIgnoreCase(self.type, "timestamp")) return .hex("#23DFB3");
-        return .palette(.text_color);
-    }
 };
 
 const Schema = struct {
@@ -382,7 +373,7 @@ pub fn render() void {
                                 .font(14, 400, .palette(.text_color)),
                             Text(row.type)
                                 .fontStyle(.italic)
-                                .font(14, 300, row.color()),
+                                .font(14, 300, .palette(.text_muted)),
                         });
                     }
                 }
