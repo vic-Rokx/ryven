@@ -658,6 +658,7 @@ pub fn render() void {
         Totals();
         Activity();
         Metrics();
+        SessionsNow();
         SlowQueries();
         Upkeep();
         Vapor.Spacer(64).end();
@@ -1269,8 +1270,7 @@ pub fn Heading(title: []const u8) void {
         .end();
 }
 
-/// Rows by operation, big; the four small charts beneath; and the
-/// sessions running now.
+/// Rows by operation, big; the four small charts beneath.
 fn Metrics() void {
     Stack()
         .width(.percent(100))
@@ -1306,7 +1306,6 @@ fn Metrics() void {
             else
                 "On another session", latestValue(waitingLocks, whole), &locks_plot);
         });
-        SectionTable("Sessions", "On this database, the longest running first.", "/sessions", &activity, Sessions);
     });
 }
 
@@ -1336,22 +1335,7 @@ fn SlowQueries() void {
         .width(.percent(100))
         .spacing(16)
         .children({
-        Row()
-            .width(.percent(100))
-            .layout(.x_between_center)
-            .wrap(.wrap)
-            .spacing(12)
-            .children({
-            Heading("Where the time goes");
-            Vapor.Link(.{ .url = "/queries" })
-                .layout(.left_center)
-                .spacing(6)
-                .children({
-                Text("All queries").font(14, 300, .palette(.text_color)).end();
-                Icon(.arrow_right).font(14, 300, .palette(.text_color)).end();
-            });
-        });
-        Text("The statements that took the most of the database's time since the statistics were reset, and what that says to do.").font(14, 300, Theme.text_muted).end();
+        SectionHead("Where the time goes", "The statements that took the most of the database's time since the statistics were reset, and what that says to do.", .{ .url = "/queries", .label = "All queries" });
         switch (queries.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
             .failed => |f| if (std.mem.eql(u8, f.code, "42P01"))
@@ -1494,18 +1478,19 @@ fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
     });
 }
 
-fn Upkeep() void {
-    Stack()
-        .width(.percent(100))
-        .spacing(16)
-        .children({
-        Heading("Tables");
-        SectionTable("Upkeep", "Rows, scans, vacuums and analyzes; the largest first.", null, &tables, TableUpkeep);
-    });
+fn SessionsNow() void {
+    SectionTable("Sessions", "Running on this database now, the longest first.", .{ .url = "/sessions", .label = "All sessions" }, &activity, Sessions);
 }
 
-/// `more`, when there is one, is the page with all of it.
-fn SectionTable(title: []const u8, description: []const u8, more: ?[]const u8, section: *Section, comptime body: fn (Answer) void) void {
+fn Upkeep() void {
+    SectionTable("Tables", "Rows, scans, vacuums and analyzes; the largest first.", null, &tables, TableUpkeep);
+}
+
+const More = struct { url: []const u8, label: []const u8 };
+
+/// How each section below the activity opens: its heading, and the page
+/// with all of it when there is one, on a line; what it shows beneath.
+fn SectionHead(title: []const u8, description: []const u8, more: ?More) void {
     Stack()
         .width(.percent(100))
         .spacing(8)
@@ -1513,17 +1498,28 @@ fn SectionTable(title: []const u8, description: []const u8, more: ?[]const u8, s
         Row()
             .width(.percent(100))
             .layout(.x_between_center)
+            .wrap(.wrap)
+            .spacing(12)
             .children({
-            Text(title).font(18, 300, .palette(.text_color)).end();
-            if (more) |url| Vapor.Link(.{ .url = url })
+            Heading(title);
+            if (more) |m| Vapor.Link(.{ .url = m.url })
                 .layout(.left_center)
                 .spacing(6)
                 .children({
-                Text("See all").font(14, 300, .palette(.text_color)).end();
+                Text(m.label).font(14, 300, .palette(.text_color)).end();
                 Icon(.arrow_right).font(14, 300, .palette(.text_color)).end();
             });
         });
         Text(description).font(14, 300, Theme.text_muted).end();
+    });
+}
+
+fn SectionTable(title: []const u8, description: []const u8, more: ?More, section: *Section, comptime body: fn (Answer) void) void {
+    Stack()
+        .width(.percent(100))
+        .spacing(16)
+        .children({
+        SectionHead(title, description, more);
         switch (section.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
             .failed => |f| Problem(f.message),
@@ -1552,8 +1548,8 @@ const fixed_cell = "white-space: nowrap; overflow: hidden; text-overflow: ellips
 const flexible_cell = std.fmt.comptimePrint("white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: {d}px;", .{flexible_min});
 const row_padding = 8;
 
-/// A table under a solid header bar, that scrolls sideways on a narrow
-/// screen. A width of 0 takes the space left, and at least
+/// A table, open as the charts are: its names small above a rule, a
+/// hairline under each row; it scrolls sideways on a narrow screen. A width of 0 takes the space left, and at least
 /// `flexible_min`.
 fn Grid(
     comptime headers: []const []const u8,
@@ -1569,7 +1565,6 @@ fn Grid(
             .width(.percent(100))
             // `.minWidth` would replace the width: they share one slot.
             .inlineStyle(comptime std.fmt.comptimePrint("min-width: {d}px;", .{minWidth(widths)}), .{})
-            .border(.thin(.palette(.text_color)))
             .children({
             GridRow(headers, widths, true);
             for (answer.rows) |row| {
@@ -1590,17 +1585,16 @@ fn minWidth(comptime widths: []const f32) f32 {
 fn GridRow(values: []const []const u8, widths: []const f32, header: bool) void {
     Row()
         .width(.percent(100))
-        .padding(.xy(row_padding, 8))
+        .padding(.xy(row_padding, if (header) 6 else 10))
         .spacing(cell_gap)
         .layout(.left_center)
-        .background(if (header) .palette(.text_color) else .transparent)
-        .border(.bottom(1, .palette(.border_color_light)))
+        .border(.bottom(1, if (header) .palette(.text_color) else .palette(.border_color_light)))
         .children({
         for (values, widths) |value, w| {
             const cell = Text(value)
                 .width(if (w == 0) .grow else .px(w))
                 .fontFamily(if (header) "Barlow" else mono)
-                .font(if (header) 15 else 13, 300, if (header) .palette(.background) else .palette(.text_color));
+                .font(13, 300, if (header) Theme.text_muted else .palette(.text_color));
             const styled = if (w == 0) cell.inlineStyle(flexible_cell, .{}) else cell.inlineStyle(fixed_cell, .{});
             styled.end();
         }
