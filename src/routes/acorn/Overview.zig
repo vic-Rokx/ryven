@@ -658,7 +658,7 @@ pub fn render() void {
         Totals();
         Activity();
         Metrics();
-        Operations();
+        SlowQueries();
         Upkeep();
         Vapor.Spacer(64).end();
     });
@@ -1293,14 +1293,16 @@ fn Metrics() void {
             else
                 "Sessions waiting for another", latestValue(waitingLocks, whole), &locks_plot);
         });
+        ChartPanel("Rows by operation", "Per second. Click a name to hide it.", latestValue(rowsRead, perSecond), &operations_plot);
         SectionTable("Sessions", "On this database, the longest running first.", "/sessions", &activity, Sessions);
     });
 }
 
 fn ChartPanel(title: []const u8, sub_title: []const u8, value: []const u8, plot: *Plot) void {
     Stack()
-        // Two to a row, one on a narrow screen.
-        .inlineStyle("flex: 1 1 calc(50% - 16px); min-width: min(100%, 360px);", .{})
+        // Two to a row, one on a narrow screen; rows by operation, the
+        // big one, a row of its own.
+        .inlineStyle("{s}", .{if (plot == &operations_plot) "flex: 1 1 100%; min-width: 0;" else "flex: 1 1 calc(50% - 16px); min-width: min(100%, 360px);"})
         .layout(.left_center)
         .border(.thin(.palette(.text_color)))
         .borderStyle(.dashed)
@@ -1314,35 +1316,15 @@ fn ChartPanel(title: []const u8, sub_title: []const u8, value: []const u8, plot:
     });
 }
 
-/// Rows by operation over the hour, and the slowest statements.
-fn Operations() void {
-    Stack()
-        .width(.percent(100))
-        .spacing(32)
-        .children({
-        Stack()
-            .layout(.left_center)
-            .width(.percent(100))
-            .spacing(2)
-            .children({
-            Text("Rows by operation")
-                .font(22, 300, Theme.text)
-                .end();
-            Text("Per second. Click a name to hide it.").font(14, 300, Theme.text_muted).end();
-            operations_plot.chart.render();
-        });
-        SlowQueries();
-    });
-}
-
-/// Where the database's time went: the five statements that took the
-/// most of it, each with its share, what to do about it, and its plan a
-/// press away. The Queries page has the rest.
+/// Where the database's time went: the four statements that took the
+/// most of it, as panels like the activity's above. Each: its rank and a
+/// short name, its share of the time, its SQL, what the time is made of,
+/// what that says to do, and its plan a press away. The Queries page has
+/// the rest, and the longer advice.
 fn SlowQueries() void {
     Stack()
         .width(.percent(100))
-        .spacing(8)
-        .layout(.top_left)
+        .spacing(16)
         .children({
         Row()
             .width(.percent(100))
@@ -1350,12 +1332,7 @@ fn SlowQueries() void {
             .wrap(.wrap)
             .spacing(12)
             .children({
-            Stack()
-                .spacing(2)
-                .children({
-                Text("Where the time goes").font(22, 300, Theme.text).end();
-                Text("The statements that took the most of the database's time, since the statistics were reset.").font(14, 300, Theme.text_muted).end();
-            });
+            Heading("Where the time goes");
             Vapor.Link(.{ .url = "/queries" })
                 .layout(.left_center)
                 .spacing(6)
@@ -1364,6 +1341,7 @@ fn SlowQueries() void {
                 Icon(.arrow_right).font(14, 300, .palette(.text_color)).end();
             });
         });
+        Text("The statements that took the most of the database's time since the statistics were reset, and what that says to do.").font(14, 300, Theme.text_muted).end();
         switch (queries.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
             .failed => |f| if (std.mem.eql(u8, f.code, "42P01"))
@@ -1373,74 +1351,122 @@ fn SlowQueries() void {
             .ready => |a| if (a.rows.len == 0)
                 Text("Nothing here yet.").font(14, 300, Theme.text_secondary).end()
             else
-                Stack()
+                Box()
                     .width(.percent(100))
-                    .border(.top(1, .palette(.border_color_light)))
+                    .wrap(.wrap)
+                    .spacing(8)
                     .children({
-                    for (a.rows[0..@min(a.rows.len, 5)]) |row| TimeTaker(a, row);
+                    for (a.rows[0..@min(a.rows.len, 4)], 1..) |row, rank| TimeTaker(a, row, rank);
                 }),
         }
     });
 }
 
-/// A statement: its share of the time as a bar, the SQL on one line, what
-/// the time is made of, and what to do about it.
-fn TimeTaker(a: Answer, row: []const std.json.Value) void {
+/// "UPDATE orders", "SELECT order_items", "SELECT pg_sleep($1)": the verb
+/// and the table it acts on, else the statement's start.
+fn shortName(sql: []const u8) []const u8 {
+    const s = std.mem.trim(u8, sql, " \t\r\n");
+    const verb_end = std.mem.indexOfAny(u8, s, " \t\r\n") orelse return clip(s);
+    const verb = s[0..verb_end];
+    const after: ?[]const u8 = if (std.ascii.eqlIgnoreCase(verb, "UPDATE"))
+        s[verb_end..]
+    else if (std.ascii.indexOfIgnoreCase(s, if (std.ascii.eqlIgnoreCase(verb, "INSERT")) " INTO " else " FROM ")) |at|
+        s[at + 6 ..]
+    else
+        null;
+    const rest = std.mem.trimStart(u8, after orelse return clip(s), " \t\r\n");
+    const name = rest[0 .. std.mem.indexOfAny(u8, rest, " \t\r\n(,;") orelse rest.len];
+    if (name.len == 0) return clip(s);
+    return Vapor.fmtln("{s} {s}", .{ verb, name });
+}
+
+fn clip(s: []const u8) []const u8 {
+    const line = s[0 .. std.mem.indexOfScalar(u8, s, '\n') orelse s.len];
+    return if (line.len <= 28) line else Vapor.fmtln("{s}…", .{line[0..27]});
+}
+
+fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
     const sql = text(a.get(row, "query"));
     const share = float(a.get(row, "percent_of_time")) orelse 0;
     const mean = float(a.get(row, "mean_ms")) orelse 0;
     const calls = int(a.get(row, "calls")) orelse 0;
+    const v = Queries.verdict(mean, calls, int(a.get(row, "bytes_per_call")) orelse 0);
     Stack()
-        .width(.percent(100))
-        .padding(.xy(0, 16))
-        .spacing(10)
-        .border(.bottom(1, .palette(.border_color_light)))
+        .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+        .padding(.all(16))
+        .spacing(12)
+        .border(.sharp(.all(1), .palette(.text_color)))
+        .borderStyle(.dashed)
         .children({
-        Row()
+        Box()
             .width(.percent(100))
-            .layout(.x_between_center)
-            .spacing(16)
+            .layout(.left_center)
+            .spacing(8)
             .children({
-            Text(sql)
-                .fontFamily(mono)
-                .font(13, 400, .palette(.text_color))
-                .inlineStyle("min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;", .{})
+            Box()
+                .height(.px(32))
+                .width(.px(32))
+                .layout(.center)
+                .background(.hex("#1C1917"))
+                .inlineStyle("flex-shrink: 0;", .{})
+                .children({
+                Text(Vapor.fmtln("{d}", .{rank})).fontFamily(mono).font(14, 300, .white).end();
+            });
+            Text(shortName(sql))
+                .font(14, 300, Theme.text)
+                .inlineStyle("min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;", .{})
                 .end();
+        });
+        Stack()
+            .spacing(2)
+            .children({
             Text(if (share < 0.1) "<0.1%" else Vapor.fmtln("{d:.1}%", .{share}))
                 .fontFamily(mono)
-                .font(18, 300, .palette(.text_color))
-                .inlineStyle("flex-shrink: 0;", .{})
+                .font(22, 100, Theme.text)
                 .end();
+            Text("of the time").font(12, 300, Theme.text_muted).end();
+        });
+        // Three lines of it, the same height in every panel.
+        Text(sql)
+            .fontFamily(mono)
+            .font(12, 300, Theme.text_muted)
+            .inlineStyle("height: 4.5em; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;", .{})
+            .end();
+        Stack()
+            .width(.percent(100))
+            .spacing(6)
+            .children({
+            Box()
+                .width(.percent(100))
+                .height(.px(6))
+                .background(.palette(.highlight_color))
+                .children({
+                Box()
+                    .height(.percent(100))
+                    .background(.palette(.chart_1))
+                    .inlineStyle("width: {d:.1}%;", .{@min(share, 100)})
+                    .end();
+            });
+            Box()
+                .width(.percent(100))
+                .layout(.x_between_center)
+                .children({
+                Vapor.Code(Vapor.fmtln("{s} × {s}", .{ Queries.ms(mean), count(calls) })).font(12, 300, Theme.text_muted).end();
+                Vapor.Code(Queries.ms(float(a.get(row, "total_ms")))).font(12, 300, Theme.text_muted).end();
+            });
         });
         Box()
             .width(.percent(100))
-            .height(.px(4))
-            .background(.palette(.highlight_color))
-            .children({
-            Box()
-                .height(.percent(100))
-                .background(.palette(.chart_1))
-                .inlineStyle("width: {d:.1}%;", .{@min(share, 100)})
-                .end();
-        });
-        Row()
-            .width(.percent(100))
             .layout(.x_between_center)
-            .wrap(.wrap)
-            .spacing(12)
+            .spacing(8)
+            .inlineStyle("margin-top: auto;", .{})
             .children({
-            Stack()
-                .spacing(6)
-                .inlineStyle("min-width: 0; flex: 1 1 320px;", .{})
-                .children({
-                Text(Vapor.fmtln("{s} a run × {s} runs = {s}", .{ Queries.ms(mean), count(calls), Queries.ms(float(a.get(row, "total_ms"))) }))
-                    .fontFamily(mono)
-                    .font(12, 300, Theme.text_muted)
-                    .end();
-                if (Queries.diagnosis(mean, calls, int(a.get(row, "bytes_per_call")) orelse 0)) |advice| Queries.Advice(advice);
-            });
+            Text(if (v) |verdict| verdict.short() else "Nothing stands out")
+                .font(12, 300, if (v != null) Theme.text else Theme.text_muted)
+                .inlineStyle("min-width: 0;", .{})
+                .end();
             ButtonCtx(Queries.openExplain, .{ sql, int(a.get(row, "server_version_num")) orelse 0 })
-                .ariaLabel("Explain")
+                .ariaLabel(Vapor.fmtln("Explain statement {d}", .{rank}))
                 .layout(.center)
                 .spacing(6)
                 .padding(.xy(10, 6))
@@ -1449,9 +1475,10 @@ fn TimeTaker(a: Answer, row: []const std.json.Value) void {
                 .border(.thin(.palette(.border_color_light)))
                 .textColor(.palette(.text_color))
                 .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
+                .inlineStyle("flex-shrink: 0;", .{})
                 .children({
                 Icon(.diagram_3).font(13, 400, null).end();
-                Text("Explain").font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+                Text("Explain").font(13, 300, null).end();
             });
         });
     });

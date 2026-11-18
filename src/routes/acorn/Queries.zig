@@ -98,9 +98,33 @@ pub fn openExplain(sql: []const u8, version: i64) void {
 /// average run, `calls` the runs counted, `bytes` what a run read, from
 /// memory or disk.
 pub fn diagnosis(mean_ms: f64, calls: i64, bytes: i64) ?[]const u8 {
-    if (mean_ms >= 100 and bytes >= 8 << 20) return Vapor.fmtln("Slow on every run, reading {s} each time. Explain it: a Seq Scan over a large table usually wants an index.", .{Overview.bytes(bytes)});
-    if (mean_ms >= 100) return "Slow on every run, yet it reads little: the time goes to waiting, on a lock another transaction holds (see Sessions) or in what it calls.";
-    if (calls >= 1000 and mean_ms < 10) return Vapor.fmtln("Quick, but run {s} times. Often a loop in the app: fetch these together in one statement, or cache the answer.", .{Overview.count(calls)});
+    return switch (verdict(mean_ms, calls, bytes) orelse return null) {
+        .scans => Vapor.fmtln("Slow on every run, reading {s} each time. Explain it: a Seq Scan over a large table usually wants an index.", .{Overview.bytes(bytes)}),
+        .waits => "Slow on every run, yet it reads little: the time goes to waiting, on a lock another transaction holds (see Sessions) or in what it calls.",
+        .repeats => Vapor.fmtln("Quick, but run {s} times. Often a loop in the app: fetch these together in one statement, or cache the answer.", .{Overview.count(calls)}),
+    };
+}
+
+/// Which of `diagnosis`'s three a statement is, if any.
+pub const Verdict = enum {
+    scans,
+    waits,
+    repeats,
+
+    /// The verdict in a few words, for the overview's cards.
+    pub fn short(v: Verdict) []const u8 {
+        return switch (v) {
+            .scans => "Reads a lot: an index, likely",
+            .waits => "Waits: a lock, or what it calls",
+            .repeats => "Run often: a loop in the app?",
+        };
+    }
+};
+
+pub fn verdict(mean_ms: f64, calls: i64, bytes: i64) ?Verdict {
+    if (mean_ms >= 100 and bytes >= 8 << 20) return .scans;
+    if (mean_ms >= 100) return .waits;
+    if (calls >= 1000 and mean_ms < 10) return .repeats;
     return null;
 }
 
