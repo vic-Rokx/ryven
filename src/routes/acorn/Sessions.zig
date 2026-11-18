@@ -236,7 +236,7 @@ fn Sessions(a: Answer) void {
     if (blockers > 0) Locks(a);
     Stack()
         .width(.percent(100))
-        .spacing(16)
+        .spacing(24)
         .children({
         Row()
             .spacing(16)
@@ -292,16 +292,15 @@ fn Locks(a: Answer) void {
     Stack()
         .width(.percent(100))
         .spacing(16)
-        .padding(.all(20))
-        .responsive(.mobile, .{ .padding = .all(14) })
-        .border(.thin(.palette(.danger)))
+        .padding(.{ .top = 16 })
+        .border(.sharp(.{ .top = 2 }, .palette(.danger)))
         .children({
         Row()
             .layout(.left_center)
             .spacing(8)
             .children({
-            Icon(.exclamation_triangle).font(16, 400, .palette(.danger)).end();
-            Text("Waiting on a lock").font(16, 400, .palette(.text_color)).end();
+            Icon(.exclamation_triangle).font(18, 400, .palette(.danger)).end();
+            Text("Waiting on a lock").font(18, 300, .palette(.text_color)).end();
         });
         for (a.rows) |row| {
             if (blocking(a, row) == 0 or isWaiting(a, row)) continue;
@@ -355,12 +354,12 @@ fn Session(a: Answer, row: []const std.json.Value) void {
     const wait_type = text(a.get(row, "wait_event_type"));
     const blocks = blocking(a, row);
     const waiting_for = text(a.get(row, "waiting_for"));
+    // Open, under a rule: red when it holds others up or waits.
     Stack()
         .width(.percent(100))
-        .padding(.all(20))
-        .responsive(.mobile, .{ .padding = .all(14) })
+        .padding(.{ .top = 16 })
         .spacing(14)
-        .border(.thin(if (blocks > 0 or isWaiting(a, row)) .palette(.danger) else .palette(.border_color_light)))
+        .border(.sharp(.{ .top = 1 }, if (blocks > 0 or isWaiting(a, row)) .palette(.danger) else .palette(.border_color_light)))
         .children({
         Row()
             .width(.percent(100))
@@ -429,7 +428,7 @@ fn Figure(label: []const u8, value: []const u8) void {
         .spacing(2)
         .children({
         Text(label).font(12, 300, Theme.text_muted).end();
-        Text(value).fontFamily(mono).font(15, 400, .palette(.text_color)).end();
+        Text(value).fontFamily(mono).font(15, 300, .palette(.text_color)).end();
     });
 }
 

@@ -204,7 +204,7 @@ pub fn render() void {
             else
                 Stack()
                     .width(.percent(100))
-                    .spacing(16)
+                    .spacing(28)
                     .children({
                     for (a.rows) |row| Statement(a, row);
                 }),
@@ -233,12 +233,12 @@ fn Statement(a: Answer, row: []const std.json.Value) void {
     const hit = float(a.get(row, "cache_hit_ratio"));
     const temp = int(a.get(row, "temp_bytes")) orelse 0;
     const version = int(a.get(row, "server_version_num")) orelse 0;
+    // Open, under a rule, as the Overview's sections are.
     Stack()
         .width(.percent(100))
-        .padding(.all(20))
-        .responsive(.mobile, .{ .padding = .all(14) })
+        .padding(.{ .top = 16 })
         .spacing(14)
-        .border(.thin(.palette(.border_color_light)))
+        .border(.sharp(.{ .top = 1 }, .palette(.border_color_light)))
         .children({
         // Three lines of it; the editor has the rest.
         Text(sql)
@@ -258,7 +258,7 @@ fn Statement(a: Answer, row: []const std.json.Value) void {
                 .children({
                 Box()
                     .height(.percent(100))
-                    .background(.palette(.tint))
+                    .background(.palette(.chart_1))
                     .inlineStyle("width: {d:.1}%;", .{@min(share, 100)})
                     .end();
             });
@@ -310,7 +310,7 @@ fn Figure(label: []const u8, value: []const u8) void {
         .spacing(2)
         .children({
         Text(label).font(12, 300, Theme.text_muted).end();
-        Text(value).fontFamily(mono).font(15, 400, .palette(.text_color)).end();
+        Text(value).fontFamily(mono).font(15, 300, .palette(.text_color)).end();
     });
 }
 
