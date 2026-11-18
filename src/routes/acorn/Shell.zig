@@ -348,6 +348,35 @@ pub fn renderNavigation() void {
                             })
                             .onHover(onHoverNav, .{is_active})
                             .children({
+                            Row()
+                                .height(.px(40))
+                                .width(.px(40))
+                                .layout(.center)
+                                .children({
+                                Icon(nav_item.icon())
+                                    .font(14, 100, if (nav_item == selected_nav) .palette(.background) else Theme.text_secondary)
+                                    .end();
+                            });
+
+                            Stack()
+                                .width(.percent(100))
+                                .layout(.left_center)
+                                .children({
+                                Text(nav_item.label())
+                                    .layout(.left_center)
+                                    .animationEnter("opaque-fade-in")
+                                    .animationExit("opaque-fade-out")
+                                    .fontFamily(font_family)
+                                    .font(14, 100, if (is_active) .palette(.background) else Theme.text_secondary)
+                                    .end();
+                            });
+
+                            // The corners last, so the icon and the label
+                            // keep their places as the item is chosen or
+                            // left. Drawn first, they moved both when they
+                            // went: the label's box became the icon's, and
+                            // the label, fading out in it, pushed the icon
+                            // right for a moment.
                             if (is_active) {
                                 const border_tl: Vapor.Types.Border = if (!is_hovered) .sharp(.{ .bottom = 1, .right = 1 }, .palette(.tint)) else .sharp(.{ .top = 1, .left = 1 }, .darken(.palette(.tint), 0.5));
                                 const border_tl_pos: Vapor.Types.Position = if (!is_hovered) .tl(.px(-6), .px(-6), .absolute) else .tl(.px(-1), .px(-1), .absolute);
@@ -394,29 +423,6 @@ pub fn renderNavigation() void {
                             } else {
                                 Vapor.Null();
                             }
-
-                            Row()
-                                .height(.px(40))
-                                .width(.px(40))
-                                .layout(.center)
-                                .children({
-                                Icon(nav_item.icon())
-                                    .font(14, 100, if (nav_item == selected_nav) .palette(.background) else Theme.text_secondary)
-                                    .end();
-                            });
-
-                            Stack()
-                                .width(.percent(100))
-                                .layout(.left_center)
-                                .children({
-                                Text(nav_item.label())
-                                    .layout(.left_center)
-                                    .animationEnter("opaque-fade-in")
-                                    .animationExit("opaque-fade-out")
-                                    .fontFamily(font_family)
-                                    .font(14, 100, if (is_active) .palette(.background) else Theme.text_secondary)
-                                    .end();
-                            });
                         });
                     }
                 });
