@@ -121,28 +121,28 @@ fn Roles(a: Answer) void {
     if (connected_as_super) Reader(database);
     Stack()
         .width(.percent(100))
-        .spacing(16)
+        .spacing(28)
         .children({
         for (a.rows) |row| Role(a, row);
     });
 }
 
 /// The dashboard connects as a superuser: the role to use instead.
+/// Open, as the Overview's sections are, under a rule in the tint.
 fn Reader(database: []const u8) void {
     const sql = readerSql(database);
     Stack()
         .width(.percent(100))
         .spacing(14)
-        .padding(.all(20))
-        .responsive(.mobile, .{ .padding = .all(14) })
-        .border(.thin(.palette(.tint)))
+        .padding(.{ .top = 16 })
+        .border(.sharp(.{ .top = 2 }, .palette(.tint)))
         .children({
         Row()
             .layout(.left_center)
             .spacing(8)
             .children({
-            Icon(.shield_check).font(16, 400, .palette(.tint)).end();
-            Text("The dashboard connects as a superuser").font(16, 400, .palette(.text_color)).end();
+            Icon(.shield_check).font(18, 400, .palette(.tint)).end();
+            Text("The dashboard connects as a superuser").font(18, 300, .palette(.text_color)).end();
         });
         Text("Anything typed in the SQL editor runs with every right. A role of its own that can only read is safer: create it, give it a password, and put it in DATABASE_URL. With it the dashboard shows everything, and can change nothing.")
             .font(14, 300, Theme.text_muted)
@@ -171,11 +171,13 @@ fn Tag(label: []const u8, loud: bool) void {
         .font(11, 400, if (loud) .white else .palette(.text_color))
         .padding(.xy(8, 3))
         .background(if (loud) .palette(.danger) else .transparent)
-        .border(.thin(if (loud) .palette(.danger) else .palette(.text_color)))
+        .border(.thin(if (loud) .palette(.danger) else .palette(.border_color_light)))
         .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap;", .{})
         .end();
 }
 
+/// A role, open under a rule: dark for the one the dashboard connects
+/// as, faint for the rest.
 fn Role(a: Answer, row: []const std.json.Value) void {
     const name = text(a.get(row, "name"));
     const tables = int(a.get(row, "tables")) orelse 0;
@@ -184,10 +186,9 @@ fn Role(a: Answer, row: []const std.json.Value) void {
     const limit = int(a.get(row, "connection_limit")) orelse -1;
     Stack()
         .width(.percent(100))
-        .padding(.all(20))
-        .responsive(.mobile, .{ .padding = .all(14) })
+        .padding(.{ .top = 16 })
         .spacing(14)
-        .border(.thin(if (flag(a, row, "is_current")) .palette(.text_color) else .palette(.border_color_light)))
+        .border(.sharp(.{ .top = 1 }, if (flag(a, row, "is_current")) .palette(.text_color) else .palette(.border_color_light)))
         .children({
         Row()
             .width(.percent(100))
@@ -230,7 +231,7 @@ fn Figure(label: []const u8, value: []const u8) void {
         .spacing(2)
         .children({
         Text(label).font(12, 300, Theme.text_muted).end();
-        Text(value).fontFamily(mono).font(15, 400, .palette(.text_color)).end();
+        Text(value).fontFamily(mono).font(15, 300, .palette(.text_color)).end();
     });
 }
 
