@@ -206,9 +206,11 @@ fn List(a: Answer) void {
         }).font(14, 300, Theme.text_muted).end();
         return;
     }
+    // Open, as the Overview's tables are: under a rule, a hairline
+    // between each.
     Stack()
         .width(.percent(100))
-        .spacing(12)
+        .border(.sharp(.{ .top = 1 }, .palette(.text_color)))
         .children({
         for (a.rows) |row| if (matches(a, row)) Extension(a, row);
     });
@@ -240,10 +242,9 @@ fn Extension(a: Answer, row: []const std.json.Value) void {
     const outdated = installed and newest.len > 0 and !std.mem.eql(u8, newest, version);
     Stack()
         .width(.percent(100))
-        .padding(.all(16))
-        .responsive(.mobile, .{ .padding = .all(12) })
-        .spacing(10)
-        .border(.thin(if (installed) .palette(.text_color) else .palette(.border_color_light)))
+        .padding(.xy(0, 16))
+        .spacing(8)
+        .border(.bottom(1, .palette(.border_color_light)))
         .children({
         Row()
             .width(.percent(100))
