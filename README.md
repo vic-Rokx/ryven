@@ -5,13 +5,16 @@ at your database, in your browser. It shows at once whether the database
 is healthy (its size, connections and cache hits, what the advisors found,
 your app's open errors, the statement taking the most time, WAL
 archiving), then the last hour of its activity in charts. It lists the
-statements that take its time (from pg_stat_statements, with an EXPLAIN a
-click away), shows who is connected and who is blocking whom (and can
-cancel or close a session), and points out what is worth fixing (unused
-and duplicate indexes, foreign keys without one, dead rows, sequences
-running out, sessions idle in a transaction). It reads and changes rows
+statements that take its time (from pg_stat_statements, each with what
+its time suggests and an EXPLAIN a click away), shows who is connected
+and who is blocking whom (and can cancel or close a session), and points
+out what is worth fixing (unused and duplicate indexes, foreign keys
+without one, dead rows, sequences running out, sessions idle in a
+transaction). It shows who can reach the database and what each role may
+do, and enables, updates or removes extensions. It reads and changes rows
 and a table's structure, each change shown as SQL before it runs, runs
-SQL with `EXPLAIN ANALYZE`, and shows the crashes your vapor app reports.
+SQL with `EXPLAIN ANALYZE`, and shows the crashes your vapor app reports,
+with the path to each.
 
 ![The overview: the database's health at a glance](docs/overview.png)
 
@@ -22,6 +25,8 @@ SQL with `EXPLAIN ANALYZE`, and shows the crashes your vapor app reports.
 | ![The row editor](docs/row-editor.png) | ![The structure tab, with a column being added](docs/structure.png) |
 | **The SQL editor** | **`EXPLAIN ANALYZE`, rolled back** |
 | ![The SQL editor, with a query's results](docs/sql-editor.png) | ![A query plan with timings](docs/explain.png) |
+| **Who can reach it, and what each may do** | **Extensions, enabled here** |
+| ![The roles page](docs/roles.png) | ![The extensions page](docs/extensions.png) |
 
 It is written in Zig on the [Senet](https://github.com/senet-toolbox)
 stack:
