@@ -157,6 +157,9 @@ const history = struct {
     /// Holds `samples`; reset for each answer.
     var arena: std.heap.ArenaAllocator = undefined;
     var samples: []const Sample = &.{};
+    /// Whether an answer has come, so the page can say the charts are
+    /// collecting only once it knows.
+    var loaded = false;
     /// The newest sample the charts were drawn from, so an answer with
     /// nothing new draws nothing.
     var drawn: ?Sample = null;
@@ -173,6 +176,7 @@ const history = struct {
             return;
         };
         samples = parsed.samples;
+        loaded = true;
         const newest = latest() orelse return;
         if (drawn) |d| {
             var a = d;
@@ -254,7 +258,15 @@ fn bucketSeconds() i64 {
 // light theme, white in the dark).
 const accent: Vapor.Types.Color = .palette(.chart_1);
 const bar_color: Vapor.Types.Color = .transparentize(.palette(.chart_1), 0.85);
-const empty_text = "Collecting samples, one every 10 seconds";
+/// The charts wait for a minute of samples: a few at the right edge of a
+/// ten-minute window read as a broken chart, not an early one. Until then
+/// they are blank, and `Collecting` says when they begin.
+const first_samples = 6;
+const sample_seconds = 10;
+
+fn collecting() bool {
+    return history.samples.len < first_samples;
+}
 
 /// What a chart shows of a sample.
 const Measure = *const fn (Sample) ?f64;
@@ -325,7 +337,7 @@ fn drawBars(plot: *Plot, name: []const u8, of: Measure, format: Chart.Formatter)
         sums[bucket] += of(s) orelse continue;
         counts[bucket] += 1;
     }
-    const points: []Chart.Point = if (history.samples.len == 0) &.{} else arena.alloc(Chart.Point, buckets) catch return;
+    const points: []Chart.Point = if (collecting()) &.{} else arena.alloc(Chart.Point, buckets) catch return;
     for (points, 0..) |*p, i| p.* = .{
         .x = @floatFromInt(i + 1),
         .y = if (counts[i] == 0) 0 else sums[i] / @as(f64, @floatFromInt(counts[i])),
@@ -334,7 +346,7 @@ fn drawBars(plot: *Plot, name: []const u8, of: Measure, format: Chart.Formatter)
         .height = 160,
         .width = 280,
         .margin = .{ .top = 20, .bottom = 0, .left = 0, .right = 0 },
-        .empty_text = empty_text,
+        .empty_text = "",
         .zoom = .none,
     });
     chart.addSeries(.bar, name, points, .{
@@ -362,13 +374,13 @@ fn drawLines(plot: *Plot, specs: []const LineSpec, format: Chart.Formatter, big:
         .show_line = true,
         .show_bottom_line = !big,
         .margin = .{ .top = if (big) 20 else 8, .bottom = if (big) 28 else 8, .left = if (big) 64 else 48, .right = 8 },
-        .empty_text = empty_text,
+        .empty_text = "",
         .tooltip_total = false,
     });
     var top: f64 = 0;
     for (specs) |spec| {
         var points: std.ArrayList(Chart.Point) = .empty;
-        for (history.samples) |s| {
+        for (if (collecting()) &.{} else history.samples) |s| {
             const y = spec.of(s) orelse continue;
             top = @max(top, y);
             points.append(arena, .{ .x = -@as(f64, @floatFromInt(s.seconds_ago)) / 60, .y = y }) catch return;
@@ -392,7 +404,7 @@ fn drawLines(plot: *Plot, specs: []const LineSpec, format: Chart.Formatter, big:
     });
     // A line flat at 0 still gets an axis from 0 up.
     chart.yAxis(.{ .formatter = format, .tick_count = if (big) 6 else 3, .show_axis_line = false, .scale = .{ .domain = if (top == 0) .{ .manual = .{ 0, 1 } } else .auto_zero } });
-    if (big) chart.legend(.{ .position = .top_right, .direction = .row, .text_color = .palette(.text_color) });
+    if (big and !collecting()) chart.legend(.{ .position = .top_right, .direction = .row, .text_color = .palette(.text_color) });
     chart.build() catch {};
 }
 
@@ -1206,15 +1218,38 @@ fn agoMs(ms: i64) []const u8 {
 
 /// The four bar charts: the hour at a glance.
 fn Activity() void {
-    Box()
+    Stack()
         .width(.percent(100))
-        .wrap(.wrap)
-        .spacing(8)
+        .spacing(12)
         .children({
-        Panel("Transactions", latestValue(commits, perSecond), &transactions_plot, .broadcast);
-        Panel("Rows read", latestValue(rowsRead, perSecond), &rows_read_plot, .database);
-        Panel("Rows written", latestValue(rowsWritten, perSecond), &rows_written_plot, .pencil);
-        Panel("Rollbacks", latestValue(rollbacks, perSecond), &rollbacks_plot, .bug);
+        Collecting();
+        Box()
+            .width(.percent(100))
+            .wrap(.wrap)
+            .spacing(8)
+            .children({
+            Panel("Transactions", latestValue(commits, perSecond), &transactions_plot, .broadcast);
+            Panel("Rows read", latestValue(rowsRead, perSecond), &rows_read_plot, .database);
+            Panel("Rows written", latestValue(rowsWritten, perSecond), &rows_written_plot, .pencil);
+            Panel("Rollbacks", latestValue(rollbacks, perSecond), &rollbacks_plot, .bug);
+        });
+    });
+}
+
+/// While the charts wait for their first minute: how long, once. The
+/// figures above each show the latest sample meanwhile.
+fn Collecting() void {
+    if (!history.loaded or !collecting()) return;
+    const left = (first_samples - history.samples.len) * sample_seconds;
+    Box()
+        .layout(.left_center)
+        .spacing(8)
+        .attribute("role", "status")
+        .children({
+        Box().width(.px(6)).height(.px(6)).background(accent).end();
+        Text(Vapor.fmtln("Collecting samples, one every {d} seconds; the charts begin in about {d} s.", .{ sample_seconds, left }))
+            .font(13, 300, Theme.text_muted)
+            .end();
     });
 }
 

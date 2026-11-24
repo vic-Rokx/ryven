@@ -340,8 +340,9 @@ try {
   const u = new URL(databaseUrl);
   await expectText([`${u.protocol}//${u.username}@${u.host}${u.pathname}`]);
   if ((await pageText()).includes(`${u.username}:${u.password}@`)) fail("the overview shows the database's password");
+  // The charts begin once the backend has a minute of samples.
   let charted = false;
-  for (let i = 0; i < 60 && !charted; i++) {
+  for (let i = 0; i < 180 && !charted; i++) {
     charted = !(await pageText()).includes("Collecting samples") && (await evaluate(`document.querySelectorAll("g.chart").length`)) === 9;
     if (!charted) await sleep(500);
   }
