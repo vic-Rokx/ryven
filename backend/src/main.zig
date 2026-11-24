@@ -9,7 +9,7 @@ pub fn main(init: std.process.Init) !void {
     // `ryven postgres://...`: the database to show, as DATABASE_URL would.
     const args = try init.minimal.args.toSlice(arena);
     if (args.len > 2 or (args.len == 2 and std.mem.startsWith(u8, args[1], "-"))) {
-        std.log.err("usage: {s} [DATABASE_URL]; every other setting is an environment variable (see .env.example)", .{std.fs.path.basename(args[0])});
+        std.log.err("usage: {s} [DATABASE_URL]; every other setting is an environment variable, each in https://github.com/vic-Rokx/ryven/blob/main/backend/.env.example", .{std.fs.path.basename(args[0])});
         std.process.exit(2);
     }
     if (args.len == 2) try init.environ_map.put("DATABASE_URL", args[1]);
