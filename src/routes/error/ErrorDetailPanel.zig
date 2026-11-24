@@ -289,7 +289,7 @@ fn PathToCrash(err: *ErrorStore.ErrorEvent) void {
                 const at = place(frame.*);
                 Step(
                     if (frame.function.len > 0) frame.function else "(anonymous)",
-                    at[if (std.mem.lastIndexOfScalar(u8, at, '/')) |cut| cut + 1 else 0 ..],
+                    at[if (std.mem.lastIndexOfScalar(u8, at, '/')) |cut| cut + 1 else 0..],
                     .frame,
                 );
                 StepArrow();
