@@ -135,27 +135,32 @@ function findChrome() {
 }
 
 const profile = mkdtempSync(join(tmpdir(), "ryven-browser-"));
-const debugPort = 9200 + Math.floor(Math.random() * 700);
 const chrome = spawn(findChrome(), [
   "--headless=new",
   "--disable-gpu",
   "--no-first-run",
   "--no-default-browser-check",
   "--no-sandbox", // CI containers run as root
-  `--remote-debugging-port=${debugPort}`,
+  // Chrome picks a free port and writes it to DevToolsActivePort in the
+  // profile, so no other process can hold the one it was given.
+  "--remote-debugging-port=0",
   `--user-data-dir=${profile}`,
   "about:blank",
 ], { stdio: "ignore" });
+let chromeExit = null;
+chrome.on("exit", (code, signal) => (chromeExit = signal ?? code));
 
+// A cold runner can take a while to start it the first time.
 let targets;
-for (let i = 0; i < 100 && !targets; i++) {
+for (let i = 0; i < 300 && !targets && chromeExit === null; i++) {
   try {
-    targets = await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json();
+    const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+    targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
   } catch {
     await sleep(100);
   }
 }
-if (!targets) throw new Error("Chrome did not start");
+if (!targets) throw new Error(chromeExit === null ? "Chrome did not start in 30 s" : `Chrome exited (${chromeExit}) before it started`);
 const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
 await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
 
