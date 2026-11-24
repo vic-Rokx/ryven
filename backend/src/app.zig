@@ -58,7 +58,7 @@ const Job = struct {
 /// One of the `/errors` routes: reverb-errors' tables, written by the app
 /// being watched.
 const ErrorsCall = struct {
-    what: enum { groups, frames, events, args, request, timeseries, set_status, delete_group, delete_resolved },
+    what: enum { groups, frames, events, args, request, paths, timeseries, set_status, delete_group, delete_resolved },
     /// A group's id, from the path.
     id: [36]u8 = @splat(0),
     status: errors.read.Status = .unresolved,
@@ -139,6 +139,7 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/errors/groups/:id/frames", getErrorFrames, &.{});
     try server.get("/errors/groups/:id/request", getErrorRequest, &.{});
     try server.get("/errors/groups/:id/events", getErrorEvents, &.{});
+    try server.get("/errors/groups/:id/paths", getErrorPaths, &.{});
     try server.get("/errors/groups/:id/args", getErrorArgs, &.{});
     try server.get("/errors/timeseries", getErrorTimeseries, &.{});
     try server.post("/errors/groups/:id/status", postErrorStatus, &.{});
@@ -424,6 +425,10 @@ fn getErrorEvents(ctx: *Context) !void {
     try deferErrors(ctx, .{ .what = .events });
 }
 
+fn getErrorPaths(ctx: *Context) !void {
+    try deferErrors(ctx, .{ .what = .paths });
+}
+
 fn getErrorArgs(ctx: *Context) !void {
     try deferErrors(ctx, .{ .what = .args });
 }
@@ -521,6 +526,37 @@ fn latestRequest(conn: *pg.Conn, arena: Allocator, id: []const u8) ![]const u8 {
     return arena.dupe(u8, try row.get([]const u8, 0));
 }
 
+/// The ways a group's recent reports reached the crash: each distinct run
+/// of app frames (none under `lib/`), innermost first, with how many
+/// reports took it and when one last did, the most taken first. A group is
+/// one crash site, so its reports can still come from different callers.
+fn crashPaths(conn: *pg.Conn, arena: Allocator, id: []const u8) ![]const u8 {
+    if (!isUuid(id)) return error.InvalidId;
+    var row = (conn.row(
+        \\WITH recent AS (
+        \\  SELECT id, timestamp FROM error_reports WHERE group_id = $1::uuid
+        \\  ORDER BY timestamp DESC LIMIT 1000
+        \\), stacks AS (
+        \\  SELECT r.timestamp,
+        \\    coalesce(jsonb_agg(jsonb_build_object('function', f.function_name, 'file', f.file, 'line', f.line)
+        \\      ORDER BY f.position) FILTER (WHERE f.id IS NOT NULL AND coalesce(f.file, '') NOT LIKE 'lib/%'), '[]') AS frames
+        \\  FROM recent r LEFT JOIN stack_frames f ON f.error_report_id = r.id
+        \\  GROUP BY r.id, r.timestamp
+        \\)
+        \\SELECT coalesce(json_agg(p ORDER BY p.count DESC, p.last_seen DESC), '[]')::text FROM (
+        \\  SELECT frames, count(*) AS count,
+        \\    floor(extract(epoch FROM max(timestamp)) * 1000)::bigint::text AS last_seen
+        \\  FROM stacks GROUP BY frames
+        \\  ORDER BY count(*) DESC, max(timestamp) DESC LIMIT 6
+        \\) p
+    , .{id}) catch |err| {
+        if (conn.err) |pg_err| if (std.mem.eql(u8, pg_err.code, "42P01")) return "[]";
+        return err;
+    }) orelse return "[]";
+    defer row.deinit() catch {};
+    return arena.dupe(u8, try row.get([]const u8, 0));
+}
+
 fn isUuid(id: []const u8) bool {
     if (id.len != 36) return false;
     for (id, 0..) |c, i| switch (i) {
@@ -546,6 +582,7 @@ fn runErrors(arena: Allocator, call: ErrorsCall) ![]const u8 {
         .events => errors.read.events(conn, arena, id),
         .args => errors.read.args(conn, arena, id),
         .request => latestRequest(conn, arena, id),
+        .paths => crashPaths(conn, arena, id),
         .timeseries => errors.read.timeseries(conn, arena),
         .set_status => {
             try errors.read.setStatus(conn, id, call.status);

@@ -82,6 +82,19 @@ pub const StackFrame = struct {
     wasm_offset: []const u8 = "",
 };
 
+/// A way the group's reports reached the crash: its app frames, the crash
+/// site first, and how many reports came by it.
+pub const CrashPath = struct {
+    frames: []const PathFrame = &.{},
+    count: u32 = 0,
+};
+
+pub const PathFrame = struct {
+    function: []const u8 = "",
+    file: []const u8 = "",
+    line: u32 = 0,
+};
+
 pub const RequestSnapshot = struct {
     method: Method = .GET,
     url: []const u8 = "",
@@ -126,9 +139,11 @@ pub const ErrorEvent = struct {
     // Loaded on-demand
     stack_frames: []const StackFrame = &.{},
     trace_events: []const TraceEvent = &.{},
+    crash_paths: []const CrashPath = &.{},
     frames_loaded: bool = false,
     events_loaded: bool = false,
     request_loaded: bool = false,
+    paths_loaded: bool = false,
 
     // Request context (the fetch call that triggered the error)
     request: ?RequestSnapshot = null,
@@ -402,6 +417,49 @@ pub fn fetchGroupDetail(err: *ErrorEvent) void {
         fetch(backend.url(Vapor.fmtArena("/errors/groups/{s}/request", .{err.id}, .frame)), .{ .method = .GET, .use_credentials = true })
             .handle(handleRequestResponse, .{err.id});
     }
+
+    if (!err.paths_loaded) {
+        fetch(backend.url(Vapor.fmtArena("/errors/groups/{s}/paths", .{err.id}, .frame)), .{ .method = .GET, .use_credentials = true })
+            .handle(handlePathsResponse, .{err.id});
+    }
+}
+
+/// The ways the group's recent reports reached the crash, the most taken
+/// first; see `CrashPath`.
+fn handlePathsResponse(response: Vapor.Fetch.Result, group_id: []const u8) void {
+    const body = switch (response) {
+        .ok => |resp| resp.body,
+        .err => |resp| {
+            std.log.err("Failed to fetch the paths: {s}", .{resp.body});
+            return;
+        },
+    };
+    const err = for (error_groups.items) |*g| {
+        if (std.mem.eql(u8, g.id, group_id)) break g;
+    } else return;
+    const Json = struct {
+        frames: []const struct { function: ?[]const u8 = null, file: ?[]const u8 = null, line: ?i64 = null },
+        count: u32 = 0,
+    };
+    const parsed = std.json.parseFromSliceLeaky([]const Json, alloc, body, .{
+        .ignore_unknown_fields = true,
+        .allocate = .alloc_always,
+    }) catch {
+        std.log.err("Failed to parse the paths", .{});
+        return;
+    };
+    const paths = alloc.alloc(CrashPath, parsed.len) catch return;
+    for (parsed, paths) |p, *path| {
+        const frames = alloc.alloc(PathFrame, p.frames.len) catch return;
+        for (p.frames, frames) |f, *frame| frame.* = .{
+            .function = f.function orelse "",
+            .file = f.file orelse "",
+            .line = if (f.line) |l| @intCast(@max(l, 0)) else 0,
+        };
+        path.* = .{ .frames = frames, .count = p.count };
+    }
+    err.crash_paths = paths;
+    err.paths_loaded = true;
 }
 
 /// The request behind the group's latest report that had one, or `null`:

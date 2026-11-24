@@ -753,6 +753,52 @@ test "an error group's request comes back as it was reported, or null" {
     try bad.expectStatus("400");
 }
 
+test "an error group's paths: each way its reports reached the crash, the most taken first" {
+    const db = try TestDb.open();
+    defer db.close();
+    const id = try seedErrors(db);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // The same crash twice more from another caller, a library frame
+    // between that is left out.
+    for (0..2) |i| {
+        _ = try errors.record(db.pool, arena.allocator(), .{
+            .wasmError = .{
+                .type = "RuntimeError",
+                .message = "unreachable",
+                .is_wasm_trap = true,
+                .crash_site = .{ .function = "main.save", .file = "src/main.zig", .line = 41, .frame_type = "wasm" },
+                .user_stack = &.{
+                    .{ .function = "main.save", .file = "src/main.zig", .line = 41, .frame_type = "wasm" },
+                    .{ .function = "vapor.tick", .file = "lib/vapor/timer.zig", .line = 9, .frame_type = "wasm" },
+                    .{ .function = "main.autosave", .file = "src/main.zig", .line = 88, .frame_type = "wasm" },
+                },
+            },
+            .timestamp = 1_771_446_263_000_000 + @as(i64, @intCast(i)),
+        });
+    }
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    var buf: [128]u8 = undefined;
+    const paths = try h.get(groupPath(&buf, &id, "/paths"), from_frontend);
+    defer paths.deinit();
+    try paths.expectStatus("200");
+    const autosave = std.mem.indexOf(u8, paths.body, "\"function\": \"main.autosave\"") orelse {
+        std.debug.print("no autosave path in: {s}\n", .{paths.body});
+        return error.TestExpectedEqual;
+    };
+    try testing.expect(std.mem.indexOf(u8, paths.body, "vapor.tick") == null);
+    // Two reports came by autosave, one by the first; the most taken first.
+    const second = std.mem.lastIndexOf(u8, paths.body, "\"frames\"").?;
+    try testing.expect(autosave < second);
+    try bodyHas(paths, "\"count\":2");
+    try bodyHas(paths, "\"count\":1");
+    const bad = try h.get("/errors/groups/nope/paths", from_frontend);
+    defer bad.deinit();
+    try bad.expectStatus("400");
+}
+
 test "the /errors routes resolve, ignore and delete groups" {
     const db = try TestDb.open();
     defer db.close();

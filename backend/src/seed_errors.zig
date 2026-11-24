@@ -112,4 +112,25 @@ const samples = [_]Report{
         .environment = "production",
         .release = "1.3.2",
     },
+    // The first one's crash once more, reached another way: by the
+    // autosave timer, not the button.
+    .{
+        .wasmError = .{
+            .type = "RuntimeError",
+            .message = "unreachable",
+            .is_wasm_trap = true,
+            .crash_site = .{ .function = "drafts.save", .file = "src/routes/drafts/Page.zig", .line = 118, .frame_type = "wasm" },
+            .user_stack = &.{
+                .{ .function = "drafts.save", .file = "src/routes/drafts/Page.zig", .line = 118, .frame_type = "wasm" },
+                .{ .function = "drafts.flushPending", .file = "src/routes/drafts/Page.zig", .line = 140, .frame_type = "wasm" },
+                .{ .function = "autosave.tick", .file = "src/routes/drafts/Autosave.zig", .line = 19, .frame_type = "wasm" },
+                .{ .function = "vapor.onTimer", .file = "lib/vapor/timers.zig", .line = 52, .frame_type = "wasm" },
+            },
+        },
+        .events = &.{.{ .timestamp = 0, .event_type = "input", .element_id = "title", .serialized_args = "{\"value\":\"Launch notes v2\"}" }},
+        .timestamp = 0,
+        .route = "/drafts",
+        .environment = "production",
+        .release = "1.4.0",
+    },
 };

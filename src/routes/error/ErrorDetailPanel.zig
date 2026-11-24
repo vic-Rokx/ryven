@@ -296,7 +296,124 @@ fn PathToCrash(err: *ErrorStore.ErrorEvent) void {
             }
             Step(if (err.message.len > 0) err.message else err.title, "crashed", .crash);
         });
+        Branches(err);
     });
+}
+
+/// How many frames of each way `Branches` shows before where the ways meet;
+/// past these, the outermost show as "⋯".
+const branch_frames = 3;
+
+/// The ways the group's recent reports reached the crash, when there was
+/// more than one, the most taken first: one line each, from where it began
+/// to where the ways meet, grey. The way the path above took is marked.
+fn Branches(err: *ErrorStore.ErrorEvent) void {
+    const paths = err.crash_paths;
+    if (!err.paths_loaded or paths.len < 2) return;
+    var reports: u32 = 0;
+    for (paths) |path| reports += path.count;
+    // The frames nearest the crash that every way has.
+    var shared: usize = 0;
+    while (for (paths) |path| {
+        if (shared >= path.frames.len or !samePlace(path.frames[shared], paths[0].frames[shared])) break false;
+    } else true) shared += 1;
+    var marked = false;
+    Stack()
+        .width(.percent(100))
+        .spacing(6)
+        .padding(.{ .top = 6 })
+        .children({
+        Text(Vapor.fmtln("{d} ways here, in its last {d} reports", .{ paths.len, reports }))
+            .font(13, 300, Theme.text_muted)
+            .end();
+        Stack()
+            .width(.percent(100))
+            .attribute("role", "list")
+            .ariaLabel("Ways here")
+            .children({
+            for (paths) |path| {
+                const this = !marked and tookPath(err.stack_frames, path);
+                if (this) marked = true;
+                Branch(path, shared, this);
+            }
+        });
+    });
+}
+
+fn Branch(path: ErrorStore.CrashPath, shared: usize, this: bool) void {
+    const frames = path.frames;
+    const meet = @min(shared, frames.len);
+    const own = frames.len - meet;
+    const shown = @min(own, branch_frames);
+    Box()
+        .width(.percent(100))
+        .layout(.left_center)
+        .spacing(12)
+        .padding(.xy(0, 8))
+        .border(.bottom(1, .palette(.border_color_light)))
+        .attribute("role", "listitem")
+        .children({
+        Text(Vapor.fmtln("{d}×", .{path.count}))
+            .fontFamily(mono)
+            .font(13, 300, .palette(.text_color))
+            .inlineStyle("min-width: 3em;", .{})
+            .end();
+        Box()
+            .layout(.left_center)
+            .wrap(.wrap)
+            .spacing(6)
+            .inlineStyle("flex: 1; min-width: 0;", .{})
+            .children({
+            if (own > shown) BranchPart("⋯", false);
+            // Its own frames, outermost first, then where the ways meet.
+            var i = meet + shown;
+            while (i > meet) {
+                i -= 1;
+                BranchPart(frameName(frames[i]), true);
+                BranchArrow();
+            }
+            if (meet > 0) {
+                BranchPart(frameName(frames[meet - 1]), false);
+                if (meet > 1) BranchPart("⋯", false);
+            }
+        });
+        if (this) Text("the latest").font(12, 300, Theme.text_muted).end();
+    });
+}
+
+fn BranchPart(label: []const u8, own: bool) void {
+    Text(label)
+        .fontFamily(mono)
+        .font(12, 300, if (own) .palette(.text_color) else Theme.text_muted)
+        .end();
+}
+
+fn BranchArrow() void {
+    Box()
+        .attribute("aria-hidden", "true")
+        .children({
+        Icon(.arrow_right).font(11, 300, Theme.text_muted).end();
+    });
+}
+
+fn frameName(frame: ErrorStore.PathFrame) []const u8 {
+    return if (frame.function.len > 0) frame.function else "(anonymous)";
+}
+
+fn samePlace(a: ErrorStore.PathFrame, b: ErrorStore.PathFrame) bool {
+    return a.line == b.line and std.mem.eql(u8, a.function, b.function) and std.mem.eql(u8, a.file, b.file);
+}
+
+/// Whether `frames`, a report's whole stack, came by `path`: the same app
+/// frames, in order.
+fn tookPath(frames: []const ErrorStore.StackFrame, path: ErrorStore.CrashPath) bool {
+    var i: usize = 0;
+    for (frames) |frame| {
+        if (!frame.is_app_code) continue;
+        if (i >= path.frames.len or !samePlace(path.frames[i], .{ .function = frame.function, .file = frame.file, .line = frame.line })) return false;
+        i += 1;
+    }
+    return i == path.frames.len;
 }
 
 /// "2.0 s before", "350 ms before".

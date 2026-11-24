@@ -225,7 +225,7 @@ const pages = [
   ["/database", ["Page 1 of"]],
   // The seeded reports, from GET /errors/groups; the latest group's stack,
   // from /errors/groups/:id/frames.
-  ["/errors", ["RuntimeError in drafts.save", "2 events", "TypeError in exporter.download", "drafts.onSaveClick"]],
+  ["/errors", ["RuntimeError in drafts.save", "3 events", "TypeError in exporter.download", "drafts.onSaveClick"]],
   ["/auth/login", ["Sign in to Ryven"]],
   ["/sql_editor", ["Submit ⌘ + Enter"]],
 ];
@@ -665,6 +665,8 @@ try {
   // frame left out until asked for.
   await click("RuntimeError in drafts.save");
   await expectText(["How it got here", "click save-draft", "1.0 s before", "crashed here", "1 library frame"]);
+  // Two ways to that crash: the button, twice, and the autosave timer.
+  await expectText(["2 ways here, in its last 3 reports", "2×", "autosave.tick", "drafts.flushPending", "the latest"]);
   await click("show");
   await expectText(["vapor.dispatchEvent", "events.zig:210"]);
   await click("[yours 2]");
