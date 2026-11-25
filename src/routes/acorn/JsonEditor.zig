@@ -201,9 +201,12 @@ fn onPaste(self: *JsonEditor) void {
     self.editor_container.scrollTo(.{ .top = self.text_area.scrollHeight() });
 }
 
-/// Fits the textarea to its text. A height of 0 is a textarea no longer on
-/// the page (a tab switched before this layout): left alone.
+/// Fits the textarea to its text. A textarea no longer bound, or of height
+/// 0, is one no longer on the page (a tab switched before this layout):
+/// left alone. Measuring an unbound one only warns, but a Debug build's
+/// warning fails the browser tests.
 fn updateHeight(self: *JsonEditor) void {
+    if (self.text_area._get_id() == null) return;
     const sh = self.text_area.scrollHeight();
     if (sh == 0) return;
     self.text_area.mutateAttribute(.{ .height = .{ .value = sh, .unit = .px } });
@@ -800,6 +803,7 @@ fn onDrag(draggable: *Vapor.Draggable, _: *Vapor.Event) void {
 var container: Vapor.Element = .{};
 
 fn onMount(self: *JsonEditor) void {
+    if (self.text_area._get_id() == null) return;
     const sh = self.text_area.scrollHeight();
     self.text_area.mutateAttribute(.{ .height = .{ .value = sh, .unit = .px } });
 }
