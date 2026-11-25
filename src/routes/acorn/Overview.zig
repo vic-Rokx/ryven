@@ -440,7 +440,7 @@ pub fn duration(seconds: ?f64) []const u8 {
     return Vapor.fmtln("{d}d {d}h", .{ whole_seconds / 86400, whole_seconds % 86400 / 3600 });
 }
 
-fn ago(seconds: ?i64) []const u8 {
+pub fn ago(seconds: ?i64) []const u8 {
     const s = seconds orelse return "never";
     return Vapor.fmtln("{s} ago", .{duration(@floatFromInt(s))});
 }
@@ -992,7 +992,7 @@ fn firstLine(sql: []const u8) []const u8 {
 fn ArchiveBox(a: Answer, row: []const std.json.Value) void {
     const mode = text(a.get(row, "archive_mode"));
     if (std.mem.eql(u8, mode, "off")) {
-        return StatusBox(.device_hdd_fill, "WAL archive", "Off", "back it up another way", null, false);
+        return StatusBox(.device_hdd_fill, "WAL archive", "Off", "back it up another way", "/wal", false);
     }
     const archived = int(a.get(row, "seconds_since_archived"));
     const failed = int(a.get(row, "seconds_since_archive_failure"));
@@ -1003,7 +1003,7 @@ fn ArchiveBox(a: Answer, row: []const std.json.Value) void {
         "WAL archive",
         if (archived) |s| ago(s) else "Nothing yet",
         if (failing) Vapor.fmtln("failed {s}", .{ago(failed)}) else "archived",
-        null,
+        "/wal",
         failing,
     );
 }
@@ -1190,7 +1190,7 @@ fn Totals() void {
     });
 }
 
-fn Total(label: []const u8, value: []const u8) void {
+pub fn Total(label: []const u8, value: []const u8) void {
     Stack()
         .inlineStyle("flex: 1 1 120px;", .{})
         .spacing(4)
@@ -1521,11 +1521,11 @@ fn Upkeep() void {
     SectionTable("Tables", "Rows, scans, vacuums and analyzes; the largest first.", null, &tables, TableUpkeep);
 }
 
-const More = struct { url: []const u8, label: []const u8 };
+pub const More = struct { url: []const u8, label: []const u8 };
 
 /// How each section below the activity opens: its heading, and the page
 /// with all of it when there is one, on a line; what it shows beneath.
-fn SectionHead(title: []const u8, description: []const u8, more: ?More) void {
+pub fn SectionHead(title: []const u8, description: []const u8, more: ?More) void {
     Stack()
         .width(.percent(100))
         .spacing(8)
@@ -1586,7 +1586,7 @@ const row_padding = 8;
 /// A table, open as the charts are: its names small above a rule, a
 /// hairline under each row; it scrolls sideways on a narrow screen. A width of 0 takes the space left, and at least
 /// `flexible_min`.
-fn Grid(
+pub fn Grid(
     comptime headers: []const []const u8,
     comptime widths: []const f32,
     answer: Answer,

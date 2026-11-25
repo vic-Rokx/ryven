@@ -216,6 +216,90 @@ pub const extensions = tag ++
     \\ORDER BY e.extname IS NULL, a.name
 ;
 
+/// `GET /stats/wal`: where this server's write-ahead log goes. Whether it
+/// is a replica, its WAL settings, the archiver's counts and when it last
+/// archived and failed, the WAL on disk, and on a replica, the primary it
+/// streams from and how far its replay is behind. One row.
+///
+/// Listing the WAL directory takes `pg_monitor`, and Postgres checks a
+/// function's privilege when it plans the query, so the listing runs
+/// through `query_to_xml` only for a role that has it; for one without,
+/// `wal_bytes` is null and `can_monitor` false. `archive_command` is null
+/// where Postgres hides it from this role.
+pub const wal = tag ++
+    \\SELECT
+    \\  pg_is_in_recovery() AS in_recovery,
+    \\  current_setting('wal_level') AS wal_level,
+    \\  current_setting('archive_mode') AS archive_mode,
+    \\  (SELECT nullif(setting, '') FROM pg_settings WHERE name = 'archive_command') AS archive_command,
+    \\  (SELECT nullif(setting, '') FROM pg_settings WHERE name = 'archive_library') AS archive_library,
+    \\  current_setting('archive_timeout') AS archive_timeout,
+    \\  current_setting('max_wal_senders')::int AS max_wal_senders,
+    \\  current_setting('max_slot_wal_keep_size') AS max_slot_wal_keep_size,
+    \\  a.archived_count,
+    \\  a.last_archived_wal,
+    \\  extract(epoch FROM now() - a.last_archived_time)::bigint AS seconds_since_archived,
+    \\  a.failed_count,
+    \\  a.last_failed_wal,
+    \\  extract(epoch FROM now() - a.last_failed_time)::bigint AS seconds_since_failure,
+    \\  extract(epoch FROM now() - a.stats_reset)::bigint AS seconds_since_reset,
+    \\  pg_has_role('pg_monitor', 'MEMBER') AS can_monitor,
+    \\  w.wal_bytes,
+    \\  w.wal_files,
+    \\  (SELECT status FROM pg_stat_wal_receiver) AS receiver_status,
+    \\  (SELECT sender_host FROM pg_stat_wal_receiver) AS primary_host,
+    \\  (SELECT slot_name FROM pg_stat_wal_receiver)::text AS primary_slot,
+    \\  CASE WHEN pg_is_in_recovery() THEN pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()) END::bigint AS replay_behind_bytes,
+    \\  CASE WHEN pg_is_in_recovery() THEN extract(epoch FROM now() - pg_last_xact_replay_timestamp()) END::bigint AS seconds_since_replay
+    \\FROM pg_stat_archiver a,
+    \\  LATERAL (
+    \\    SELECT (xpath('/row/b/text()', x))[1]::text::bigint AS wal_bytes,
+    \\           (xpath('/row/n/text()', x))[1]::text::bigint AS wal_files
+    \\    FROM (SELECT CASE WHEN pg_has_role('pg_monitor', 'MEMBER')
+    \\      THEN query_to_xml('SELECT sum(size) AS b, count(*) AS n FROM pg_ls_waldir()', false, true, '') END AS x) q
+    \\  ) w
+;
+
+/// `GET /stats/replicas`: the servers streaming this one's WAL, from
+/// `pg_stat_replication`: each one's name, address, state, whether it is
+/// synchronous, and how far behind its replay is, in bytes and time. A
+/// role without `pg_monitor` (or `pg_read_all_stats`) sees only the names;
+/// the rest is null.
+pub const replicas = tag ++
+    \\SELECT
+    \\  r.application_name::text AS name,
+    \\  host(r.client_addr) AS address,
+    \\  r.usename::text AS role,
+    \\  r.state,
+    \\  r.sync_state,
+    \\  pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_lsn() END, r.replay_lsn)::bigint AS behind_bytes,
+    \\  extract(epoch FROM r.replay_lag)::float8 AS replay_lag_seconds,
+    \\  extract(epoch FROM now() - r.reply_time)::bigint AS seconds_since_reply
+    \\FROM pg_stat_replication r
+    \\ORDER BY r.application_name, r.client_addr
+    \\LIMIT 100
+;
+
+/// `GET /stats/slots`: the replication slots, from `pg_replication_slots`.
+/// Each keeps the WAL its consumer has not had yet; `retained_bytes` is how
+/// much, and `wal_status` whether it is still within bounds (`lost` once
+/// Postgres gave up on it). The most held first.
+pub const slots = tag ++
+    \\SELECT
+    \\  s.slot_name::text AS name,
+    \\  s.slot_type AS type,
+    \\  s.plugin::text AS plugin,
+    \\  s.database::text AS database,
+    \\  s.active,
+    \\  s.temporary,
+    \\  s.wal_status,
+    \\  pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END, s.restart_lsn)::bigint AS retained_bytes,
+    \\  s.safe_wal_size AS safe_bytes
+    \\FROM pg_replication_slots s
+    \\ORDER BY retained_bytes DESC NULLS LAST, s.slot_name
+    \\LIMIT 100
+;
+
 /// `GET /stats/roles`: each role (Postgres's own `pg_*` left out), what it
 /// may do, which roles it is in, its sessions now, and how many of this
 /// database's `public` tables it can read, write and owns, of how many.

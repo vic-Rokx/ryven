@@ -6,6 +6,7 @@ const testing = std.testing;
 const app = @import("app.zig");
 const Settings = @import("Settings.zig");
 const query = @import("query.zig");
+const catalog = @import("catalog.zig");
 const History = @import("history.zig").History;
 const pg = @import("pg_orm").pg;
 const errors = @import("reverb_errors");
@@ -1152,6 +1153,69 @@ test "the sessions list the head of a lock chain first, before one that waits an
     try testing.expect(checked);
 }
 
+test "the WAL page: this server's archiving, its replicas, and its slots with what each holds" {
+    const db = try TestDb.open();
+    defer db.close();
+    _ = db.pool.exec("SELECT pg_drop_replication_slot('ryven_probe_slot') FROM pg_replication_slots WHERE slot_name = 'ryven_probe_slot'", .{}) catch {};
+    _ = try db.pool.exec("SELECT pg_create_physical_replication_slot('ryven_probe_slot', true)", .{});
+    defer _ = db.pool.exec("SELECT pg_drop_replication_slot('ryven_probe_slot')", .{}) catch {};
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    const wal = try h.get("/stats/wal", from_frontend);
+    defer wal.deinit();
+    try wal.expectStatus("200");
+    const rows = try namedRows(arena.allocator(), wal.body);
+    try testing.expectEqual(@as(usize, 1), rows.len);
+    const w = rows[0];
+    try testing.expect(!w.get("in_recovery").?.bool);
+    try testing.expect(w.get("wal_level").?.string.len > 0);
+    try testing.expect(w.get("archive_mode").?.string.len > 0);
+    // The tests connect as a superuser, a member of pg_monitor: the WAL
+    // directory is listed.
+    try testing.expect(w.get("can_monitor").?.bool);
+    try testing.expect(w.get("wal_bytes").?.integer > 0);
+    try testing.expect(w.get("wal_files").?.integer > 0);
+
+    // No replica streams from the test database.
+    const replicas = try h.get("/stats/replicas", from_frontend);
+    defer replicas.deinit();
+    try replicas.expectStatus("200");
+
+    const slots = try h.get("/stats/slots", from_frontend);
+    defer slots.deinit();
+    try slots.expectStatus("200");
+    var probe: ?std.json.ObjectMap = null;
+    for (try namedRows(arena.allocator(), slots.body)) |row| {
+        if (std.mem.eql(u8, row.get("name").?.string, "ryven_probe_slot")) probe = row;
+    }
+    const p = probe.?;
+    try testing.expectEqualStrings("physical", p.get("type").?.string);
+    try testing.expect(!p.get("active").?.bool);
+    try testing.expect(p.get("retained_bytes").?.integer >= 0);
+}
+
+test "the WAL page asks nothing of a role without pg_monitor that it may not have" {
+    const db = try TestDb.open();
+    defer db.close();
+    _ = db.pool.exec("DROP ROLE IF EXISTS ryven_probe_plain", .{}) catch {};
+    _ = try db.pool.exec("CREATE ROLE ryven_probe_plain NOLOGIN", .{});
+    defer _ = db.pool.exec("DROP ROLE IF EXISTS ryven_probe_plain", .{}) catch {};
+    // As that role, the listing of the WAL directory is skipped, not refused.
+    const conn = try db.pool.acquire();
+    defer db.pool.release(conn);
+    _ = try conn.exec("SET ROLE ryven_probe_plain", .{});
+    defer _ = conn.exec("RESET ROLE", .{}) catch {};
+    var row = (try conn.row(catalog.wal, .{})).?;
+    defer row.deinit() catch {};
+    try testing.expect(!try row.get(bool, 15));
+    try testing.expectEqual(@as(?i64, null), try row.get(?i64, 16));
+}
+
 test "the roles say what each may do, and which tables it can read and write" {
     const db = try TestDb.open();
     defer db.close();
@@ -1374,7 +1438,7 @@ test "the stats are behind the gate" {
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/roles", "/stats/extensions" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/roles", "/stats/extensions", "/stats/wal", "/stats/replicas", "/stats/slots" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");

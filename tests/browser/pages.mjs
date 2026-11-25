@@ -221,6 +221,9 @@ const pages = [
   // Each role and what it may do, from GET /stats/roles; the test
   // database's own is a superuser, so the read-only role is offered.
   ["/roles", ["Roles", "the dashboard", "SUPERUSER", "CREATE ROLE ryven_reader"]],
+  // This server's WAL, from GET /stats/wal, /stats/replicas and
+  // /stats/slots: the test database is a primary, with no replica.
+  ["/wal", ["Primary", "WAL on disk", "Archiving", "No replica streams from this server."]],
   // The extensions, from GET /stats/extensions: plpgsql is in every
   // database, and not the user's to remove.
   ["/extensions", ["Extensions", "plpgsql", "Postgres's own", "installed 1"]],
@@ -695,11 +698,11 @@ try {
   await send("Page.navigate", { url: site + "/database" });
   await sleep(1500);
   const items = await evaluate(`[...${rail}.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent.trim(), b.getAttribute("aria-current")].join(":")).join(" ")`);
-  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Roles:false Errors:false Database:page Extensions:false Sql Editor:false API Tester:false";
+  const wantItems = "Overview:false Queries:false Sessions:false Advisors:false Roles:false WAL:false Errors:false Database:page Extensions:false Sql Editor:false API Tester:false";
   if (items !== wantItems) fail(`the rail's items: ${items}`);
-  for (let i = 0; i < 6; i++) await press("Tab", "Tab", 9);
+  for (let i = 0; i < 7; i++) await press("Tab", "Tab", 9);
   const focused = await evaluate(`[document.activeElement.getAttribute("aria-label"), getComputedStyle(document.activeElement).outlineStyle].join(" ")`);
-  if (focused !== "Errors solid") fail(`six Tabs: the focus is on "${focused}", not on Errors with its ring`);
+  if (focused !== "Errors solid") fail(`seven Tabs: the focus is on "${focused}", not on Errors with its ring`);
   await press("Enter", "Enter", 13);
   await waitFor(`location.pathname === "/errors"`, "Enter on Errors did not open /errors");
   for (const p of [...new Set(problems)]) fail(p);
