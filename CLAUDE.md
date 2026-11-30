@@ -140,9 +140,17 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   with the repo mounted. `TEST_DATABASE_URL` needs an IP, not a host
   name; `getent ahostsv4 host.docker.internal` gives one.
 
-- `Settings.zig`: the environment and `.env`. `check` refuses to start with
-  no `DATABASE_URL`, with sign-in on and no `ALLOWED_EMAILS`, or with
-  sign-in off on a host that is not loopback.
+- `Settings.zig`: the environment, `.env`, and the config file
+  (`Settings.Config`: `~/.config/ryven/config`, `$XDG_CONFIG_HOME/ryven/config`
+  or `RYVEN_CONFIG`; `.env` lines, then a `[name]` section per saved
+  connection). `main` picks the connection: `ryven NAME` (its
+  `DATABASE_URL` wins over all), else the environment's or `.env`'s
+  `DATABASE_URL`, else the only section, else it asks which. Precedence:
+  argument, environment, `.env`, the section, the file's shared lines. The
+  name reaches the dashboard as `/stats/connection`'s `name`, its default
+  title. A config file others can read is warned of. `check` refuses to
+  start with no `DATABASE_URL`, with sign-in on and no `ALLOWED_EMAILS`,
+  or with sign-in off on a host that is not loopback.
 - `query.zig`: runs SQL text over Postgres's **simple query protocol**
   (pg.zig's `Conn.write` and `Conn.read`), not prepared statements. The
   text may hold several statements, and every value arrives as text; the

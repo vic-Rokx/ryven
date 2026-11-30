@@ -311,7 +311,7 @@ fn getStatsHistory(ctx: *Context) !void {
 fn getStatsConnection(ctx: *Context) !void {
     if (!try admit(ctx)) return;
     var out: std.Io.Writer.Allocating = .init(ctx.requestAllocator());
-    try std.json.Stringify.value(.{ .url = state.connection, .read_only = state.settings.read_only }, .{}, &out.writer);
+    try std.json.Stringify.value(.{ .url = state.connection, .read_only = state.settings.read_only, .name = state.settings.connection_name }, .{}, &out.writer);
     try ctx.SEND(200, json_type, out.written());
 }
 

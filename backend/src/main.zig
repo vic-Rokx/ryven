@@ -6,17 +6,23 @@ const pg = @import("pg_orm").pg;
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const arena = init.arena.allocator();
-    // `ryven postgres://...`: the database to show, as DATABASE_URL would.
+    const env = init.environ_map;
+    // `ryven postgres://...`: the database to show, as DATABASE_URL would;
+    // `ryven staging`: the config file's connection of that name.
     const args = try init.minimal.args.toSlice(arena);
+    const config_path = configPath(arena, env) catch null;
+    const config: ?Settings.Config = try readConfig(io, arena, env, config_path);
     if (args.len > 2 or (args.len == 2 and std.mem.startsWith(u8, args[1], "-"))) {
-        std.log.err("usage: {s} [DATABASE_URL]; every other setting is an environment variable, each in https://github.com/vic-Rokx/ryven/blob/main/backend/.env.example", .{std.fs.path.basename(args[0])});
+        usage(arena, args[0], config, config_path);
         std.process.exit(2);
     }
-    if (args.len == 2) try init.environ_map.put("DATABASE_URL", args[1]);
+    const arg: ?[]const u8 = if (args.len == 2) args[1] else null;
+    const chosen: ?[]const u8 = if (arg) |a| if (std.mem.indexOf(u8, a, "://") != null) null else a else null;
+    if (arg != null and chosen == null) try env.put("DATABASE_URL", arg.?);
     // Development keeps secrets in a git-ignored `.env`; the real
     // environment wins over it.
     if (std.Io.Dir.cwd().readFileAlloc(io, ".env", arena, .limited(64 * 1024))) |dotenv| {
-        Settings.loadDotEnv(init.environ_map, dotenv) catch |err| {
+        Settings.loadDotEnv(env, dotenv) catch |err| {
             std.log.err(".env: {any} (every line is KEY=value, or a # comment)", .{err});
             return err;
         };
@@ -24,10 +30,27 @@ pub fn main(init: std.process.Init) !void {
         error.FileNotFound => {},
         else => return err,
     }
-    const settings = Settings.fromEnv(init.environ_map) catch |err| {
+    var connection_name: ?[]const u8 = null;
+    if (config) |c| {
+        connection_name = c.apply(env, arena, chosen) catch |err| {
+            switch (err) {
+                error.InvalidConfig => std.log.err("{s}: every line is KEY=value, a # comment, or a [name] for a connection (letters, digits, - _ .)", .{config_path.?}),
+                error.UnknownConnection => std.log.err("no connection named {s} in {s}; there are: {s}", .{ chosen.?, config_path.?, joinedNames(arena, c) }),
+                error.WhichConnection => std.log.err("which connection? run {s} with one of: {s}", .{ std.fs.path.basename(args[0]), joinedNames(arena, c) }),
+                else => {},
+            }
+            return err;
+        };
+        if (connection_name) |name| std.log.info("connection {s}, from {s}", .{ name, config_path.? });
+    } else if (chosen) |name| {
+        std.log.err("no config file to find {s} in: write {s}, with a [{s}] section and its DATABASE_URL", .{ name, config_path orelse "~/.config/ryven/config", name });
+        return error.UnknownConnection;
+    }
+    var settings = Settings.fromEnv(env) catch |err| {
         std.log.err("bad environment: {any}", .{err});
         return err;
     };
+    settings.connection_name = connection_name;
     settings.check() catch |err| {
         std.log.err("refusing to start: {s}", .{switch (err) {
             error.DatabaseUrlMissing => "set DATABASE_URL to the Postgres to show",
@@ -78,6 +101,62 @@ pub fn main(init: std.process.Init) !void {
     const loop = try std.Thread.spawn(.{ .stack_size = app.loop_stack_size }, listen, .{&server});
     loop.join();
     if (listen_error) |err| return err;
+}
+
+/// The config file: `RYVEN_CONFIG`, else `$XDG_CONFIG_HOME/ryven/config`,
+/// else `~/.config/ryven/config`.
+fn configPath(arena: std.mem.Allocator, env: *std.process.Environ.Map) !?[]const u8 {
+    if (env.get("RYVEN_CONFIG")) |path| return path;
+    if (env.get("XDG_CONFIG_HOME")) |dir| if (dir.len > 0) return try std.fs.path.join(arena, &.{ dir, "ryven", "config" });
+    const home = env.get("HOME") orelse return null;
+    return try std.fs.path.join(arena, &.{ home, ".config", "ryven", "config" });
+}
+
+/// The config file, or null when there is none; one `RYVEN_CONFIG` names
+/// must be there. It holds passwords, so one others can read is warned of.
+fn readConfig(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, path: ?[]const u8) !?Settings.Config {
+    const p = path orelse return null;
+    const contents = std.Io.Dir.cwd().readFileAlloc(io, p, arena, .limited(256 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => {
+            if (env.get("RYVEN_CONFIG") != null) {
+                std.log.err("RYVEN_CONFIG names {s}, which is not there", .{p});
+                return err;
+            }
+            return null;
+        },
+        else => {
+            std.log.err("{s}: {any}", .{ p, err });
+            return err;
+        },
+    };
+    if (std.Io.Dir.cwd().statFile(io, p, .{})) |stat| {
+        const Permissions = @TypeOf(stat.permissions);
+        if (@hasDecl(Permissions, "toMode") and stat.permissions.toMode() & 0o077 != 0) {
+            std.log.warn("{s} holds passwords and others on this machine can read it: chmod 600 {s}", .{ p, p });
+        }
+    } else |_| {}
+    return .{ .contents = contents };
+}
+
+/// "local, staging", or "none yet".
+fn joinedNames(arena: std.mem.Allocator, config: Settings.Config) []const u8 {
+    const names = config.names(arena) catch return "?";
+    if (names.len == 0) return "none yet";
+    return std.mem.join(arena, ", ", names) catch "?";
+}
+
+fn usage(arena: std.mem.Allocator, program: []const u8, config: ?Settings.Config, path: ?[]const u8) void {
+    const name = std.fs.path.basename(program);
+    std.log.err(
+        \\usage: {s} [NAME | DATABASE_URL]
+        \\  NAME is a connection in {s}: a [NAME] section with its DATABASE_URL{s}{s}
+        \\  every setting, there, in .env or in the environment: https://github.com/vic-Rokx/ryven/blob/main/backend/.env.example
+    , .{
+        name,
+        path orelse "~/.config/ryven/config",
+        if (config != null) "; there are: " else "",
+        if (config) |c| joinedNames(arena, c) else "",
+    });
 }
 
 var listen_error: ?anyerror = null;

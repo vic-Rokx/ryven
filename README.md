@@ -46,7 +46,8 @@ stack:
 ```
 
 That is all: the dashboard and its API are one process, listening on this
-machine only. Settings beyond the database are environment variables (see
+machine only. To keep your databases by name, write them in
+`~/.config/ryven/config` and start one with `./ryven staging` (see
 [Configuration](#configuration)).
 
 **Download** a binary for Linux or macOS from the
@@ -155,9 +156,33 @@ resolved group that crashes again comes back as regressed. With
 
 ## Configuration
 
-ryven reads its environment, and a `.env` file in its working directory.
-The real environment wins, and a database given as the argument wins over
-both. `backend/.env.example` lists every setting.
+ryven reads a config file, its environment, and a `.env` file in its
+working directory. `backend/.env.example` lists every setting.
+
+**The config file**, `~/.config/ryven/config` (or `$XDG_CONFIG_HOME/ryven/config`,
+or wherever `RYVEN_CONFIG` names), keeps your databases by name: a
+`[name]` section for each, with its `DATABASE_URL` and any other setting,
+after the settings every one shares. It holds passwords, so ryven warns
+unless only you can read it (`chmod 600`).
+
+```ini
+PORT=8080
+
+[local]
+DATABASE_URL=postgres://postgres@127.0.0.1:5432/app
+
+[staging]
+DATABASE_URL=postgres://ryven_reader:secret@db.staging.example.com/app?sslmode=verify-full
+READ_ONLY=1
+```
+
+`ryven staging` starts on that one, and the dashboard calls it `staging`.
+`ryven` alone takes the only one there is, or asks which; `ryven -h` lists
+them.
+
+**What wins**: a database named or given as the argument, then the
+environment, then `.env`, then the connection's section, then the config
+file's shared settings.
 
 | Variable | Default | |
 |---|---|---|

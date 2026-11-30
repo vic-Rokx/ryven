@@ -610,16 +610,20 @@ fn takeConnection(result: Vapor.Fetch.Result) void {
         .err => return,
     };
     _ = connection_arena.reset(.retain_capacity);
-    const Parsed = struct { url: []const u8 = "", read_only: bool = false };
+    const Parsed = struct { url: []const u8 = "", read_only: bool = false, name: ?[]const u8 = null };
     const parsed = std.json.parseFromSliceLeaky(Parsed, connection_arena.allocator(), body, .{ .ignore_unknown_fields = true }) catch return;
     connection = parsed.url;
     read_only = parsed.read_only;
+    connection_name = parsed.name orelse "";
 }
 
 // ── The project's name ──────────────────────────────────────────────────
 
-/// What this browser calls the project; empty for the database's name.
+/// What this browser calls the project; empty for the connection's name.
 var project_name: []const u8 = "";
+/// The config file's name for the connection (`ryven staging`), if it
+/// came from one; else the database's name stands in.
+var connection_name: []const u8 = "";
 var renaming = false;
 var name_draft: []const u8 = "";
 
@@ -632,6 +636,7 @@ fn databaseName() []const u8 {
 
 fn shownName() []const u8 {
     if (project_name.len > 0) return project_name;
+    if (connection_name.len > 0) return connection_name;
     const name = databaseName();
     return if (name.len > 0) name else "ryven";
 }
@@ -641,7 +646,7 @@ fn startRenaming() void {
     renaming = true;
 }
 
-/// An empty name goes back to the database's.
+/// An empty name goes back to the connection's, or the database's.
 fn saveName() void {
     const name = std.mem.trim(u8, name_draft, " \t\r\n");
     project_name = Vapor.persist.dupe(name);

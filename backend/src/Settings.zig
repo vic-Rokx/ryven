@@ -22,6 +22,9 @@ port: u16 = 8080,
 allowed_origin: []const u8 = "http://localhost:5173",
 /// The Postgres the dashboard shows. Required.
 database_url: ?[]const u8 = null,
+/// The config file's connection it came from (`Config`), if any: the
+/// dashboard's name for it until a browser gives it another. Set by `main`.
+connection_name: ?[]const u8 = null,
 /// Connections to it, and so the most queries that run at once.
 pool_size: u16 = 4,
 /// Queries that may wait for a free connection. Past this a query answers
@@ -113,19 +116,135 @@ pub fn check(settings: *const Settings) !void {
 pub fn loadDotEnv(env: *Environ.Map, contents: []const u8) !void {
     var lines = std.mem.splitScalar(u8, contents, '\n');
     while (lines.next()) |raw| {
-        var line = std.mem.trim(u8, raw, " \t\r");
-        if (line.len == 0 or line[0] == '#') continue;
-        if (std.mem.startsWith(u8, line, "export ")) line = std.mem.trimStart(u8, line["export ".len..], " \t");
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse return error.InvalidDotEnv;
-        const key = std.mem.trimEnd(u8, line[0..eq], " \t");
-        var value = std.mem.trimStart(u8, line[eq + 1 ..], " \t");
-        if (value.len >= 2 and (value[0] == '"' or value[0] == '\'') and value[value.len - 1] == value[0]) {
-            value = value[1 .. value.len - 1];
-        }
-        if (key.len == 0) return error.InvalidDotEnv;
-        if (env.get(key) == null) try env.put(key, value);
+        const pair = parseLine(raw) catch return error.InvalidDotEnv;
+        if (pair) |p| if (env.get(p.key) == null) try env.put(p.key, p.value);
     }
 }
+
+const Pair = struct { key: []const u8, value: []const u8 };
+
+/// A `KEY=value` line as `loadDotEnv` reads one; null for a blank line or a
+/// comment.
+fn parseLine(raw: []const u8) error{InvalidLine}!?Pair {
+    var line = std.mem.trim(u8, raw, " \t\r");
+    if (line.len == 0 or line[0] == '#') return null;
+    if (std.mem.startsWith(u8, line, "export ")) line = std.mem.trimStart(u8, line["export ".len..], " \t");
+    const eq = std.mem.indexOfScalar(u8, line, '=') orelse return error.InvalidLine;
+    const key = std.mem.trimEnd(u8, line[0..eq], " \t");
+    var value = std.mem.trimStart(u8, line[eq + 1 ..], " \t");
+    if (value.len >= 2 and (value[0] == '"' or value[0] == '\'') and value[value.len - 1] == value[0]) {
+        value = value[1 .. value.len - 1];
+    }
+    if (key.len == 0) return error.InvalidLine;
+    return .{ .key = key, .value = value };
+}
+
+/// ryven's config file, `~/.config/ryven/config` (see `main`): the lines
+/// of a `.env`, for every connection, then a `[name]` section for each
+/// saved connection, with its own `DATABASE_URL` and any other setting.
+///
+///     PORT=8080
+///
+///     [local]
+///     DATABASE_URL=postgres://postgres@127.0.0.1:5432/app
+///
+///     [staging]
+///     DATABASE_URL=postgres://reader:secret@db.example.com/app
+///     READ_ONLY=1
+pub const Config = struct {
+    contents: []const u8,
+
+    /// One line's place in the file: the section it is in, if any, and its
+    /// setting, or the start of a section.
+    const Line = union(enum) { section: []const u8, setting: struct { in: ?[]const u8, pair: Pair } };
+
+    const Lines = struct {
+        lines: std.mem.SplitIterator(u8, .scalar),
+        section: ?[]const u8 = null,
+
+        fn next(it: *Lines) error{InvalidConfig}!?Line {
+            while (it.lines.next()) |raw| {
+                const line = std.mem.trim(u8, raw, " \t\r");
+                if (line.len > 0 and line[0] == '[') {
+                    if (line[line.len - 1] != ']') return error.InvalidConfig;
+                    const name = std.mem.trim(u8, line[1 .. line.len - 1], " \t");
+                    if (!validName(name)) return error.InvalidConfig;
+                    it.section = name;
+                    return .{ .section = name };
+                }
+                const pair = parseLine(line) catch return error.InvalidConfig;
+                if (pair) |p| return .{ .setting = .{ .in = it.section, .pair = p } };
+            }
+            return null;
+        }
+    };
+
+    fn lines(config: Config) Lines {
+        return .{ .lines = std.mem.splitScalar(u8, config.contents, '\n') };
+    }
+
+    /// A connection's name: letters, digits, `-`, `_` and `.`, so it can be
+    /// typed after `ryven` as it is.
+    fn validName(name: []const u8) bool {
+        if (name.len == 0) return false;
+        for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_' and c != '.') return false;
+        return true;
+    }
+
+    /// The connections' names, in the file's order.
+    pub fn names(config: Config, allocator: std.mem.Allocator) ![]const []const u8 {
+        var list: std.ArrayList([]const u8) = .empty;
+        var it = config.lines();
+        while (try it.next()) |line| switch (line) {
+            .section => |name| {
+                for (list.items) |seen| {
+                    if (std.mem.eql(u8, seen, name)) break;
+                } else try list.append(allocator, name);
+            },
+            .setting => {},
+        };
+        return list.toOwnedSlice(allocator);
+    }
+
+    /// Puts in `env` what it lacks: the settings of the connection used,
+    /// then those before any section. Which connection: `chosen` when given,
+    /// whose `DATABASE_URL` then wins over the environment's, as it was
+    /// named on the command line; else none, when `env` has a
+    /// `DATABASE_URL` already; else the only one. Returns the one used.
+    pub fn apply(config: Config, env: *Environ.Map, allocator: std.mem.Allocator, chosen: ?[]const u8) !?[]const u8 {
+        const all = try config.names(allocator);
+        const used: ?[]const u8 = if (chosen) |name| blk: {
+            for (all) |n| if (std.mem.eql(u8, n, name)) break :blk n;
+            return error.UnknownConnection;
+        } else if (env.get("DATABASE_URL") != null or all.len == 0)
+            null
+        else if (all.len == 1)
+            all[0]
+        else
+            return error.WhichConnection;
+        // The connection's own settings first, so they win over the
+        // file's shared ones, which come before every section.
+        if (used) |name| try config.put(env, name, chosen != null);
+        try config.put(env, null, false);
+        return used;
+    }
+
+    /// Puts in `env` what it lacks of section `in`'s settings, or of the
+    /// shared ones before any section for null; with `named`, the section's
+    /// `DATABASE_URL` even when `env` has one.
+    fn put(config: Config, env: *Environ.Map, in: ?[]const u8, named: bool) !void {
+        var it = config.lines();
+        while (try it.next()) |line| switch (line) {
+            .section => {},
+            .setting => |s| {
+                const here = if (in) |name| s.in != null and std.mem.eql(u8, s.in.?, name) else s.in == null;
+                if (!here) continue;
+                const force = named and std.mem.eql(u8, s.pair.key, "DATABASE_URL");
+                if (force or env.get(s.pair.key) == null) try env.put(s.pair.key, s.pair.value);
+            },
+        };
+    }
+};
 
 /// Whether Google sign-in is enabled.
 pub fn signInConfigured(settings: *const Settings) bool {
@@ -271,6 +390,93 @@ test ".env adds what the environment lacks, and never overrides it" {
     try std.testing.expectEqualStrings("0123456789abcdef0123456789abcdef", env.get("SESSION_SECRET").?);
 
     try std.testing.expectError(error.InvalidDotEnv, loadDotEnv(&env, "NOT A SETTING"));
+}
+
+const sample_config =
+    \\# Shared by every connection.
+    \\PORT=8090
+    \\READ_ONLY=0
+    \\
+    \\[local]
+    \\DATABASE_URL=postgres://postgres@127.0.0.1:5432/app
+    \\
+    \\[staging]
+    \\DATABASE_URL = "postgres://reader:se=cret@db.example.com/app"
+    \\READ_ONLY=1
+    \\
+;
+
+test "the config file's connections, in its order" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const names = try (Config{ .contents = sample_config }).names(arena.allocator());
+    try std.testing.expectEqual(@as(usize, 2), names.len);
+    try std.testing.expectEqualStrings("local", names[0]);
+    try std.testing.expectEqualStrings("staging", names[1]);
+}
+
+test "a connection named on the command line wins; its settings over the shared ones" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var env = Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    // A .env's database, which the name on the command line overrides.
+    try env.put("DATABASE_URL", "postgres://from-dotenv/app");
+    const used = try (Config{ .contents = sample_config }).apply(&env, arena.allocator(), "staging");
+    try std.testing.expectEqualStrings("staging", used.?);
+    try std.testing.expectEqualStrings("postgres://reader:se=cret@db.example.com/app", env.get("DATABASE_URL").?);
+    try std.testing.expectEqualStrings("1", env.get("READ_ONLY").?);
+    try std.testing.expectEqualStrings("8090", env.get("PORT").?);
+}
+
+test "the environment wins over the config file, but for the database named" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var env = Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("READ_ONLY", "0");
+    try env.put("PORT", "9000");
+    _ = try (Config{ .contents = sample_config }).apply(&env, arena.allocator(), "staging");
+    try std.testing.expectEqualStrings("0", env.get("READ_ONLY").?);
+    try std.testing.expectEqualStrings("9000", env.get("PORT").?);
+}
+
+test "with none named: the environment's database, else the only one, else which?" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const two: Config = .{ .contents = sample_config };
+    {
+        var env = Environ.Map.init(std.testing.allocator);
+        defer env.deinit();
+        try std.testing.expectError(error.WhichConnection, two.apply(&env, arena.allocator(), null));
+        try std.testing.expectError(error.UnknownConnection, two.apply(&env, arena.allocator(), "prod"));
+    }
+    {
+        var env = Environ.Map.init(std.testing.allocator);
+        defer env.deinit();
+        try env.put("DATABASE_URL", "postgres://from-env/app");
+        try std.testing.expectEqual(@as(?[]const u8, null), try two.apply(&env, arena.allocator(), null));
+        try std.testing.expectEqualStrings("postgres://from-env/app", env.get("DATABASE_URL").?);
+        // The shared settings still apply.
+        try std.testing.expectEqualStrings("8090", env.get("PORT").?);
+    }
+    {
+        var env = Environ.Map.init(std.testing.allocator);
+        defer env.deinit();
+        const one: Config = .{ .contents = "[only]\nDATABASE_URL=postgres://one/app\n" };
+        try std.testing.expectEqualStrings("only", (try one.apply(&env, arena.allocator(), null)).?);
+        try std.testing.expectEqualStrings("postgres://one/app", env.get("DATABASE_URL").?);
+    }
+}
+
+test "a config file that is not KEY=value lines and [name] sections is refused" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var env = Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    for ([_][]const u8{ "NOT A SETTING", "[local\nDATABASE_URL=x", "[]\n", "[two words]\n" }) |contents| {
+        try std.testing.expectError(error.InvalidConfig, (Config{ .contents = contents }).apply(&env, arena.allocator(), null));
+    }
 }
 
 test "SameSite is lax unless set, and none needs secure cookies" {

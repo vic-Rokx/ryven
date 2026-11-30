@@ -1475,6 +1475,8 @@ test "/stats/history answers the samples, and /stats/connection the database wit
     defer db.close();
     var settings = open_settings;
     settings.database_url = "postgres://alice:s3cret@db.example:5433/shop?sslmode=disable";
+    // From the config file's [shop-eu]: the dashboard's name for it.
+    settings.connection_name = "shop-eu";
     var h: Harness = undefined;
     try h.start(db, settings);
     defer h.stop();
@@ -1487,6 +1489,6 @@ test "/stats/history answers the samples, and /stats/connection the database wit
     const connection = try h.get("/stats/connection", from_frontend);
     defer connection.deinit();
     try connection.expectStatus("200");
-    try bodyHas(connection, "{\"url\":\"postgres://alice@db.example:5433/shop\",\"read_only\":false}");
+    try bodyHas(connection, "{\"url\":\"postgres://alice@db.example:5433/shop\",\"read_only\":false,\"name\":\"shop-eu\"}");
     try testing.expect(std.mem.indexOf(u8, connection.body, "s3cret") == null);
 }
