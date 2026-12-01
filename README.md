@@ -41,9 +41,15 @@ stack:
 ## Run it
 
 ```sh
-./ryven postgres://user:password@localhost:5432/mydb
+curl -fsSL https://raw.githubusercontent.com/vic-Rokx/ryven/main/install.sh | sh
+ryven postgres://user:password@localhost:5432/mydb --open
 # ryven is at http://localhost:8080
 ```
+
+The installer puts the binary for your machine in `~/.local/bin`, checks
+its checksum, and adds that directory to your PATH if it is not there.
+Run it again to upgrade; `RYVEN_VERSION`, `RYVEN_INSTALL_DIR` and the
+rest are at the top of [install.sh](install.sh).
 
 That is all: the dashboard and its API are one process, listening on this
 machine only. To keep your databases by name:
@@ -62,12 +68,12 @@ it anyway). They go in a config file (see [Configuration](#configuration)).
 shows only its own sessions), and whether `pg_stat_statements` is loaded
 and installed (else Queries stays empty), and says what to run for each.
 
-**Download** a binary for Linux or macOS from the
+**Or download** a binary for Linux or macOS from the
 [releases](https://github.com/vic-Rokx/ryven/releases), and unpack it:
 
 ```sh
 tar -xzf ryven-*.tar.gz
-# macOS marks downloads as quarantined, and the binary is not signed:
+# macOS quarantines a browser's download, and the binary is not signed:
 xattr -d com.apple.quarantine ryven
 ```
 
