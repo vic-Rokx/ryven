@@ -7,6 +7,7 @@ const app = @import("app.zig");
 const Settings = @import("Settings.zig");
 const query = @import("query.zig");
 const catalog = @import("catalog.zig");
+const cli = @import("cli.zig");
 const History = @import("history.zig").History;
 const pg = @import("pg_orm").pg;
 const errors = @import("reverb_errors");
@@ -1214,6 +1215,26 @@ test "the WAL page asks nothing of a role without pg_monitor that it may not hav
     defer row.deinit() catch {};
     try testing.expect(!try row.get(bool, 15));
     try testing.expectEqual(@as(?i64, null), try row.get(?i64, 16));
+}
+
+test "doctor says what ryven can see of a database, without its password, and counts what to fix" {
+    const db = try TestDb.open();
+    defer db.close();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    const fixes = try cli.doctor(&out.writer, arena.allocator(), db.pool, .{
+        .database_url = "postgres://postgres:se-cret@127.0.0.1:54330/ryven_test",
+        .connection_name = "sandbox",
+        .read_only = true,
+    });
+    const text = out.written();
+    try testing.expect(std.mem.startsWith(u8, text, "sandbox: postgres://postgres@127.0.0.1:54330/ryven_test\n"));
+    try testing.expect(std.mem.indexOf(u8, text, "se-cret") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "  ok    connected to ") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "  ok    read-only (READ_ONLY=1)") != null);
+    try testing.expectEqual(std.mem.count(u8, text, "\n  fix   "), fixes);
 }
 
 test "the roles say what each may do, and which tables it can read and write" {

@@ -185,7 +185,7 @@ pub const Config = struct {
 
     /// A connection's name: letters, digits, `-`, `_` and `.`, so it can be
     /// typed after `ryven` as it is.
-    fn validName(name: []const u8) bool {
+    pub fn validName(name: []const u8) bool {
         if (name.len == 0) return false;
         for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_' and c != '.') return false;
         return true;
@@ -227,6 +227,72 @@ pub const Config = struct {
         if (used) |name| try config.put(env, name, chosen != null);
         try config.put(env, null, false);
         return used;
+    }
+
+    /// Section `in`'s first `key`, or null.
+    pub fn get(config: Config, in: []const u8, key: []const u8) !?[]const u8 {
+        var it = config.lines();
+        while (try it.next()) |line| switch (line) {
+            .section => {},
+            .setting => |s| if (s.in != null and std.mem.eql(u8, s.in.?, in) and std.mem.eql(u8, s.pair.key, key)) return s.pair.value,
+        };
+        return null;
+    }
+
+    /// The file with a `[name]` section for `url` at its end, and
+    /// `READ_ONLY=1` in it with `read_only`. The file must read as one.
+    pub fn added(config: Config, allocator: std.mem.Allocator, name: []const u8, url: []const u8, read_only: bool) ![]u8 {
+        if (!validName(name)) return error.InvalidName;
+        for (try config.names(allocator)) |n| if (std.mem.eql(u8, n, name)) return error.ConnectionExists;
+        // A line of its own, without quotes the line would take off.
+        if (url.len == 0 or std.mem.indexOfAny(u8, url, "\r\n") != null or url[0] == '"' or url[0] == '\'') return error.InvalidDatabaseUrl;
+        var out: std.Io.Writer.Allocating = .init(allocator);
+        const w = &out.writer;
+        const before = std.mem.trimEnd(u8, config.contents, " \t\r\n");
+        try w.writeAll(before);
+        if (before.len > 0) try w.writeAll("\n\n");
+        try w.print("[{s}]\nDATABASE_URL={s}\n", .{ name, url });
+        if (read_only) try w.writeAll("READ_ONLY=1\n");
+        return out.toOwnedSlice();
+    }
+
+    /// The file without section `name`: its `[name]` line through its last
+    /// setting, and the blank lines after. Comments after its last setting
+    /// stay, as they are more likely the next section's.
+    pub fn removed(config: Config, allocator: std.mem.Allocator, name: []const u8) ![]u8 {
+        for (try config.names(allocator)) |n| {
+            if (std.mem.eql(u8, n, name)) break;
+        } else return error.UnknownConnection;
+        var all: std.ArrayList([]const u8) = .empty;
+        var split = std.mem.splitScalar(u8, config.contents, '\n');
+        while (split.next()) |raw| try all.append(allocator, raw);
+        var kept: std.ArrayList([]const u8) = .empty;
+        var i: usize = 0;
+        while (i < all.items.len) {
+            if (!isSection(all.items[i], name)) {
+                try kept.append(allocator, all.items[i]);
+                i += 1;
+                continue;
+            }
+            var last = i;
+            var j = i + 1;
+            while (j < all.items.len and !isSection(all.items[j], null)) : (j += 1) {
+                if ((parseLine(all.items[j]) catch null) != null) last = j;
+            }
+            i = last + 1;
+            while (i < all.items.len and std.mem.trim(u8, all.items[i], " \t\r").len == 0) i += 1;
+        }
+        const body = std.mem.trimEnd(u8, try std.mem.join(allocator, "\n", kept.items), " \t\r\n");
+        if (body.len == 0) return allocator.dupe(u8, "");
+        return std.mem.concat(allocator, u8, &.{ body, "\n" });
+    }
+
+    /// Whether `raw` starts section `name`, or any section for null.
+    fn isSection(raw: []const u8, name: ?[]const u8) bool {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len < 2 or line[0] != '[' or line[line.len - 1] != ']') return false;
+        const n = name orelse return true;
+        return std.mem.eql(u8, std.mem.trim(u8, line[1 .. line.len - 1], " \t"), n);
     }
 
     /// Puts in `env` what it lacks of section `in`'s settings, or of the
@@ -477,6 +543,56 @@ test "a config file that is not KEY=value lines and [name] sections is refused" 
     for ([_][]const u8{ "NOT A SETTING", "[local\nDATABASE_URL=x", "[]\n", "[two words]\n" }) |contents| {
         try std.testing.expectError(error.InvalidConfig, (Config{ .contents = contents }).apply(&env, arena.allocator(), null));
     }
+}
+
+test "a connection added goes at the end, once, and reads back" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const config: Config = .{ .contents = sample_config };
+    const contents = try config.added(a, "prod", "postgres://reader@db.example.com/app?sslmode=verify-full", true);
+    try std.testing.expect(std.mem.endsWith(u8, contents, "READ_ONLY=1\n\n[prod]\nDATABASE_URL=postgres://reader@db.example.com/app?sslmode=verify-full\nREAD_ONLY=1\n"));
+    const with: Config = .{ .contents = contents };
+    try std.testing.expectEqual(@as(usize, 3), (try with.names(a)).len);
+    try std.testing.expectEqualStrings("postgres://reader@db.example.com/app?sslmode=verify-full", (try with.get("prod", "DATABASE_URL")).?);
+    try std.testing.expectEqualStrings("1", (try with.get("prod", "READ_ONLY")).?);
+    try std.testing.expectEqual(@as(?[]const u8, null), try with.get("local", "READ_ONLY"));
+
+    try std.testing.expectEqualStrings("[first]\nDATABASE_URL=postgres://one/app\n", try (Config{ .contents = "" }).added(a, "first", "postgres://one/app", false));
+    try std.testing.expectError(error.ConnectionExists, config.added(a, "staging", "postgres://x/app", false));
+    try std.testing.expectError(error.InvalidName, config.added(a, "two words", "postgres://x/app", false));
+    try std.testing.expectError(error.InvalidDatabaseUrl, config.added(a, "x", "postgres://x/app\nHOST=0.0.0.0", false));
+    try std.testing.expectError(error.InvalidConfig, (Config{ .contents = "NOT A SETTING" }).added(a, "x", "postgres://x/app", false));
+}
+
+test "a connection removed takes its settings, and leaves the rest as written" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const config: Config = .{ .contents = sample_config };
+    try std.testing.expectEqualStrings(
+        \\# Shared by every connection.
+        \\PORT=8090
+        \\READ_ONLY=0
+        \\
+        \\[staging]
+        \\DATABASE_URL = "postgres://reader:se=cret@db.example.com/app"
+        \\READ_ONLY=1
+        \\
+    , try config.removed(a, "local"));
+    try std.testing.expectEqualStrings(
+        \\# Shared by every connection.
+        \\PORT=8090
+        \\READ_ONLY=0
+        \\
+        \\[local]
+        \\DATABASE_URL=postgres://postgres@127.0.0.1:5432/app
+        \\
+    , try config.removed(a, "staging"));
+    // A comment after a section's settings is the next one's.
+    try std.testing.expectEqualStrings("[a]\nDATABASE_URL=a\n\n# the next\n[c]\nDATABASE_URL=c\n", try (Config{ .contents = "[a]\nDATABASE_URL=a\n\n[b]\nDATABASE_URL=b\n\n# the next\n[c]\nDATABASE_URL=c\n" }).removed(a, "b"));
+    try std.testing.expectEqualStrings("", try (Config{ .contents = "[only]\nDATABASE_URL=x\n" }).removed(a, "only"));
+    try std.testing.expectError(error.UnknownConnection, config.removed(a, "prod"));
 }
 
 test "SameSite is lax unless set, and none needs secure cookies" {

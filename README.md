@@ -46,9 +46,21 @@ stack:
 ```
 
 That is all: the dashboard and its API are one process, listening on this
-machine only. To keep your databases by name, write them in
-`~/.config/ryven/config` and start one with `./ryven staging` (see
-[Configuration](#configuration)).
+machine only. To keep your databases by name:
+
+```sh
+ryven add staging postgres://reader:secret@db.example.com/app --read-only
+ryven staging --open      # starts on it, and opens it in the browser
+ryven list                # the databases kept, without their passwords
+ryven doctor staging      # what ryven can and cannot see of it, and how to fix it
+ryven remove staging
+```
+
+`add` connects first, and keeps it only if that works (`--no-check` keeps
+it anyway). They go in a config file (see [Configuration](#configuration)).
+`doctor` checks TLS, whether the role is in `pg_monitor` (else Activity
+shows only its own sessions), and whether `pg_stat_statements` is loaded
+and installed (else Queries stays empty), and says what to run for each.
 
 **Download** a binary for Linux or macOS from the
 [releases](https://github.com/vic-Rokx/ryven/releases), and unpack it:
@@ -176,9 +188,11 @@ DATABASE_URL=postgres://ryven_reader:secret@db.staging.example.com/app?sslmode=v
 READ_ONLY=1
 ```
 
+`ryven add` and `ryven remove` write it for you, readable by you alone.
 `ryven staging` starts on that one, and the dashboard calls it `staging`.
-`ryven` alone takes the only one there is, or asks which; `ryven -h` lists
-them.
+`ryven` alone takes the only one there is, or asks which; `ryven list`
+lists them. A connection cannot be named after a command (`add`, `list`,
+`remove`, `doctor`, `help`).
 
 **What wins**: a database named or given as the argument, then the
 environment, then `.env`, then the connection's section, then the config

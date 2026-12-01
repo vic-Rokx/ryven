@@ -175,6 +175,18 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   - `READ_ONLY=1` sets `default_transaction_read_only`. That guards
     against mistakes, but SQL can turn it off; the role in `DATABASE_URL`
     is the real boundary.
+- `cli.zig`: the command line (`cli.parse` into `cli.Command`): `ryven
+  [NAME | URL] [--open]` starts (`--open` runs `open`/`xdg-open` on the one
+  binary's address), and `add`, `list`, `remove`, `doctor` are commands,
+  so no connection may take those names. `add` and `remove` edit the
+  config file as text (`Config.added`, `Config.removed`, comments kept)
+  and write it whole through a renamed temporary file, mode 600; `add`
+  connects first unless `--no-check`. `doctor` resolves the database as a
+  start does, then reports server, TLS, `pg_monitor`, pg_stat_statements
+  (installed, and loaded: a probe of the view) and `READ_ONLY`, as `ok`,
+  `note` or `fix` lines; it exits 1 when there is something to fix.
+  Output goes to stdout through `writerStreaming` (a positional writer
+  writes at offset 0 of a redirected file).
 - `main.zig` takes `DATABASE_URL` as its one argument too, and runs the
   event loop on a thread of `app.loop_stack_size` (64 MB): the reverb
   pinned here keeps two receive buffers of `max_body_size` (8 MB, since
