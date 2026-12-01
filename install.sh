@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/vic-Rokx/ryven/main/install.sh | sh
 #
-# Run it again to upgrade.
+# Run it again, or `ryven upgrade`, to upgrade.
 #
 # Environment:
 #   RYVEN_VERSION      version to install, e.g. 0.6.0 (default: latest release)
@@ -111,6 +111,10 @@ chmod 755 "$RYVEN_INSTALL_DIR/.ryven.new"
 mv -f "$RYVEN_INSTALL_DIR/.ryven.new" "$RYVEN_INSTALL_DIR/ryven"
 
 say "Installed ryven $version to $RYVEN_INSTALL_DIR/ryven"
+
+# `ryven upgrade` sets RYVEN_UPGRADE: the binary it replaced was already
+# found on PATH, and the user knows how to start it.
+[ -n "${RYVEN_UPGRADE:-}" ] && exit 0
 
 # The startup file the user's login shell reads, and the line that puts
 # $1 on PATH in it.

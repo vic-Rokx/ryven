@@ -245,6 +245,7 @@ pub fn build(b: *std.Build) void {
     const ryven_step = b.step("ryven", "Build zig-out/bin/ryven: the dashboard and its API in one binary");
     const ryven_target = b.option([]const u8, "ryven-target", "The target to build the ryven binary for, such as x86_64-linux-gnu (default: this machine)");
     const ryven_optimize = b.option(std.builtin.OptimizeMode, "ryven-optimize", "How to build the ryven binary's server (default: ReleaseSafe)") orelse .ReleaseSafe;
+    const ryven_version = b.option([]const u8, "version", "The ryven binary's version, such as 0.7.0 (default: dev); the release sets it from its tag") orelse "dev";
     const shipped = addApp(b, .{
         .target = wasm_target,
         .optimize = .ReleaseSmall,
@@ -267,6 +268,7 @@ pub fn build(b: *std.Build) void {
         .target = server_target,
         .optimize = ryven_optimize,
         .site = site.getDirectory(),
+        .version = ryven_version,
     })) |backend| {
         ryven_step.dependOn(&b.addInstallArtifact(backend.artifact("ryven"), .{}).step);
     }

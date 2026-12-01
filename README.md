@@ -48,8 +48,10 @@ ryven postgres://user:password@localhost:5432/mydb --open
 
 The installer puts the binary for your machine in `~/.local/bin`, checks
 its checksum, and adds that directory to your PATH if it is not there.
-Run it again to upgrade; `RYVEN_VERSION`, `RYVEN_INSTALL_DIR` and the
-rest are at the top of [install.sh](install.sh).
+`ryven upgrade` replaces it with the latest release, as running the
+installer again does; `ryven version` says which one you have.
+`RYVEN_VERSION`, `RYVEN_INSTALL_DIR` and the rest are at the top of
+[install.sh](install.sh).
 
 That is all: the dashboard and its API are one process, listening on this
 machine only. To keep your databases by name:
@@ -198,7 +200,7 @@ READ_ONLY=1
 `ryven staging` starts on that one, and the dashboard calls it `staging`.
 `ryven` alone takes the only one there is, or asks which; `ryven list`
 lists them. A connection cannot be named after a command (`add`, `list`,
-`remove`, `doctor`, `help`).
+`remove`, `doctor`, `help`, `version`, `upgrade`).
 
 **What wins**: a database named or given as the argument, then the
 environment, then `.env`, then the connection's section, then the config

@@ -7,6 +7,11 @@ pub fn build(b: *std.Build) void {
     // dashboard and its API. The root build.zig's `ryven` step passes it.
     // Without it, the backend is the API alone.
     const site_dir = b.option(std.Build.LazyPath, "site", "A built frontend to serve: template.html, assets/, bundle.min.js and zig-out/bin/vapor.wasm");
+    // What `ryven version` says, and what `ryven upgrade` compares with
+    // the latest release. The release workflow sets it from the tag.
+    const version = b.option([]const u8, "version", "ryven's version, such as 0.7.0 (default: dev)") orelse "dev";
+    const build_options = b.addOptions();
+    build_options.addOption([]const u8, "version", version);
 
     const reverb = b.dependency("reverb", .{
         .target = target,
@@ -46,6 +51,7 @@ pub fn build(b: *std.Build) void {
 
     const imports: []const std.Build.Module.Import = &.{
         .{ .name = "site", .module = site },
+        .{ .name = "build_options", .module = build_options.createModule() },
         .{ .name = "reverb", .module = reverb.module("reverb") },
         .{ .name = "reverb_auth", .module = reverb_auth.module("reverb_auth") },
         .{ .name = "pg_orm", .module = pg_orm.module("pg_orm") },

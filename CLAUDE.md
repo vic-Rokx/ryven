@@ -187,6 +187,15 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   `note` or `fix` lines; it exits 1 when there is something to fix.
   Output goes to stdout through `writerStreaming` (a positional writer
   writes at offset 0 of a redirected file).
+  `version` prints `cli.version`, the build's `-Dversion` (the release
+  workflow passes the tag without its `v`; a local build says `dev`).
+  `upgrade` is metal's: it refuses a Homebrew, `zig-out` or renamed
+  binary and an unwritable directory, compares with the latest release
+  (the `releases/latest` redirect), then runs install.sh with
+  `RYVEN_INSTALL_DIR` = its own directory, `RYVEN_VERSION` and
+  `RYVEN_UPGRADE=1`, and asks the new binary its version.
+  `RYVEN_INSTALL_SCRIPT` and `RYVEN_DOWNLOAD_BASE` (file:// works) test
+  it against a local mirror.
 - `main.zig` takes `DATABASE_URL` as its one argument too, and runs the
   event loop on a thread of `app.loop_stack_size` (64 MB): the reverb
   pinned here keeps two receive buffers of `max_body_size` (8 MB, since

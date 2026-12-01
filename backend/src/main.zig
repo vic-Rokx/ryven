@@ -32,6 +32,13 @@ pub fn main(init: std.process.Init) !void {
     };
     const target: ?[]const u8 = switch (command) {
         .help => return cli.usage(out, program, config_path, if (config) |c| joinedNames(arena, c) else ""),
+        .version => return out.print("ryven {s}\n", .{cli.version}),
+        .upgrade => {
+            const upgraded = try cli.upgrade(io, arena, env, out);
+            out.flush() catch {};
+            if (!upgraded) std.process.exit(1);
+            return;
+        },
         .list => return cli.list(out, arena, config, config_path) catch |err| {
             if (err == error.InvalidConfig) std.log.err("{s}: every line is KEY=value, a # comment, or a [name] for a connection (letters, digits, - _ .)", .{config_path.?}) else std.log.err("{any}", .{err});
             std.process.exit(1);
