@@ -23,8 +23,12 @@ pub const Theme = Shell.Theme;
 
 const refresh_ms = 5000;
 const mono = "IBM Plex Mono,monospace";
-/// Where the name given to this project is kept, in this browser.
-const name_key = "ryven.project_name";
+/// Where the name given to a project is kept, in this browser: one for
+/// each database the dashboard can switch between, by its connection's
+/// name, else its URL.
+fn storageKey() []const u8 {
+    return Vapor.fmtln("ryven.project_name.{s}", .{if (connection_name.len > 0) connection_name else connection});
+}
 
 const State = union(enum) {
     loading,
@@ -529,7 +533,6 @@ pub fn init() void {
     connection_arena = .init(Vapor.lib.allocator_global);
     for (plots) |plot| plot.init();
     drawCharts();
-    project_name = Vapor.load([]const u8, name_key) orelse "";
     Vapor.Page(.{ .route = "/" }, render, null);
 }
 
@@ -615,6 +618,7 @@ fn takeConnection(result: Vapor.Fetch.Result) void {
     connection = parsed.url;
     read_only = parsed.read_only;
     connection_name = parsed.name orelse "";
+    project_name = Vapor.load([]const u8, storageKey()) orelse "";
 }
 
 // ── The project's name ──────────────────────────────────────────────────
@@ -650,7 +654,7 @@ fn startRenaming() void {
 fn saveName() void {
     const name = std.mem.trim(u8, name_draft, " \t\r\n");
     project_name = Vapor.persist.dupe(name);
-    Vapor.store(name_key, project_name);
+    Vapor.store(storageKey(), project_name);
     renaming = false;
 }
 

@@ -246,8 +246,22 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   `GET /stats/history` and `GET /stats/connection` (`DATABASE_URL`
   without its password) answer on the loop, from memory, behind
   `admit`. The history starts empty at each start of the backend.
-- The overview's project name is the browser's (`localStorage`
-  `ryven.project_name`); empty is the database's name.
+- The overview's project name is the browser's, one per database
+  (`localStorage` `ryven.project_name.<connection name, else its URL>`);
+  empty is the connection's name, else the database's.
+- Switching databases: `app.Connection` is a database the dashboard can
+  show (its pool, history, label, `READ_ONLY` and statement timeout).
+  `register` takes `Saved` (the config path, and the environment cloned
+  before any section went in); `GET /connections` reads the config file
+  again and lists the one given as a URL (`name` null) and each section,
+  `current` marked; `POST /connections/use` (the body is the name, empty
+  for the URL one) runs on a worker, under `switching`: it reuses one
+  opened before, or resolves the section with `Config.settingsFor` (as
+  `ryven NAME` would), opens a pool and starts its history. Connections
+  are kept until `deinit`, and each `Job` carries the one it was submitted
+  on, so a switch never frees a pool under a query. The header's picker
+  (`Shell.Picker`, shown with two or more) reloads the page after a
+  switch (`Vapor.redirect`), so no page keeps the old database's data.
 - `tests.zig` uses `TEST_DATABASE_URL`, defaulting to the 54329
   container's `assembler_test`. It creates and drops `ryven_probe` there,
   and skips when no database answers.

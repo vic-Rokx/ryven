@@ -229,6 +229,17 @@ pub const Config = struct {
         return used;
     }
 
+    /// The settings `ryven NAME` starts with: `base`'s, the environment
+    /// and `.env` before any section was put in, with section `name`'s
+    /// added as `apply` adds them. Allocated from `allocator`.
+    pub fn settingsFor(config: Config, base: *const Environ.Map, allocator: std.mem.Allocator, name: []const u8) !Settings {
+        var env = try base.clone(allocator);
+        _ = try config.apply(&env, allocator, name);
+        var settings = try fromEnv(&env);
+        settings.connection_name = name;
+        return settings;
+    }
+
     /// Section `in`'s first `key`, or null.
     pub fn get(config: Config, in: []const u8, key: []const u8) !?[]const u8 {
         var it = config.lines();

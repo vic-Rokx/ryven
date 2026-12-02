@@ -62,6 +62,8 @@ pub fn main(init: std.process.Init) !void {
         error.FileNotFound => {},
         else => return err,
     }
+    // Before any connection's settings go in, for switching to another.
+    const base_env = try env.clone(arena);
     var connection_name: ?[]const u8 = null;
     if (config) |c| {
         connection_name = c.apply(env, arena, chosen) catch |err| {
@@ -114,7 +116,7 @@ pub fn main(init: std.process.Init) !void {
     server.reply_allocator = init.gpa;
 
     try server.installSignalHandlers();
-    try app.register(&server, settings, io, init.gpa, db);
+    try app.register(&server, settings, io, init.gpa, db, if (config_path) |path| .{ .config_path = path, .base_env = &base_env } else null);
     // Before `server.deinit`: queries still queued send their replies.
     defer app.deinit();
 

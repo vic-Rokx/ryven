@@ -67,6 +67,8 @@ ryven remove staging
 
 `add` connects first, and keeps it only if that works (`--no-check` keeps
 it anyway). They go in a config file (see [Configuration](#configuration)).
+With more than one kept, the dashboard's header has a picker: switch
+between them without restarting, each with its own settings.
 `doctor` checks TLS, whether the role is in `pg_monitor` (else Activity
 shows only its own sessions), and whether `pg_stat_statements` is loaded
 and installed (else Queries stays empty), and says what to run for each.
@@ -200,7 +202,10 @@ READ_ONLY=1
 `ryven add` and `ryven remove` write it for you, readable by you alone.
 `ryven staging` starts on that one, and the dashboard calls it `staging`.
 `ryven` alone takes the only one there is, or asks which; `ryven list`
-lists them. A connection cannot be named after a command (`add`, `list`,
+lists them. The header's picker switches the dashboard to another one
+while it runs, with that one's own `DATABASE_URL`, `READ_ONLY` and
+`STATEMENT_TIMEOUT_MS`, as `ryven NAME` would start it; one kept since it
+started is there too. Each opened stays connected until ryven stops. A connection cannot be named after a command (`add`, `list`,
 `remove`, `doctor`, `help`, `version`, `upgrade`).
 
 **What wins**: a database named or given as the argument, then the

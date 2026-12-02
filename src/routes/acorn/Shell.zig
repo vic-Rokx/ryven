@@ -1,5 +1,6 @@
 //! The app's shell: the navigation rail down the left, expanded on hover
-//! and behind a menu button on phones, and the header above each page.
+//! and behind a menu button on phones, and the header above each page,
+//! with the database picker when the config file keeps more than one.
 //! `Theme` is the palette the pages share.
 const std = @import("std");
 const Vapor = @import("vapor");
@@ -10,6 +11,8 @@ const Icon = Vapor.Icon;
 const Button = Vapor.Button;
 const toggleTheme = @import("theme").toggleTheme;
 const Router = @import("../router/Router.zig");
+const Toast = @import("opaque-ui").Toast;
+const backend = @import("../backend.zig");
 const font_family: []const u8 = "Barlow";
 
 const NavItem = enum {
@@ -435,8 +438,158 @@ pub fn renderNavigation() void {
     });
 }
 
+// ── Which database ──────────────────────────────────────────────────────
+
+/// One of `GET /connections`: a config file's connection (`name`), or the
+/// one given as a URL (`name` null).
+const Listed = struct { name: ?[]const u8 = null, url: []const u8 = "", current: bool = false };
+
+/// The databases the picker offers, from the backend.
+var listed: []const Listed = &.{};
+var listed_arena: ?std.heap.ArenaAllocator = null;
+var picking = false;
+var switching = false;
+
+fn loadConnections() void {
+    Vapor.fetch(backend.url("/connections"), .{
+        .method = .GET,
+        .use_credentials = true,
+    }).handle(takeConnections, .{});
+}
+
+fn takeConnections(result: Vapor.Fetch.Result) void {
+    const body = switch (result) {
+        .ok => |resp| resp.body,
+        .err => return,
+    };
+    if (listed_arena == null) listed_arena = .init(Vapor.lib.allocator_global);
+    const arena = &listed_arena.?;
+    _ = arena.reset(.retain_capacity);
+    const Parsed = struct { connections: []const Listed = &.{} };
+    const parsed = std.json.parseFromSliceLeaky(Parsed, arena.allocator(), body, .{ .ignore_unknown_fields = true }) catch return;
+    listed = parsed.connections;
+}
+
+/// Opening it reads the list again: a connection kept since (`ryven
+/// add`) shows.
+fn togglePicker() void {
+    picking = !picking;
+    if (picking) loadConnections();
+}
+
+fn closePickerOnEscape(evt: *Vapor.Event) void {
+    if (std.mem.eql(u8, evt.key(), "Escape")) picking = false;
+}
+
+fn useConnection(index: usize) void {
+    const c = listed[index];
+    picking = false;
+    if (c.current or switching) return;
+    switching = true;
+    Vapor.fetch(backend.url("/connections/use"), .{
+        .method = .POST,
+        .use_credentials = true,
+        .body = c.name orelse "",
+    }).handle(switched, .{});
+}
+
+/// The page loads again, so every page reads the new database afresh.
+fn switched(result: Vapor.Fetch.Result) void {
+    switching = false;
+    switch (result) {
+        .ok => {
+            const path = Vapor.currentPath();
+            Vapor.redirect(if (path.len > 0) path else "/");
+        },
+        .err => |resp| Toast.err(.{
+            .title = "Could not switch",
+            .description = if (resp.kind == .http) resp.body else "The backend could not be reached",
+        }),
+    }
+}
+
+/// Its name in the config file, else its database's.
+fn shortName(c: Listed) []const u8 {
+    if (c.name) |name| return name;
+    const slash = std.mem.lastIndexOfScalar(u8, c.url, '/') orelse return c.url;
+    return c.url[slash + 1 ..];
+}
+
+fn Picker() void {
+    const shown = for (listed) |c| {
+        if (c.current) break c;
+    } else listed[0];
+    Stack()
+        .pos(.relative)
+        .onEvent(.keydown, closePickerOnEscape, .{})
+        .children({
+        Button(togglePicker, .{})
+            .id("connection-picker")
+            .ariaLabel("Switch database")
+            .ariaExpanded(picking)
+            .background(.palette(.background))
+            .height(.px(40))
+            .padding(.horizontal(12))
+            .layout(.center)
+            .spacing(8)
+            .pointer()
+            .children({
+            Icon(.database).font(16, 400, .palette(.text_color)).end();
+            // On a phone the header has room for the icon alone.
+            Text(if (switching) "Switching…" else shortName(shown))
+                .hideOn(.mobile)
+                .font(14, 400, .palette(.text_color))
+                .inlineStyle("max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", .{})
+                .end();
+            Icon(if (picking) .chevron_up else .chevron_down).font(12, 400, .palette(.text_color)).end();
+        });
+        if (picking) Stack()
+            .pos(.tr(.px(44), .px(0), .absolute))
+            .zIndex(1000)
+            // On a phone, within the screen.
+            .inlineStyle("width: min(340px, calc(100vw - 32px));", .{})
+            .background(.palette(.background))
+            .border(.thin(.palette(.text_color)))
+            .padding(.all(4))
+            .children({
+            for (listed, 0..) |c, i| {
+                Button(useConnection, .{i})
+                    .ariaLabel(shortName(c))
+                    .attribute("aria-current", if (c.current) "true" else "false")
+                    .width(.percent(100))
+                    .padding(.xy(12, 10))
+                    .background(.transparent)
+                    .layout(.left_center)
+                    .spacing(10)
+                    .pointer()
+                    .textColor(.palette(.text_color))
+                    .hover(.{ .background = .palette(.highlight_color) })
+                    .children({
+                    Stack()
+                        .spacing(2)
+                        .inlineStyle("flex: 1; min-width: 0; text-align: left;", .{})
+                        .children({
+                        Text(shortName(c)).font(14, 500, null).end();
+                        Text(c.url)
+                            .fontFamily("IBM Plex Mono,monospace")
+                            .font(11, 300, Theme.text_muted)
+                            .inlineStyle("white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", .{})
+                            .end();
+                    });
+                    if (c.current) Icon(.check).font(16, 400, null).end();
+                });
+            }
+            Text("Keep another with: ryven add NAME postgres://…")
+                .font(12, 300, Theme.text_muted)
+                .padding(.xy(12, 8))
+                .end();
+        });
+    });
+}
+
 pub fn renderHeader() void {
     Row()
+        .onMount(loadConnections, .{})
         .width(.percent(100))
         .background(.palette(.tint))
         .padding(.xy(28, 6))
@@ -487,6 +640,7 @@ pub fn renderHeader() void {
             .layout(.right_center)
             .spacing(12)
             .children({
+            if (listed.len > 1) Picker();
             Button(toggleTheme, .{})
                 .ariaLabel("Switch theme")
                 .background(.palette(.background))

@@ -23,7 +23,7 @@
 // Node >= 22, Chrome.
 import { spawn } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,14 +79,19 @@ if (!single) await new Promise((r, j) => server.listen(sitePort, "localhost", r)
 // (a second one started beside it), so refuse to run with one there.
 if (await fetch(api).then(() => true, () => false)) throw new Error(`something already answers on ${api}; stop it first`);
 const backendExe = single ?? join(root, "backend/zig-out/bin/ryven-backend");
+// Two connections kept by name, to switch to from the header: the same
+// database, the second read-only.
+const configDir = mkdtempSync(join(tmpdir(), "ryven-config-"));
+const config = join(configDir, "config");
+writeFileSync(config, `[browser-a]\nDATABASE_URL=${databaseUrl}\n\n[browser-b]\nDATABASE_URL=${databaseUrl}\nREAD_ONLY=1\n`, { mode: 0o600 });
 if (!existsSync(backendExe)) throw new Error(`no ${backendExe}; run \`zig build\` in backend/`);
 let backendLog = "";
 const backend = single
   ? // As someone would run it: the database as its argument, nothing else.
-    spawn(backendExe, [databaseUrl], { cwd: tmpdir(), env: { PATH: process.env.PATH, PORT: String(apiPort) } })
+    spawn(backendExe, [databaseUrl], { cwd: tmpdir(), env: { PATH: process.env.PATH, PORT: String(apiPort), RYVEN_CONFIG: config } })
   : spawn(backendExe, [], {
       cwd: tmpdir(), // so no backend/.env is read
-      env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl, ALLOWED_ORIGIN: site, PORT: "8080" },
+      env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl, ALLOWED_ORIGIN: site, PORT: "8080", RYVEN_CONFIG: config },
     });
 backend.stdout.on("data", (d) => (backendLog += d));
 backend.stderr.on("data", (d) => (backendLog += d));
@@ -366,6 +371,41 @@ try {
   await press("Delete", "Delete", 46);
   await press("Enter", "Enter", 13);
   await waitFor(`!document.body.innerText.includes("Shop floor")`, "clearing the name kept it");
+  for (const p of [...new Set(problems)]) fail(p);
+
+  // The header's picker switches to the config file's connections; the
+  // page loads again on the one picked, with its own READ_ONLY and its own
+  // name in this browser.
+  console.log("── switching databases");
+  problems.length = 0;
+  const picker = `document.getElementById("connection-picker")`;
+  const pick = async (label) => {
+    await evaluate(`${picker}.click()`);
+    if (!(await waitFor(`!!document.querySelector('[aria-label="${label}"]')`, `the picker does not offer ${label}`))) return;
+    await evaluate(`document.querySelector('[aria-label="${label}"]').click()`);
+    await sleep(2000);
+  };
+  const shownNow = async () => (await fetch(`${api}/stats/connection`, { headers: { Origin: site } })).json();
+  await send("Page.navigate", { url: site + "/sessions" });
+  await waitFor(shown(picker), "no database picker in the header");
+  await pick("browser-b");
+  const b = await shownNow();
+  if (b.name !== "browser-b" || !b.read_only) fail(`switched to ${JSON.stringify(b)}, not browser-b, read-only`);
+  await expectText(["browser-b", "The dashboard is read-only"]);
+  if ((await evaluate(`location.pathname`)) !== "/sessions") fail(`switching left ${await evaluate("location.pathname")}`);
+  await send("Page.navigate", { url: site + "/" });
+  await sleep(1500);
+  await evaluate(`document.querySelector('[aria-label="Rename this project"]').click()`);
+  await waitFor(`!!document.querySelector('input[aria-label="Project name"]')`, "no field to rename browser-b");
+  await evaluate(`(() => { const t = document.querySelector('input[aria-label="Project name"]'); t.focus(); t.select(); })()`);
+  await send("Input.insertText", { text: "Reader" });
+  await press("Enter", "Enter", 13);
+  await expectText(["Reader"]);
+  // Back to the one given as a URL, named by its database.
+  await pick(u.pathname.slice(1));
+  const back = await shownNow();
+  if (back.name !== null || back.read_only) fail(`switched back to ${JSON.stringify(back)}`);
+  if ((await pageText()).includes("Reader")) fail("browser-b's name shows on another database");
   for (const p of [...new Set(problems)]) fail(p);
 
   // The overview asks for its numbers every few seconds while it is shown,
@@ -839,6 +879,7 @@ try {
   backend.kill();
   if (!single) server.close();
   try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  try { rmSync(configDir, { recursive: true, force: true }); } catch {}
 }
 
 if (failures.length > 0) {

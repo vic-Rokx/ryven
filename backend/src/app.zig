@@ -14,6 +14,7 @@ const Settings = @import("Settings.zig");
 const catalog = @import("catalog.zig");
 const query = @import("query.zig");
 const History = @import("history.zig").History;
+const cli = @import("cli.zig");
 /// The built frontend, when this binary carries it (`-Dsite`).
 const site = @import("site");
 
@@ -48,11 +49,48 @@ const json_type = "application/json";
 
 const Job = struct {
     reply: *reverb.Reply,
+    /// The database shown when the request came: a switch meanwhile does
+    /// not move it to another.
+    on: *Connection,
     work: union(enum) {
         /// Owned by the job; `runJob` frees it.
         sql: struct { text: []u8, explain: bool },
         errors: ErrorsCall,
+        /// `POST /connections/use`: the config file's connection to show,
+        /// or null for the one given as a URL. Owned by the job.
+        use: ?[]u8,
     },
+};
+
+/// A database the dashboard can show: the one it started with, and each
+/// of the config file's it has been switched to since. Each keeps its pool
+/// and its history until the backend stops, so a query still running on
+/// one is never left without it, and switching back finds the charts
+/// where they were.
+const Connection = struct {
+    /// The config file's name for it; null for a URL given as it is.
+    name: ?[]const u8,
+    /// `DATABASE_URL` without its password or parameters, for the
+    /// dashboard to show.
+    label: []const u8,
+    read_only: bool,
+    statement_timeout_ms: u32,
+    db: *pg.Pool,
+    history: History,
+
+    fn is(connection: *const Connection, name: ?[]const u8) bool {
+        if (connection.name == null or name == null) return connection.name == null and name == null;
+        return std.mem.eql(u8, connection.name.?, name.?);
+    }
+};
+
+/// Where the backend finds the connections it may switch to: the config
+/// file, read again at each switch so one kept since (`ryven add`) is
+/// there, and the environment as it was before any connection's settings
+/// were put in it.
+pub const Saved = struct {
+    config_path: []const u8,
+    base_env: *const std.process.Environ.Map,
 };
 
 /// One of the `/errors` routes: reverb-errors' tables, written by the app
@@ -79,33 +117,59 @@ const State = struct {
     /// Threadsafe: jobs are allocated on the loop thread and freed on a
     /// worker.
     gpa: Allocator,
-    db: *pg.Pool,
     queries: reverb.Workers(Job, runJob),
-    history: History,
-    /// `DATABASE_URL` without its password or parameters, for the
-    /// overview to show.
-    connection: []const u8,
+    saved: ?Saved,
+    /// The database shown now. Read on the loop; set by a worker.
+    current: std.atomic.Value(*Connection),
+    /// Guards `connections`, and so one switch at a time.
+    switching: std.Io.Mutex = .init,
+    /// The one `main` started with.
+    first: *Connection,
+    /// Every connection opened, `first` first.
+    connections: std.ArrayList(*Connection) = .empty,
+    /// What the connections switched to are made of, until the end.
+    /// Used under `switching`.
+    arena: std.heap.ArenaAllocator,
 };
 var state: State = undefined;
+
+fn current() *Connection {
+    return state.current.load(.acquire);
+}
 
 /// Starts the workers and adds the routes. Call `deinit` once `listen` has
 /// returned and before `server.deinit`. `settings` must have passed
 /// `Settings.check`.
-pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator, db: *pg.Pool) !void {
+/// With `saved`, the dashboard can switch to the config file's other
+/// connections; `db` stays the caller's to close.
+pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator, db: *pg.Pool, saved: ?Saved) !void {
     state = .{
         .settings = settings,
         .io = io,
         .gpa = gpa,
-        .db = db,
         .queries = undefined,
-        .history = .{ .io = io, .db = db, .statement_timeout_ms = settings.statement_timeout_ms },
-        .connection = try connectionLabel(gpa, settings.database_url.?),
+        .saved = saved,
+        .current = undefined,
+        .first = undefined,
+        .arena = .init(gpa),
     };
-    errdefer gpa.free(state.connection);
+    errdefer state.arena.deinit();
+    const first = try state.arena.allocator().create(Connection);
+    first.* = .{
+        .name = settings.connection_name,
+        .label = try connectionLabel(state.arena.allocator(), settings.database_url.?),
+        .read_only = settings.read_only,
+        .statement_timeout_ms = settings.statement_timeout_ms,
+        .db = db,
+        .history = .{ .io = io, .db = db, .statement_timeout_ms = settings.statement_timeout_ms },
+    };
+    try state.connections.append(state.arena.allocator(), first);
+    state.first = first;
+    state.current = .init(first);
     try state.queries.init(gpa, io, .{ .threads = settings.pool_size, .queue = settings.query_queue });
     errdefer state.queries.deinit();
-    try state.history.start();
-    errdefer state.history.deinit();
+    try first.history.start();
+    errdefer first.history.deinit();
 
     try server.useCors(.{ .cors_headers = .{
         .origin = .{ .override = settings.allowed_origin },
@@ -126,6 +190,8 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/stats/queries", getStatsQueries, &.{});
     try server.get("/stats/history", getStatsHistory, &.{});
     try server.get("/stats/connection", getStatsConnection, &.{});
+    try server.get("/connections", getConnections, &.{});
+    try server.post("/connections/use", postUseConnection, &.{});
     try server.get("/stats/advisors", getAdvisors, &.{});
     try server.get("/stats/statements", getStatsStatements, &.{});
     try server.get("/stats/sessions", getStatsSessions, &.{});
@@ -183,9 +249,11 @@ pub fn onSignIn(allocator: Allocator, user: KeyStone.SignedIn) anyerror![]const 
 /// Stops the workers. Queries already queued still run and send their
 /// replies, so this waits for them.
 pub fn deinit() void {
-    state.history.deinit();
+    for (state.connections.items) |c| c.history.deinit();
     state.queries.deinit();
-    state.gpa.free(state.connection);
+    // The first pool is the caller's.
+    for (state.connections.items) |c| if (c != state.first) c.db.deinit();
+    state.arena.deinit();
     if (state.settings.signInConfigured()) KeyStone.deinit();
 }
 
@@ -277,7 +345,7 @@ fn postTerminateSession(ctx: *Context) !void {
 /// it through: read-only mode refuses it here.
 fn signalSession(ctx: *Context, comptime sql: []const u8) !void {
     if (!try admit(ctx)) return;
-    if (state.settings.read_only) {
+    if (current().read_only) {
         return ctx.ERROR(403, "the dashboard is read-only (READ_ONLY=1)");
     }
     const value = if (ctx.param("pid")) |p| p.value else "";
@@ -306,7 +374,7 @@ fn getStatsQueries(ctx: *Context) !void {
 /// Kept in memory, so answered on the loop: no query waits behind it.
 fn getStatsHistory(ctx: *Context) !void {
     if (!try admit(ctx)) return;
-    const body = try state.history.json(ctx.requestAllocator());
+    const body = try current().history.json(ctx.requestAllocator());
     try ctx.SEND(200, json_type, body);
 }
 
@@ -315,9 +383,97 @@ fn getStatsHistory(ctx: *Context) !void {
 /// change anything.
 fn getStatsConnection(ctx: *Context) !void {
     if (!try admit(ctx)) return;
-    var out: std.Io.Writer.Allocating = .init(ctx.requestAllocator());
-    try std.json.Stringify.value(.{ .url = state.connection, .read_only = state.settings.read_only, .name = state.settings.connection_name }, .{}, &out.writer);
+    try ctx.SEND(200, json_type, try connectionJson(ctx.requestAllocator(), current()));
+}
+
+fn connectionJson(allocator: Allocator, c: *const Connection) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    try std.json.Stringify.value(.{ .url = c.label, .read_only = c.read_only, .name = c.name }, .{}, &out.writer);
+    return out.written();
+}
+
+/// `{"connections": [{"name", "url", "current"}]}`: the databases the
+/// dashboard can show. The one given as a URL first (`name` null), when
+/// there is one; then the config file's, in its order, each with its
+/// `DATABASE_URL` without the password. The file is read now, so a
+/// connection kept since the start is there.
+fn getConnections(ctx: *Context) !void {
+    if (!try admit(ctx)) return;
+    const allocator = ctx.requestAllocator();
+    const Listed = struct { name: ?[]const u8, url: []const u8, current: bool };
+    var list: std.ArrayList(Listed) = .empty;
+    const now = current();
+    const first = state.first;
+    if (first.name == null) try list.append(allocator, .{ .name = null, .url = first.label, .current = now == first });
+    if (readConfig(allocator)) |config| {
+        for (config.names(allocator) catch &.{}) |name| {
+            const url = (config.get(name, "DATABASE_URL") catch null) orelse "";
+            try list.append(allocator, .{ .name = name, .url = try connectionLabel(allocator, url), .current = now.is(name) });
+        }
+    } else if (first.name != null) {
+        try list.append(allocator, .{ .name = first.name, .url = first.label, .current = true });
+    }
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    try std.json.Stringify.value(.{ .connections = list.items }, .{}, &out.writer);
     try ctx.SEND(200, json_type, out.written());
+}
+
+/// The config file, or null when there is none to switch with.
+fn readConfig(allocator: Allocator) ?Settings.Config {
+    const saved = state.saved orelse return null;
+    const contents = std.Io.Dir.cwd().readFileAlloc(state.io, saved.config_path, allocator, .limited(256 * 1024)) catch return null;
+    return .{ .contents = contents };
+}
+
+/// The body is a connection's name from the config file, or empty for
+/// the one given as a URL. Opening a database waits on it, so a worker
+/// does it; the answer is `/stats/connection`'s for the one now shown.
+fn postUseConnection(ctx: *Context) !void {
+    if (!try admit(ctx)) return;
+    const name = std.mem.trim(u8, ctx.body(), " \t\r\n");
+    if (name.len > 0 and !Settings.Config.validName(name)) return ctx.ERROR(400, "not a connection's name");
+    const owned: ?[]u8 = if (name.len > 0) try state.gpa.dupe(u8, name) else null;
+    errdefer if (owned) |o| state.gpa.free(o);
+    const reply = try ctx.deferReply();
+    state.queries.submit(.{ .reply = reply, .on = current(), .work = .{ .use = owned } }) catch {
+        if (owned) |o| state.gpa.free(o);
+        reply.send(503, "text/plain; charset=utf-8", "too many queries are waiting; try again shortly");
+    };
+}
+
+/// Shows connection `name` from now on, opening it the first time.
+fn use(name: ?[]const u8) !*Connection {
+    state.switching.lockUncancelable(state.io);
+    defer state.switching.unlock(state.io);
+    for (state.connections.items) |c| if (c.is(name)) {
+        state.current.store(c, .release);
+        return c;
+    };
+    // The one given as a URL is always among them.
+    const n = name orelse return error.UnknownConnection;
+    const saved = state.saved orelse return error.UnknownConnection;
+    const arena = state.arena.allocator();
+    const config = readConfig(arena) orelse return error.UnknownConnection;
+    const settings = try config.settingsFor(saved.base_env, arena, n);
+    const url = settings.database_url orelse return error.NoDatabaseUrl;
+    const uri = std.Uri.parse(url) catch return error.InvalidDatabaseUrl;
+    const db = try pg.Pool.initUri(state.io, state.gpa, uri, .{ .size = state.settings.pool_size });
+    errdefer db.deinit();
+    const c = try arena.create(Connection);
+    c.* = .{
+        // The job's copy is freed when it is done.
+        .name = try arena.dupe(u8, n),
+        .label = try connectionLabel(arena, url),
+        .read_only = settings.read_only,
+        .statement_timeout_ms = settings.statement_timeout_ms,
+        .db = db,
+        .history = .{ .io = state.io, .db = db, .statement_timeout_ms = settings.statement_timeout_ms },
+    };
+    try state.connections.append(arena, c);
+    c.history.start() catch |err| std.log.warn("history for {s}: {any}", .{ n, err });
+    state.current.store(c, .release);
+    std.log.info("showing connection {s}", .{n});
+    return c;
 }
 
 /// `url` without its password, query and fragment.
@@ -423,7 +579,7 @@ fn submitQuery(ctx: *Context, sql: []const u8, explain: bool) !void {
     const owned = try state.gpa.dupe(u8, sql);
     errdefer state.gpa.free(owned);
     const reply = try ctx.deferReply();
-    state.queries.submit(.{ .reply = reply, .work = .{ .sql = .{ .text = owned, .explain = explain } } }) catch {
+    state.queries.submit(.{ .reply = reply, .on = current(), .work = .{ .sql = .{ .text = owned, .explain = explain } } }) catch {
         state.gpa.free(owned);
         reply.send(503, "text/plain; charset=utf-8", "too many queries are waiting; try again shortly");
     };
@@ -479,7 +635,7 @@ fn deleteResolvedErrors(ctx: *Context) !void {
 /// path when the route has one.
 fn deferErrors(ctx: *Context, call: ErrorsCall) !void {
     if (!try admit(ctx)) return;
-    if (call.writes() and state.settings.read_only) {
+    if (call.writes() and current().read_only) {
         return ctx.ERROR(403, "the dashboard is read-only (READ_ONLY=1)");
     }
     var c = call;
@@ -488,7 +644,7 @@ fn deferErrors(ctx: *Context, call: ErrorsCall) !void {
         @memcpy(&c.id, id.value);
     }
     const reply = try ctx.deferReply();
-    state.queries.submit(.{ .reply = reply, .work = .{ .errors = c } }) catch {
+    state.queries.submit(.{ .reply = reply, .on = current(), .work = .{ .errors = c } }) catch {
         reply.send(503, "text/plain; charset=utf-8", "too many queries are waiting; try again shortly");
     };
 }
@@ -499,9 +655,9 @@ fn runJob(job: Job) void {
     switch (job.work) {
         .sql => |sql| {
             defer state.gpa.free(sql.text);
-            const answer = query.run(state.db, arena.allocator(), sql.text, .{
-                .statement_timeout_ms = state.settings.statement_timeout_ms,
-                .read_only = state.settings.read_only,
+            const answer = query.run(job.on.db, arena.allocator(), sql.text, .{
+                .statement_timeout_ms = job.on.statement_timeout_ms,
+                .read_only = job.on.read_only,
                 .explain = sql.explain,
             }) catch |err| {
                 std.log.err("query: {any}", .{err});
@@ -510,7 +666,7 @@ fn runJob(job: Job) void {
             job.reply.send(answer.status, json_type, answer.body);
         },
         .errors => |call| {
-            const body = runErrors(arena.allocator(), call) catch |err| return switch (err) {
+            const body = runErrors(job.on, arena.allocator(), call) catch |err| return switch (err) {
                 error.InvalidId => job.reply.send(400, "text/plain; charset=utf-8", "not an error group's id"),
                 error.NotFound => job.reply.send(404, "text/plain; charset=utf-8", "no such error group"),
                 else => {
@@ -519,6 +675,21 @@ fn runJob(job: Job) void {
                 },
             };
             job.reply.send(200, json_type, body);
+        },
+        .use => |name| {
+            defer if (name) |n| state.gpa.free(n);
+            const c = use(name) catch |err| {
+                const message = switch (err) {
+                    error.UnknownConnection => std.fmt.allocPrint(arena.allocator(), "no connection named {s} in the config file", .{name orelse "?"}),
+                    error.InvalidConfig => std.fmt.allocPrint(arena.allocator(), "the config file does not read: every line is KEY=value, a # comment, or a [name]", .{}),
+                    error.NoDatabaseUrl, error.InvalidDatabaseUrl => std.fmt.allocPrint(arena.allocator(), "{s} has no DATABASE_URL ryven can read", .{name.?}),
+                    else => std.fmt.allocPrint(arena.allocator(), "could not connect to {s}: {any}{s}", .{ name.?, err, cli.openHint(err) }),
+                } catch "could not switch";
+                // The dashboard shows it; this is for the terminal.
+                if (err != error.UnknownConnection) std.log.warn("switching: {s}", .{message});
+                return job.reply.send(if (err == error.UnknownConnection) 404 else 502, "text/plain; charset=utf-8", message);
+            };
+            job.reply.send(200, json_type, connectionJson(arena.allocator(), c) catch "{}");
         },
     }
 }
@@ -588,12 +759,12 @@ fn isUuid(id: []const u8) bool {
 
 /// On a connection reset as for a query, so nothing an earlier query set
 /// (a `search_path`, say) changes what is read.
-fn runErrors(arena: Allocator, call: ErrorsCall) ![]const u8 {
-    const conn = try state.db.acquire();
-    defer state.db.release(conn);
+fn runErrors(on: *Connection, arena: Allocator, call: ErrorsCall) ![]const u8 {
+    const conn = try on.db.acquire();
+    defer on.db.release(conn);
     try query.reset(conn, .{
-        .statement_timeout_ms = state.settings.statement_timeout_ms,
-        .read_only = state.settings.read_only,
+        .statement_timeout_ms = on.statement_timeout_ms,
+        .read_only = on.read_only,
     });
     const id: []const u8 = &call.id;
     return switch (call.what) {

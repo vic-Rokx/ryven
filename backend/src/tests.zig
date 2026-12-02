@@ -92,13 +92,18 @@ const Harness = struct {
     /// Binds before the loop starts, so the port is connectable as soon as
     /// this returns. `h` must not move while the server runs.
     fn start(h: *Harness, db: TestDb, settings: Settings) !void {
+        return h.startSaved(db, settings, null);
+    }
+
+    /// `start`, able to switch to the connections `saved` names.
+    fn startSaved(h: *Harness, db: TestDb, settings: Settings, saved: ?app.Saved) !void {
         h.arena = .init(testing.allocator);
         errdefer h.arena.deinit();
         try h.server.new(.{ .port = 0 }, h.arena.allocator());
         errdefer h.server.deinit();
         // Leak-checks every reply.
         h.server.reply_allocator = testing.allocator;
-        try app.register(&h.server, settings, testing.io, testing.allocator, db.pool);
+        try app.register(&h.server, settings, testing.io, testing.allocator, db.pool, saved);
         errdefer app.deinit();
         try h.server.bindListener();
         h.port = try h.server.boundPort();
@@ -1501,13 +1506,112 @@ test "the statements refuse an order they do not know" {
     try response.expectStatus("400");
 }
 
+test "the dashboard switches to the config file's other connections, each with its own settings" {
+    const db = try TestDb.open();
+    defer db.close();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var env = try testing.environ.createMap(testing.allocator);
+    defer env.deinit();
+    const url = env.get("TEST_DATABASE_URL") orelse default_test_database_url;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "config", .data = try std.fmt.allocPrint(a,
+        \\[local]
+        \\DATABASE_URL={s}
+        \\
+        \\[reader]
+        \\DATABASE_URL={s}
+        \\READ_ONLY=1
+        \\
+        \\[nowhere]
+        \\DATABASE_URL=postgres://nobody:se-cret@127.0.0.1:1/none
+        \\
+        \\[broken]
+        \\DATABASE_URL=not a url
+        \\
+    , .{ url, url }) });
+    const base: std.process.Environ.Map = .init(a);
+    var settings = open_settings;
+    settings.connection_name = "local";
+    var h: Harness = undefined;
+    try h.startSaved(db, settings, .{ .config_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/config", .{tmp.sub_path}), .base_env = &base });
+    defer h.stop();
+
+    const Listed = struct { connections: []const struct { name: ?[]const u8, url: []const u8, current: bool } };
+    {
+        const response = try h.get("/connections", from_frontend);
+        defer response.deinit();
+        try response.expectStatus("200");
+        try testing.expect(std.mem.indexOf(u8, response.body, "se-cret") == null);
+        const listed = try std.json.parseFromSliceLeaky(Listed, a, response.body, .{});
+        try testing.expectEqual(4, listed.connections.len);
+        try testing.expectEqualStrings("local", listed.connections[0].name.?);
+        try testing.expect(listed.connections[0].current);
+        try testing.expectEqualStrings("reader", listed.connections[1].name.?);
+        try testing.expect(!listed.connections[1].current);
+        try testing.expectEqualStrings("postgres://nobody@127.0.0.1:1/none", listed.connections[2].url);
+    }
+
+    // The reader's own READ_ONLY comes with it.
+    {
+        const response = try h.post("/connections/use", from_frontend, "reader");
+        defer response.deinit();
+        try response.expectStatus("200");
+        try bodyHas(response, "\"read_only\":true");
+        try bodyHas(response, "\"name\":\"reader\"");
+    }
+    {
+        const response = try h.get("/stats/connection", from_frontend);
+        defer response.deinit();
+        try bodyHas(response, "\"name\":\"reader\"");
+        const write = try h.post("/sql_raw", from_frontend, "CREATE TABLE ryven_switch_probe (x int)");
+        defer write.deinit();
+        try bodyHas(write, "25006");
+        const signal = try h.post("/stats/sessions/1/cancel", from_frontend, "");
+        defer signal.deinit();
+        try signal.expectStatus("403");
+    }
+
+    // One it cannot open, or does not know, leaves the reader shown.
+    {
+        const response = try h.post("/connections/use", from_frontend, "broken");
+        defer response.deinit();
+        try response.expectStatus("502");
+        try bodyHas(response, "broken has no DATABASE_URL");
+        const unknown = try h.post("/connections/use", from_frontend, "elsewhere");
+        defer unknown.deinit();
+        try unknown.expectStatus("404");
+        const foreign = try h.post("/connections/use", "Origin: http://evil.test\r\n", "local");
+        defer foreign.deinit();
+        try foreign.expectStatus("403");
+        const still = try h.get("/stats/connection", from_frontend);
+        defer still.deinit();
+        try bodyHas(still, "\"name\":\"reader\"");
+    }
+
+    // Back to the first, writable again.
+    {
+        const response = try h.post("/connections/use", from_frontend, "local");
+        defer response.deinit();
+        try response.expectStatus("200");
+        try bodyHas(response, "\"read_only\":false");
+        const listed = try h.get("/connections", from_frontend);
+        defer listed.deinit();
+        const parsed = try std.json.parseFromSliceLeaky(Listed, a, listed.body, .{});
+        try testing.expect(parsed.connections[0].current);
+    }
+}
+
 test "the stats are behind the gate" {
     const db = try TestDb.open();
     defer db.close();
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/progress", "/stats/roles", "/stats/extensions", "/stats/wal", "/stats/replicas", "/stats/slots" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/progress", "/connections", "/stats/roles", "/stats/extensions", "/stats/wal", "/stats/replicas", "/stats/slots" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");
