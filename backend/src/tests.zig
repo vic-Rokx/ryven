@@ -1621,16 +1621,17 @@ test "the stats are behind the gate" {
 test "the history keeps the rates between two readings" {
     const db = try TestDb.open();
     defer db.close();
-    var history: History = .{ .io = testing.io, .db = db.pool, .statement_timeout_ms = 5_000 };
+    var history: History = .{ .io = testing.io, .db = db.pool, .statement_timeout_ms = 5_000, .allocator = testing.allocator };
+    defer history.deinit();
     try history.sample();
     // A reading alone is no rate.
-    const empty = try history.json(testing.allocator);
+    const empty = try history.json(testing.allocator, .hour);
     defer testing.allocator.free(empty);
     try testing.expectEqualStrings("{\"interval_seconds\":10,\"samples\":[]}", empty);
 
     for (0..20) |_| _ = try db.pool.exec("SELECT 1", .{});
     try history.sample();
-    const body = try history.json(testing.allocator);
+    const body = try history.json(testing.allocator, .hour);
     defer testing.allocator.free(body);
     const Parsed = struct { samples: []const struct { seconds_ago: i64, commits_per_second: f64, connections: i64 } };
     const parsed = try std.json.parseFromSlice(Parsed, testing.allocator, body, .{ .ignore_unknown_fields = true });
@@ -1658,6 +1659,12 @@ test "/stats/history answers the samples, and /stats/connection the database wit
     defer history.deinit();
     try history.expectStatus("200");
     try bodyHas(history, "\"interval_seconds\":10,\"samples\":[");
+    const week = try h.get("/stats/history?range=week", from_frontend);
+    defer week.deinit();
+    try bodyHas(week, "\"interval_seconds\":1680,\"samples\":[");
+    const unknown = try h.get("/stats/history?range=year", from_frontend);
+    defer unknown.deinit();
+    try unknown.expectStatus("400");
 
     const connection = try h.get("/stats/connection", from_frontend);
     defer connection.deinit();

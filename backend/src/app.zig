@@ -13,7 +13,8 @@ const errors = @import("reverb_errors");
 const Settings = @import("Settings.zig");
 const catalog = @import("catalog.zig");
 const query = @import("query.zig");
-const History = @import("history.zig").History;
+const history = @import("history.zig");
+const History = history.History;
 const cli = @import("cli.zig");
 /// The built frontend, when this binary carries it (`-Dsite`).
 const site = @import("site");
@@ -155,13 +156,14 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     };
     errdefer state.arena.deinit();
     const first = try state.arena.allocator().create(Connection);
+    const label = try connectionLabel(state.arena.allocator(), settings.database_url.?);
     first.* = .{
         .name = settings.connection_name,
-        .label = try connectionLabel(state.arena.allocator(), settings.database_url.?),
+        .label = label,
         .read_only = settings.read_only,
         .statement_timeout_ms = settings.statement_timeout_ms,
         .db = db,
-        .history = .{ .io = io, .db = db, .statement_timeout_ms = settings.statement_timeout_ms },
+        .history = try historyOf(db, label, settings.statement_timeout_ms),
     };
     try state.connections.append(state.arena.allocator(), first);
     state.first = first;
@@ -371,10 +373,15 @@ fn getStatsQueries(ctx: *Context) !void {
     try deferQuery(ctx, catalog.stats_queries, false);
 }
 
-/// Kept in memory, so answered on the loop: no query waits behind it.
+/// `?range=hour|day|week`; `hour` when left out. Kept in memory, so
+/// answered on the loop: no query waits behind it.
 fn getStatsHistory(ctx: *Context) !void {
     if (!try admit(ctx)) return;
-    const body = try current().history.json(ctx.requestAllocator());
+    const value = if (ctx.param("range")) |p| p.value else "hour";
+    const range = std.meta.stringToEnum(history.Range, value) orelse {
+        return ctx.ERROR(400, "range must be hour, day or week");
+    };
+    const body = try current().history.json(ctx.requestAllocator(), range);
     try ctx.SEND(200, json_type, body);
 }
 
@@ -441,6 +448,18 @@ fn postUseConnection(ctx: *Context) !void {
     };
 }
 
+/// The samples of the database `label` names, kept in the history
+/// directory's file for it, if there is one.
+fn historyOf(db: *pg.Pool, label: []const u8, statement_timeout_ms: u32) !History {
+    return .{
+        .io = state.io,
+        .db = db,
+        .statement_timeout_ms = statement_timeout_ms,
+        .allocator = state.gpa,
+        .path = if (state.settings.history_dir) |dir| try history.fileFor(state.arena.allocator(), dir, label) else null,
+    };
+}
+
 /// Shows connection `name` from now on, opening it the first time.
 fn use(name: ?[]const u8) !*Connection {
     state.switching.lockUncancelable(state.io);
@@ -460,14 +479,15 @@ fn use(name: ?[]const u8) !*Connection {
     const db = try pg.Pool.initUri(state.io, state.gpa, uri, .{ .size = state.settings.pool_size });
     errdefer db.deinit();
     const c = try arena.create(Connection);
+    const label = try connectionLabel(arena, url);
     c.* = .{
         // The job's copy is freed when it is done.
         .name = try arena.dupe(u8, n),
-        .label = try connectionLabel(arena, url),
+        .label = label,
         .read_only = settings.read_only,
         .statement_timeout_ms = settings.statement_timeout_ms,
         .db = db,
-        .history = .{ .io = state.io, .db = db, .statement_timeout_ms = settings.statement_timeout_ms },
+        .history = try historyOf(db, label, settings.statement_timeout_ms),
     };
     try state.connections.append(arena, c);
     c.history.start() catch |err| std.log.warn("history for {s}: {any}", .{ n, err });

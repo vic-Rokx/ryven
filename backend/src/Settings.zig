@@ -25,6 +25,11 @@ database_url: ?[]const u8 = null,
 /// The config file's connection it came from (`Config`), if any: the
 /// dashboard's name for it until a browser gives it another. Set by `main`.
 connection_name: ?[]const u8 = null,
+/// Where each database's samples are kept between runs, for the
+/// overview's charts (`history.zig`); null keeps them in memory alone.
+/// `main` sets it to `$XDG_STATE_HOME/ryven` or `~/.local/state/ryven`
+/// unless `HISTORY_DIR` names another, or is empty for none.
+history_dir: ?[]const u8 = null,
 /// Connections to it, and so the most queries that run at once.
 pool_size: u16 = 4,
 /// Queries that may wait for a free connection. Past this a query answers
@@ -71,6 +76,7 @@ pub fn fromEnv(env: *const Environ.Map) !Settings {
     }
     if (env.get("ALLOWED_ORIGIN")) |origin| settings.allowed_origin = origin;
     if (env.get("DATABASE_URL")) |url| settings.database_url = url;
+    if (env.get("HISTORY_DIR")) |dir| settings.history_dir = if (dir.len > 0) dir else null;
     settings.pool_size = try count(env, "POOL_SIZE", settings.pool_size);
     settings.query_queue = try count(env, "QUERY_QUEUE", settings.query_queue);
     if (env.get("STATEMENT_TIMEOUT_MS")) |ms| {

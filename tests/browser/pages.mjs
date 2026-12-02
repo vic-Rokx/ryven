@@ -355,6 +355,17 @@ try {
     if (!charted) await sleep(500);
   }
   if (!charted) fail(`the charts did not draw the samples: ${await evaluate(`document.querySelectorAll("g.chart").length`)} charts; ${(await pageText()).slice(0, 300)}`);
+  // A day and a week come from the same samples, in buckets; the choice
+  // is kept in this browser.
+  for (const range of ["day", "week", "hour"]) {
+    await click(`[${range}]`);
+    await waitFor(`document.querySelector('[aria-pressed="true"]')?.innerText.trim() === "[${range}]"`, `[${range}] was not chosen`);
+    await sleep(800);
+    const charts = await evaluate(`document.querySelectorAll("g.chart").length`);
+    if (charts !== 9) fail(`the ${range}'s charts: ${charts}, not 9`);
+    if (range === "week" && !(await pageText()).includes("ago")) fail("the week's charts say nothing of when");
+  }
+  if ((await evaluate(`localStorage.getItem("ryven.chart_range")`)) === null) fail("the range chosen is not kept");
   await evaluate(`document.querySelector('[aria-label="Rename this project"]').click()`);
   await waitFor(`!!document.querySelector('input[aria-label="Project name"]')`, "no field to rename the project");
   await evaluate(`(() => { const t = document.querySelector('input[aria-label="Project name"]'); t.focus(); t.select(); })()`);

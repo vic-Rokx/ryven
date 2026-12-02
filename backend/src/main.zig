@@ -85,6 +85,7 @@ pub fn main(init: std.process.Init) !void {
         return err;
     };
     settings.connection_name = connection_name;
+    if (env.get("HISTORY_DIR") == null) settings.history_dir = stateDir(arena, env) catch null;
     settings.check() catch |err| {
         std.log.err("refusing to start: {s}", .{switch (err) {
             error.DatabaseUrlMissing => "which database? ryven postgres://..., or keep one by name: ryven add NAME postgres://... (ryven -h for more)",
@@ -149,6 +150,14 @@ fn configPath(arena: std.mem.Allocator, env: *std.process.Environ.Map) !?[]const
     if (env.get("XDG_CONFIG_HOME")) |dir| if (dir.len > 0) return try std.fs.path.join(arena, &.{ dir, "ryven", "config" });
     const home = env.get("HOME") orelse return null;
     return try std.fs.path.join(arena, &.{ home, ".config", "ryven", "config" });
+}
+
+/// Where ryven keeps what it writes for itself: `$XDG_STATE_HOME/ryven`,
+/// else `~/.local/state/ryven`.
+fn stateDir(arena: std.mem.Allocator, env: *std.process.Environ.Map) !?[]const u8 {
+    if (env.get("XDG_STATE_HOME")) |dir| if (dir.len > 0) return try std.fs.path.join(arena, &.{ dir, "ryven" });
+    const home = env.get("HOME") orelse return null;
+    return try std.fs.path.join(arena, &.{ home, ".local", "state", "ryven" });
 }
 
 /// The config file, or null when there is none; one `RYVEN_CONFIG` names

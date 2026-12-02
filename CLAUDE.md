@@ -242,10 +242,20 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   sessions out. Ages are seconds (`seconds_since_vacuum`), not
   timestamps.
 - `history.zig`: a thread reads `pg_stat_database`'s totals every 10 s
-  and keeps an hour of rates, for the overview's charts.
-  `GET /stats/history` and `GET /stats/connection` (`DATABASE_URL`
-  without its password) answer on the loop, from memory, behind
-  `admit`. The history starts empty at each start of the backend.
+  and keeps a week of rates, for the overview's charts, dated in Unix
+  seconds. With `Settings.history_dir` (`main` defaults it to
+  `$XDG_STATE_HOME/ryven` or `~/.local/state/ryven`; `HISTORY_DIR=` empty
+  turns it off) each sample is also a line of `<dir>/<URL without the
+  password>.history` (`fileFor`), mode 600: read back at the start, a
+  week of them kept, and the file written whole then and every six hours
+  through a renamed temporary file. `GET /stats/history?range=hour|day|week`
+  sends at most 360 samples, a day's and a week's merged in buckets (rates
+  averaged, gauges at their highest, deadlocks added); `GET
+  /stats/connection` (`DATABASE_URL` without its password) answers on the
+  loop, from memory, behind `admit`. The overview's [hour] [day] [week]
+  is kept in `localStorage` `ryven.chart_range`. Its lines join across the
+  hours ryven was not running (opaque-ui's chart has no gaps); its bars
+  leave them empty.
 - The overview's project name is the browser's, one per database
   (`localStorage` `ryven.project_name.<connection name, else its URL>`);
   empty is the connection's name, else the database's.

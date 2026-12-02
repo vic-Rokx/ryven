@@ -68,7 +68,9 @@ ryven remove staging
 `add` connects first, and keeps it only if that works (`--no-check` keeps
 it anyway). They go in a config file (see [Configuration](#configuration)).
 With more than one kept, the dashboard's header has a picker: switch
-between them without restarting, each with its own settings.
+between them without restarting, each with its own settings. The
+overview's charts show the last hour, day or week, and are kept on disk
+(`~/.local/state/ryven`), so they survive a restart.
 `doctor` checks TLS, whether the role is in `pg_monitor` (else Activity
 shows only its own sessions), and whether `pg_stat_statements` is loaded
 and installed (else Queries stays empty), and says what to run for each.
@@ -220,6 +222,7 @@ file's shared settings.
 | `QUERY_QUEUE` | `32` | Queries that may wait for a connection. Past this, a query answers 503. |
 | `STATEMENT_TIMEOUT_MS` | `30000` | |
 | `READ_ONLY` | off | `1` makes transactions read-only by default, and refuses cancelling or terminating a session. |
+| `HISTORY_DIR` | `~/.local/state/ryven` | Where each database's charts are kept between runs: a week of samples, about 7 MB, readable by you alone. Empty keeps them in memory only. `$XDG_STATE_HOME/ryven` when that is set. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | | Your OAuth client. |
 | `SESSION_SECRET` | | 32+ random bytes (`openssl rand -hex 32`). |
 | `ALLOWED_EMAILS` | | Comma-separated. Required with sign-in. |

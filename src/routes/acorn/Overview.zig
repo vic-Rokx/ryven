@@ -1,5 +1,5 @@
 //! `/`: the database at a glance, from Postgres's own statistics
-//! (`GET /stats/*`). Its name and vitals up top, the last hour of its
+//! (`GET /stats/*`). Its name and vitals up top, the last hour, day or week of its
 //! activity in charts (`/stats/history`, which the backend samples), the
 //! sessions running now, where the time goes and each table's upkeep.
 //! It refreshes every few seconds while open.
@@ -137,7 +137,40 @@ const ErrorsSeen = union(enum) {
 };
 var errors_seen: ErrorsSeen = .loading;
 
-// ── The last hour ───────────────────────────────────────────────────────
+// ── The last hour, day or week ──────────────────────────────────────────
+
+/// How far back the charts look; the backend sends a day or a week in
+/// buckets of several samples. Kept in this browser.
+const Range = enum {
+    hour,
+    day,
+    week,
+
+    fn minutes(r: Range) i64 {
+        return switch (r) {
+            .hour => 60,
+            .day => 24 * 60,
+            .week => 7 * 24 * 60,
+        };
+    }
+};
+const range_key = "ryven.chart_range";
+var shown_range: Range = .hour;
+
+fn showRange(r: Range) void {
+    if (r == shown_range) return;
+    shown_range = r;
+    Vapor.store(range_key, @tagName(r));
+    history.drawn = null;
+    loadHistory();
+}
+
+fn loadHistory() void {
+    Vapor.fetch(backend.url(Vapor.fmtln("/stats/history?range={s}", .{@tagName(shown_range)})), .{
+        .method = .GET,
+        .use_credentials = true,
+    }).handle(history.take, .{});
+}
 
 /// One of `/stats/history`'s samples: the rates over one interval, and
 /// the gauges at its end.
@@ -161,6 +194,9 @@ const history = struct {
     /// Holds `samples`; reset for each answer.
     var arena: std.heap.ArenaAllocator = undefined;
     var samples: []const Sample = &.{};
+    /// What one sample stands for: 10 s, or a bucket of a day's or a
+    /// week's.
+    var interval: i64 = sample_seconds;
     /// Whether an answer has come, so the page can say the charts are
     /// collecting only once it knows.
     var loaded = false;
@@ -174,12 +210,13 @@ const history = struct {
             .err => return,
         };
         _ = arena.reset(.retain_capacity);
-        const Parsed = struct { samples: []const Sample = &.{} };
+        const Parsed = struct { interval_seconds: i64 = sample_seconds, samples: []const Sample = &.{} };
         const parsed = std.json.parseFromSliceLeaky(Parsed, arena.allocator(), body, .{ .ignore_unknown_fields = true }) catch {
             samples = &.{};
             return;
         };
         samples = parsed.samples;
+        interval = parsed.interval_seconds;
         loaded = true;
         const newest = latest() orelse return;
         if (drawn) |d| {
@@ -246,11 +283,20 @@ const plots = [_]*Plot{ &transactions_plot, &rows_written_plot, &rows_read_plot,
 /// The bar charts show the window in this many bars.
 const buckets = 30;
 
-/// The minutes the charts span: the hour once the backend has sampled
-/// that long, until then from its first sample, and at least 10.
+/// The minutes the charts span: the whole range once the backend has
+/// samples that old, until then from its first, and at least 10.
 fn windowMinutes() i64 {
     const oldest = if (history.samples.len > 0) history.samples[0].seconds_ago else 0;
-    return std.math.clamp(@divFloor(oldest + 59, 60), 10, 60);
+    return std.math.clamp(@divFloor(oldest + history.interval + 59, 60), 10, shown_range.minutes());
+}
+
+/// "1 hour ago", "45 min ago", "7 days ago": the charts' left edge.
+fn windowLabel() []const u8 {
+    const minutes = windowMinutes();
+    if (minutes < 60) return Vapor.fmtln("{d} min ago", .{minutes});
+    if (minutes == 60) return "1 hour ago";
+    if (minutes < 48 * 60) return Vapor.fmtln("{d} hours ago", .{@divFloor(minutes + 30, 60)});
+    return Vapor.fmtln("{d} days ago", .{@divFloor(minutes + 720, 1440)});
 }
 
 fn bucketSeconds() i64 {
@@ -268,8 +314,10 @@ const bar_color: Vapor.Types.Color = .transparentize(.palette(.chart_1), 0.85);
 const first_samples = 6;
 const sample_seconds = 10;
 
+/// Over an hour only: a day or a week holds whatever there is, the
+/// samples of earlier runs too.
 fn collecting() bool {
-    return history.samples.len < first_samples;
+    return shown_range == .hour and history.samples.len < first_samples;
 }
 
 /// What a chart shows of a sample.
@@ -485,7 +533,9 @@ fn bytesPerSecond(value: f64, buf: []u8) []const u8 {
 fn minutesAgo(value: f64, buf: []u8) []const u8 {
     const minutes: i64 = @intFromFloat(@round(-value));
     if (minutes <= 0) return std.fmt.bufPrint(buf, "now", .{}) catch "";
-    return std.fmt.bufPrint(buf, "{d} min ago", .{minutes}) catch "";
+    if (minutes < 120) return std.fmt.bufPrint(buf, "{d} min ago", .{minutes}) catch "";
+    if (minutes < 48 * 60) return std.fmt.bufPrint(buf, "{d} h ago", .{@divFloor(minutes + 30, 60)}) catch "";
+    return std.fmt.bufPrint(buf, "{d} d ago", .{@divFloor(minutes + 720, 1440)}) catch "";
 }
 
 /// The `x`th bucket of `drawBars`, 1 the oldest.
@@ -495,7 +545,7 @@ fn bucketAgo(value: f64, buf: []u8) []const u8 {
     return std.fmt.bufPrint(buf, "{s}–{s} ago", .{ shortAgo(newest), shortAgo(newest + bucketSeconds()) }) catch "";
 }
 
-/// "40s", "6m", in static memory: for the bucket labels only.
+/// "40s", "6m", "5h", "2d", in static memory: for the bucket labels only.
 fn shortAgo(seconds: i64) []const u8 {
     const S = struct {
         var bufs: [2][16]u8 = undefined;
@@ -504,7 +554,9 @@ fn shortAgo(seconds: i64) []const u8 {
     S.next +%= 1;
     const buf = &S.bufs[S.next];
     if (seconds < 60) return std.fmt.bufPrint(buf, "{d}s", .{seconds}) catch "";
-    return std.fmt.bufPrint(buf, "{d}m", .{@divFloor(seconds, 60)}) catch "";
+    if (seconds < 3600) return std.fmt.bufPrint(buf, "{d}m", .{@divFloor(seconds, 60)}) catch "";
+    if (seconds < 2 * 86400) return std.fmt.bufPrint(buf, "{d}h", .{@divFloor(seconds, 3600)}) catch "";
+    return std.fmt.bufPrint(buf, "{d}d", .{@divFloor(seconds, 86400)}) catch "";
 }
 
 /// The newest sample's value, as `format` writes it.
@@ -532,6 +584,7 @@ pub fn init() void {
     history.arena = .init(Vapor.lib.allocator_global);
     connection_arena = .init(Vapor.lib.allocator_global);
     for (plots) |plot| plot.init();
+    if (Vapor.load([]const u8, range_key)) |saved| shown_range = std.meta.stringToEnum(Range, saved) orelse .hour;
     drawCharts();
     Vapor.Page(.{ .route = "/" }, render, null);
 }
@@ -572,10 +625,7 @@ fn refresh() void {
             .use_credentials = true,
         }).handle(Section.take, .{section});
     }
-    Vapor.fetch(backend.url("/stats/history"), .{
-        .method = .GET,
-        .use_credentials = true,
-    }).handle(history.take, .{});
+    loadHistory();
     Vapor.timeout("overview-refresh", refresh_ms, tick, .{});
 }
 
@@ -1225,12 +1275,31 @@ fn agoMs(ms: i64) []const u8 {
     return ago(seconds);
 }
 
-/// The four bar charts: the hour at a glance.
+/// The four bar charts: the hour, day or week at a glance.
 fn Activity() void {
     Stack()
         .width(.percent(100))
         .spacing(12)
         .children({
+        Row()
+            .spacing(16)
+            .attribute("role", "group")
+            .ariaLabel("How far back the charts look")
+            .children({
+            for (std.enums.values(Range)) |r| {
+                ButtonCtx(showRange, .{r})
+                    .attribute("aria-pressed", if (r == shown_range) "true" else "false")
+                    .pointer()
+                    .background(.transparent)
+                    .padding(.all(0))
+                    .children({
+                    Text(Vapor.fmtln("[{s}]", .{@tagName(r)}))
+                        .fontFamily(mono)
+                        .font(15, 300, if (r == shown_range) .palette(.text_color) else Theme.text_secondary)
+                        .end();
+                });
+            }
+        });
         Collecting();
         Box()
             .width(.percent(100))
@@ -1299,7 +1368,7 @@ fn Panel(title: []const u8, value: []const u8, plot: *Plot, icon: Vapor.IconToke
                 .width(.percent(100))
                 .layout(.x_between_center)
                 .children({
-                Vapor.Code(if (windowMinutes() == 60) "1 hour ago" else Vapor.fmtln("{d} min ago", .{windowMinutes()})).font(12, 300, Theme.text_muted).end();
+                Vapor.Code(windowLabel()).font(12, 300, Theme.text_muted).end();
                 Vapor.Code("now").font(12, 300, Theme.text_muted).end();
             });
         });
@@ -1346,7 +1415,7 @@ fn Metrics() void {
             SmallChart("Active sessions", "Running a statement", latestValue(active, whole), &active_plot);
             SmallChart("Temp files", "Spilled to disk by sorts and hashes", latestValue(tempBytes, bytesPerSecond), &temp_plot);
             SmallChart("Waiting locks", if (latest) |s|
-                Vapor.fmtln("On another session; {d} deadlocks in the last 10 s", .{s.deadlocks})
+                Vapor.fmtln("On another session; {d} deadlocks in the last {s}", .{ s.deadlocks, shortAgo(history.interval) })
             else
                 "On another session", latestValue(waitingLocks, whole), &locks_plot);
         });
