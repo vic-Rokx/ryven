@@ -129,6 +129,7 @@ pub fn register(server: *Server, settings: Settings, io: std.Io, gpa: Allocator,
     try server.get("/stats/advisors", getAdvisors, &.{});
     try server.get("/stats/statements", getStatsStatements, &.{});
     try server.get("/stats/sessions", getStatsSessions, &.{});
+    try server.get("/stats/progress", getStatsProgress, &.{});
     try server.get("/stats/roles", getStatsRoles, &.{});
     try server.get("/stats/wal", getStatsWal, &.{});
     try server.get("/stats/replicas", getStatsReplicas, &.{});
@@ -256,6 +257,10 @@ fn getStatsExtensions(ctx: *Context) !void {
 
 fn getStatsSessions(ctx: *Context) !void {
     try deferQuery(ctx, catalog.sessions, false);
+}
+
+fn getStatsProgress(ctx: *Context) !void {
+    try deferQuery(ctx, catalog.progress, false);
 }
 
 /// Stops the session's running statement; the session stays.

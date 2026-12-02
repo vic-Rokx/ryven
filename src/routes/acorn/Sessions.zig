@@ -3,7 +3,9 @@
 //! that holds a lock others wait for shows first, with the ones it
 //! blocks under it. Each session can be cancelled (its statement stops)
 //! or terminated (it is closed, and its transaction rolled back), unless
-//! the backend is read-only.
+//! the backend is read-only. Above them, the maintenance running now
+//! (`GET /stats/progress`): VACUUM, ANALYZE, index builds and the rest,
+//! each with its phase and how far it has got.
 const std = @import("std");
 const Vapor = @import("vapor");
 const Text = Vapor.Text;
@@ -24,6 +26,7 @@ const mono = "IBM Plex Mono,monospace";
 const refresh_ms = 5000;
 
 var sessions: Overview.Section = .{ .path = "/stats/sessions" };
+var progress: Overview.Section = .{ .path = "/stats/progress" };
 
 /// Which sessions the list shows: `busy` is all but the plain idle ones.
 const Filter = enum {
@@ -41,6 +44,7 @@ var open = false;
 
 pub fn init() void {
     sessions.arena = .init(Vapor.lib.allocator_global);
+    progress.arena = .init(Vapor.lib.allocator_global);
     Vapor.Page(.{ .route = "/sessions" }, render, null);
 }
 
@@ -57,10 +61,12 @@ fn unmount() void {
 }
 
 fn load() void {
-    Vapor.fetch(backend.url(sessions.path), .{
-        .method = .GET,
-        .use_credentials = true,
-    }).handle(Overview.Section.take, .{&sessions});
+    for ([_]*Overview.Section{ &sessions, &progress }) |section| {
+        Vapor.fetch(backend.url(section.path), .{
+            .method = .GET,
+            .use_credentials = true,
+        }).handle(Overview.Section.take, .{section});
+    }
     Vapor.timeout("sessions-refresh", refresh_ms, tick, .{});
 }
 
@@ -215,6 +221,12 @@ pub fn render() void {
                 Text("Refresh").font(14, 300, null).end();
             });
         });
+        switch (progress.state) {
+            .ready => |a| if (a.rows.len > 0) InProgress(a),
+            // Before Postgres 14 some of the views are missing; the
+            // sessions still show.
+            .loading, .failed => {},
+        }
         switch (sessions.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
             .failed => |f| Overview.Problem(f.message),
@@ -332,6 +344,71 @@ fn Locks(a: Answer) void {
             });
         }
     });
+}
+
+/// The maintenance running now, each over a bar of how far it has got.
+fn InProgress(a: Answer) void {
+    Stack()
+        .width(.percent(100))
+        .spacing(20)
+        .padding(.{ .top = 16 })
+        .border(.sharp(.{ .top = 2 }, .palette(.text_color)))
+        .children({
+        Row()
+            .layout(.left_center)
+            .spacing(8)
+            .children({
+            Icon(.gear).font(18, 400, .palette(.text_color)).end();
+            Text("In progress").font(18, 300, .palette(.text_color)).end();
+        });
+        for (a.rows) |row| Running(a, row);
+    });
+}
+
+fn Running(a: Answer, row: []const std.json.Value) void {
+    const relation = text(a.get(row, "relation"));
+    const done = int(a.get(row, "done"));
+    const total = int(a.get(row, "total"));
+    const unit = text(a.get(row, "unit"));
+    const automatic = a.get(row, "automatic") == .bool and a.get(row, "automatic").bool;
+    Stack()
+        .width(.percent(100))
+        .spacing(8)
+        .children({
+        Row()
+            .width(.percent(100))
+            .layout(.left_center)
+            .wrap(.wrap)
+            .spacing(12)
+            .children({
+            Text(Vapor.fmtln("{s}{s}{s}", .{ text(a.get(row, "command")), if (relation.len > 0) " " else "", relation }))
+                .fontFamily(mono)
+                .font(15, 400, .palette(.text_color))
+                .inlineStyle("overflow-wrap: anywhere;", .{})
+                .end();
+            if (automatic) Text("autovacuum").font(13, 300, Theme.text_muted).end();
+            Text(Vapor.fmtln("pid {d} · {s}", .{ int(a.get(row, "pid")) orelse 0, seconds(a, row, "seconds") }))
+                .font(13, 300, Theme.text_muted)
+                .end();
+        });
+        const phase = text(a.get(row, "phase"));
+        if (done != null and total != null and total.? > 0)
+            Overview.Meter(phase, Vapor.fmtln("{s} of {s} {s} · {d}%", .{
+                amount(done.?, unit),
+                amount(total.?, unit),
+                if (std.mem.eql(u8, unit, "bytes")) "" else unit,
+                @divFloor(@min(done.?, total.?) * 100, total.?),
+            }), @as(f64, @floatFromInt(done.?)) / @as(f64, @floatFromInt(total.?)))
+        else
+            Text(Vapor.fmtln("{s}{s}{s}", .{ phase, if (done != null) " · " else "", if (done) |d| Vapor.fmtln("{s} {s} so far", .{ amount(d, unit), if (std.mem.eql(u8, unit, "bytes")) "" else unit }) else "" }))
+                .font(13, 300, .palette(.text_color))
+                .end();
+    });
+}
+
+/// Bytes as "1.4 MB", blocks and rows as "2.3M".
+fn amount(n: i64, unit: []const u8) []const u8 {
+    return if (std.mem.eql(u8, unit, "bytes")) Overview.bytes(n) else Overview.compact(n);
 }
 
 /// "alice · psql · 10.0.0.4", leaving out what is not there.

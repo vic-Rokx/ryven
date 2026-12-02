@@ -180,6 +180,50 @@ pub const sessions = tag ++
     \\LIMIT 500
 ;
 
+/// `GET /stats/progress`: the maintenance running now, from Postgres's
+/// `pg_stat_progress_*` views (14 and later): VACUUM (autovacuum's too),
+/// ANALYZE, CREATE INDEX and REINDEX, CLUSTER and VACUUM FULL, and COPY on
+/// this database, and base backups of the server. Each has its phase, and
+/// how far it is as `done` of `total` (null when Postgres cannot know, a
+/// COPY from a client) in `unit`: blocks, rows or bytes. The longest
+/// running first.
+pub const progress = tag ++
+    \\WITH here AS (SELECT oid FROM pg_database WHERE datname = current_database()),
+    \\p AS (
+    \\  SELECT pid, relid, 'VACUUM' AS command, phase,
+    \\    CASE WHEN phase = 'vacuuming heap' THEN heap_blks_vacuumed ELSE heap_blks_scanned END AS done,
+    \\    heap_blks_total AS total, 'blocks' AS unit
+    \\  FROM pg_stat_progress_vacuum WHERE datid = (SELECT oid FROM here)
+    \\  UNION ALL
+    \\  SELECT pid, relid, 'ANALYZE', phase, sample_blks_scanned, sample_blks_total, 'blocks'
+    \\  FROM pg_stat_progress_analyze WHERE datid = (SELECT oid FROM here)
+    \\  UNION ALL
+    \\  SELECT pid, relid, command, phase,
+    \\    CASE WHEN blocks_total > 0 THEN blocks_done ELSE tuples_done END,
+    \\    CASE WHEN blocks_total > 0 THEN blocks_total ELSE tuples_total END,
+    \\    CASE WHEN blocks_total > 0 THEN 'blocks' ELSE 'rows' END
+    \\  FROM pg_stat_progress_create_index WHERE datid = (SELECT oid FROM here)
+    \\  UNION ALL
+    \\  SELECT pid, relid, command, phase, heap_blks_scanned, heap_blks_total, 'blocks'
+    \\  FROM pg_stat_progress_cluster WHERE datid = (SELECT oid FROM here)
+    \\  UNION ALL
+    \\  SELECT pid, relid, command, lower(type), bytes_processed, bytes_total, 'bytes'
+    \\  FROM pg_stat_progress_copy WHERE datid = (SELECT oid FROM here)
+    \\  UNION ALL
+    \\  SELECT pid, 0, 'BASE BACKUP', phase, backup_streamed, backup_total, 'bytes'
+    \\  FROM pg_stat_progress_basebackup
+    \\)
+    \\SELECT p.pid, p.command,
+    \\  CASE WHEN p.relid <> 0 THEN p.relid::regclass::text END AS relation,
+    \\  p.phase, p.done, nullif(p.total, 0) AS total, p.unit,
+    \\  coalesce(a.backend_type = 'autovacuum worker', false) AS automatic,
+    \\  a.usename AS user_name,
+    \\  extract(epoch FROM now() - coalesce(a.query_start, a.backend_start))::bigint AS seconds,
+    \\  left(a.query, 500) AS query
+    \\FROM p LEFT JOIN pg_stat_activity a ON a.pid = p.pid
+    \\ORDER BY seconds DESC NULLS LAST, p.pid
+;
+
 /// `POST /stats/sessions/:pid/cancel` and `/terminate`: signals `pid` when
 /// it is another session on this database (not the dashboard's own), and
 /// answers one row, `signalled`, or none when there is no such session.

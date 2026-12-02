@@ -1135,7 +1135,7 @@ fn Server() void {
 }
 
 /// A label and its value over a bar filled `share` (0 to 1) of the way.
-fn Meter(label: []const u8, value: []const u8, share: f64) void {
+pub fn Meter(label: []const u8, value: []const u8, share: f64) void {
     Stack()
         .width(.percent(100))
         .spacing(6)
@@ -1206,7 +1206,7 @@ pub fn Total(label: []const u8, value: []const u8) void {
 }
 
 /// "950", "12.3k", "4.5M", "1.1B".
-fn compact(n: i64) []const u8 {
+pub fn compact(n: i64) []const u8 {
     const v: f64 = @floatFromInt(n);
     if (n < 1000) return Vapor.fmtln("{d}", .{n});
     if (n < 1_000_000) return Vapor.fmtln("{d:.1}k", .{v / 1e3});

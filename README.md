@@ -7,7 +7,8 @@ your app's open errors, the statement taking the most time, WAL
 archiving), then the last hour of its activity in charts. It lists the
 statements that take its time (from pg_stat_statements, each with what
 its time suggests and an EXPLAIN a click away), shows who is connected
-and who is blocking whom (and can cancel or close a session), and points
+and who is blocking whom (and can cancel or close a session) and how far
+a VACUUM or an index build has got, and points
 out what is worth fixing (unused and duplicate indexes, foreign keys
 without one, dead rows, sequences running out, sessions idle in a
 transaction). It shows who can reach the database and what each role may

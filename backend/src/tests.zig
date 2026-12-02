@@ -1104,6 +1104,54 @@ fn updateProbeRow(pool: *pg.Pool, name: []const u8) void {
     _ = conn.exec("UPDATE ryven_probe SET note = 'waited' WHERE id = 1", .{}) catch {};
 }
 
+/// Builds an index on `ryven_probe` concurrently, which waits for the
+/// transactions writing to it first, until they end.
+fn buildIndexOnProbe(pool: *pg.Pool) void {
+    const conn = pool.acquire() catch return;
+    defer pool.release(conn);
+    _ = conn.exec("CREATE INDEX CONCURRENTLY ryven_probe_note ON ryven_probe (note)", .{}) catch {};
+}
+
+test "the progress shows an index being built, with its phase, while it waits" {
+    const db = try TestDb.open();
+    defer db.close();
+    const others = try otherPool(2);
+    defer others.deinit();
+
+    // A transaction writing to the table holds the build in its first
+    // wait, where it shows in pg_stat_progress_create_index.
+    const writer = try others.acquire();
+    defer others.release(writer);
+    _ = try writer.exec("BEGIN", .{});
+    _ = try writer.exec("INSERT INTO ryven_probe (label) VALUES ('d')", .{});
+    const builder = try std.Thread.spawn(.{}, buildIndexOnProbe, .{others});
+
+    var h: Harness = undefined;
+    try h.start(db, open_settings);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    var seen = false;
+    for (0..100) |attempt| {
+        if (attempt > 0) _ = try db.pool.exec("SELECT pg_sleep(0.05)", .{});
+        const response = try h.get("/stats/progress", from_frontend);
+        defer response.deinit();
+        try response.expectStatus("200");
+        const rows = try namedRows(arena.allocator(), response.body);
+        if (rows.len == 0) continue;
+        try testing.expectEqualStrings("CREATE INDEX CONCURRENTLY", rows[0].get("command").?.string);
+        try testing.expectEqualStrings("ryven_probe", rows[0].get("relation").?.string);
+        try testing.expect(std.mem.startsWith(u8, rows[0].get("phase").?.string, "waiting for writers"));
+        try testing.expectEqual(false, rows[0].get("automatic").?.bool);
+        seen = true;
+        break;
+    }
+    _ = try writer.exec("ROLLBACK", .{});
+    builder.join();
+    try testing.expect(seen);
+}
+
 test "the sessions list the head of a lock chain first, before one that waits and blocks" {
     const db = try TestDb.open();
     defer db.close();
@@ -1459,7 +1507,7 @@ test "the stats are behind the gate" {
     var h: Harness = undefined;
     try h.start(db, open_settings);
     defer h.stop();
-    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/roles", "/stats/extensions", "/stats/wal", "/stats/replicas", "/stats/slots" }) |path| {
+    for ([_][]const u8{ "/stats/database", "/stats/activity", "/stats/tables", "/stats/queries", "/stats/history", "/stats/connection", "/stats/advisors", "/stats/statements", "/stats/sessions", "/stats/progress", "/stats/roles", "/stats/extensions", "/stats/wal", "/stats/replicas", "/stats/slots" }) |path| {
         const response = try h.get(path, "Origin: http://evil.test\r\n");
         defer response.deinit();
         try response.expectStatus("403");
