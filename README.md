@@ -92,6 +92,17 @@ zig build ryven                 # zig-out/bin/ryven
 zig build ryven -Dryven-target=x86_64-linux-musl   # or for another machine
 ```
 
+**Or run its image**, for Linux on x86_64 or arm64, from each release:
+
+```sh
+docker run -p 127.0.0.1:8080:8080 -e ALLOW_ANY_HOST_WITHOUT_SIGN_IN=1 \
+  -e DATABASE_URL=postgres://user:password@host:5432/mydb ghcr.io/vic-rokx/ryven
+```
+
+It listens on the machine's loopback alone, as above, or needs sign-in.
+Mount a volume on `/home/app/.local/state/ryven` to keep the charts when
+the container is replaced.
+
 **Or try it in Docker**, with a Postgres of its own:
 
 ```sh

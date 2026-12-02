@@ -1,0 +1,22 @@
+# The release's image: the Linux binaries the release workflow has just
+# built, on Alpine. `release.yml` puts each in image/<arch>/ryven first;
+# for an image built from source, see Dockerfile.
+#
+#   docker run -p 127.0.0.1:8080:8080 -e DATABASE_URL=postgres://... \
+#     -e ALLOW_ANY_HOST_WITHOUT_SIGN_IN=1 ghcr.io/vic-rokx/ryven
+#
+# It listens on 0.0.0.0 inside the container, so it starts only with
+# sign-in on, or with ALLOW_ANY_HOST_WITHOUT_SIGN_IN=1 when the port is
+# published on the machine's loopback alone, as above. The charts' week
+# of samples is kept in /home/app/.local/state/ryven; mount a volume
+# there to keep it when the container is replaced.
+FROM alpine:3.20
+ARG TARGETARCH
+# The roots sslmode=verify-full checks a server's certificate against.
+RUN apk add --no-cache ca-certificates && adduser -D -u 10001 app
+COPY image/${TARGETARCH}/ryven /usr/local/bin/ryven
+USER app
+WORKDIR /home/app
+ENV HOST=0.0.0.0
+EXPOSE 8080
+CMD ["ryven"]
