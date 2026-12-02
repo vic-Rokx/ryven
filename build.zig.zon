@@ -16,8 +16,8 @@
             .hash = "vaporize-0.0.0-EPBNp4oTDQDpayzvJVIDwUBG_3t0orQ8lj77t09Ywzax",
         },
         .opaque_ui = .{
-            .url = "https://github.com/senet-toolbox/opaque/archive/refs/tags/v0.1.26.tar.gz",
-            .hash = "opaque_ui-0.0.0-UtoLhH4qGQCwGR60NGshza8CNlq63zTtwWA1sQGkLfao",
+            .url = "https://github.com/senet-toolbox/opaque/archive/refs/tags/v0.1.27.tar.gz",
+            .hash = "opaque_ui-0.0.0-UtoLhFczGQAozUbQwm2pJTusKEUNdujo2oihEkqU4-pK",
         },
         // The backend, for `zig build ryven`; fetched only for that step.
         .ryven_backend = .{

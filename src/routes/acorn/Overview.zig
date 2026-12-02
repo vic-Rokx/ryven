@@ -432,7 +432,14 @@ fn drawLines(plot: *Plot, specs: []const LineSpec, format: Chart.Formatter, big:
     var top: f64 = 0;
     for (specs) |spec| {
         var points: std.ArrayList(Chart.Point) = .empty;
+        var previous_ago: ?i64 = null;
         for (if (collecting()) &.{} else history.samples) |s| {
+            // Samples missing for longer than two intervals: ryven was not
+            // running, so the line breaks rather than join across.
+            if (previous_ago) |before| if (before - s.seconds_ago > 2 * history.interval) {
+                points.append(arena, .{ .x = -@as(f64, @floatFromInt(before + s.seconds_ago)) / 120, .y = std.math.nan(f64) }) catch return;
+            };
+            previous_ago = s.seconds_ago;
             const y = spec.of(s) orelse continue;
             top = @max(top, y);
             points.append(arena, .{ .x = -@as(f64, @floatFromInt(s.seconds_ago)) / 60, .y = y }) catch return;

@@ -41,7 +41,7 @@ database.
 
 - Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`).
 - Dependencies are pinned by URL and hash: vapor `v3.12.2`, vaporize
-  `v1.1.3`, opaque-ui `v0.1.25` (tag tarballs). To develop against a sibling checkout,
+  `v1.1.3`, opaque-ui `v0.1.27` (tag tarballs). To develop against a sibling checkout,
   swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch https://github.com/senet-toolbox/opaque/archive/refs/tags/<tag>.tar.gz`
     and write the url and hash in by hand. `zig fetch --save` over an
@@ -253,9 +253,10 @@ A Zig package of its own: `cd backend && zig build test`. It pins reverb
   averaged, gauges at their highest, deadlocks added); `GET
   /stats/connection` (`DATABASE_URL` without its password) answers on the
   loop, from memory, behind `admit`. The overview's [hour] [day] [week]
-  is kept in `localStorage` `ryven.chart_range`. Its lines join across the
-  hours ryven was not running (opaque-ui's chart has no gaps); its bars
-  leave them empty.
+  is kept in `localStorage` `ryven.chart_range`. Where samples are missing
+  for over two intervals (ryven was not running), `drawLines` puts a point
+  with a NaN y, which breaks the line (opaque-ui 0.1.27); the bars leave
+  those buckets empty.
 - The overview's project name is the browser's, one per database
   (`localStorage` `ryven.project_name.<connection name, else its URL>`);
   empty is the connection's name, else the database's.
