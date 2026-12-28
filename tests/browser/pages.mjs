@@ -626,6 +626,23 @@ try {
     if ((await pageText()).includes("Next 1,000")) fail("the last batch offers a next one");
     await click("Previous 1,000");
     await expectText(["Rows 1001–2000; more follow"]);
+    await click("Previous 1,000");
+    await expectText(["Rows 1–1000; more follow"]);
+    // Two quick presses, the first one's answer coming last: the rows
+    // shown are the second's. They once were the first's.
+    await evaluate(`(() => {
+      const real = window.fetch;
+      window.fetch = async (...args) => {
+        const answer = await real(...args);
+        if (String(args[1]?.body).endsWith("offset 1000")) await new Promise((r) => setTimeout(r, 600));
+        return answer;
+      };
+    })()`);
+    await click("Next 1,000");
+    await click("Next 1,000");
+    await expectText(["Rows 2001–2500"]);
+    await sleep(1000);
+    await expectText(["Rows 2001–2500"]);
   } finally {
     await sql("DROP TABLE IF EXISTS ryven_many");
   }

@@ -305,8 +305,10 @@ fn refresh() void {
 /// The table is read a batch at a time: the backend answers at most this
 /// many rows, and the table pages through them here.
 const batch_rows = 1000;
-/// Where the batch shown starts.
+/// Where the batch last asked for starts.
 var row_offset: usize = 0;
+/// Where the batch shown starts: `row_offset`, once its rows are here.
+var shown_offset: usize = 0;
 /// Whether rows follow the batch shown.
 var more_rows = false;
 
@@ -321,6 +323,8 @@ fn previousBatch() void {
 }
 
 var table_fetch: ?*Vapor.Fetch.Request = null;
+/// Counts the reads, for `handleResponse` to know the latest one's answer.
+var table_reads: u32 = 0;
 /// The batch at `row_offset`, in the order Postgres reads the table. One
 /// row past the batch is asked for, so the answer says whether more follow.
 fn fetchTable(table_name: []const u8) void {
@@ -334,7 +338,8 @@ fn fetchTable(table_name: []const u8) void {
         .use_credentials = true,
         .body = Vapor.fmtln("select * from {s} limit {d} offset {d}", .{ table_name, batch_rows + 1, row_offset }),
     });
-    table_fetch.?.handle(handleResponse, .{});
+    table_reads +%= 1;
+    table_fetch.?.handle(handleResponse, .{table_reads});
 }
 
 // ============================================================================
@@ -362,7 +367,10 @@ var requesting: bool = false;
 
 /// Kicks off a POST to the SQL endpoint. The response is handled async.
 /// Top-level response router.
-fn handleResponse(response: Vapor.Fetch.Result) void {
+fn handleResponse(response: Vapor.Fetch.Result, read: u32) void {
+    // Answers can come in another order than they were asked for: a second
+    // press of "Next 1,000" must not end on the first one's rows.
+    if (read != table_reads) return;
     // Asked for on the rows tab, answered on the structure tab: the table
     // would measure an element that is not drawn. Read again on return.
     if (view == .structure) {
@@ -411,6 +419,7 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
         fetchTable(current_table_name);
         return;
     }
+    shown_offset = row_offset;
     if (result.rows.len == 0) {
         for (result.columns) |col| {
             new_columns.append(.{
@@ -796,7 +805,7 @@ fn Batches() void {
         .layout(.left_center)
         .spacing(12)
         .children({
-        Vapor.TextFmt("Rows {d}–{d}{s}", .{ row_offset + 1, row_offset + rows.items.len, if (more_rows) "; more follow" else "" })
+        Vapor.TextFmt("Rows {d}–{d}{s}", .{ shown_offset + 1, shown_offset + rows.items.len, if (more_rows) "; more follow" else "" })
             .font(14, 300, .palette(.text_color))
             .end();
         if (row_offset > 0) {
