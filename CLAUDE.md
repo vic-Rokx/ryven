@@ -39,9 +39,11 @@ database.
 
 ## The frontend (this repo)
 
-- Zig 0.16, vapor 3.x (migrated 2026-10-19, `03b71e1`).
-- Dependencies are pinned by URL and hash: vapor `v3.12.2`, vaporize
-  `v1.1.3`, opaque-ui `v0.1.27` (tag tarballs). To develop against a sibling checkout,
+- Zig 0.17 (since 2026-12-28), vapor 3.x (migrated 2026-10-19, `03b71e1`).
+  `-Ddev` builds the wasm without LLVM; `metal vapor run` uses it, and
+  rebuilds in about 0.2 s after an edit.
+- Dependencies are pinned by URL and hash: vapor `55c9974`, vaporize
+  `2ea073f`, opaque-ui `3e7cf37`, from their `zig-0.17` branches. To develop against a sibling checkout,
   swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch https://github.com/senet-toolbox/opaque/archive/refs/tags/<tag>.tar.gz`
     and write the url and hash in by hand. `zig fetch --save` over an
@@ -120,8 +122,8 @@ database.
 ### `backend/` (this repo)
 
 A Zig package of its own: `cd backend && zig build test`. It pins reverb
-`7862f54`, reverb-auth `83a8e05`, pg-orm `34d5d2f` and reverb-errors
-`cbe52c8` by URL. `.env.example` lists every setting.
+`4cad318`, reverb-auth `8dec48e`, pg-orm `3cb3445` and reverb-errors
+`d81c2d2` by URL, from their `zig-0.17` branches. `.env.example` lists every setting.
 
 - To pin a commit before it is pushed, take its hash from `git archive`
   of the commit into a folder and `zig fetch <folder>`: it is the hash a
@@ -379,7 +381,7 @@ files.
   serve the built site themselves.
 - **CI** (`.github/workflows/ci.yml`) has a `postgres:17` service, an
   end-to-end job that checks out the frontend repo, and a Docker build. The
-  `Dockerfile` is Debian slim plus the Zig 0.16 tarball, and needs
+  `Dockerfile` is Debian slim plus the Zig 0.17 tarball, and needs
   `libssl-dev` and `libc6-dev` for pg.zig.
 - **Pins:** everything is pinned by URL and hash:
   - reverb `7862f54`;

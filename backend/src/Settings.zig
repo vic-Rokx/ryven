@@ -1,6 +1,6 @@
 //! Runtime settings, read once from the environment in `main`.
 //!
-//! Zig 0.16 has no `getenv`; the environment arrives through
+//! Zig has no `getenv`; the environment arrives through
 //! `std.process.Init`, so this takes the map rather than reading globals.
 const std = @import("std");
 const Environ = std.process.Environ;

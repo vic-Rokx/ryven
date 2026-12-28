@@ -781,10 +781,10 @@ pub fn filteredItems() []ErrorEvent {
             if (e.resolved != res) continue;
         }
         if (filter_search.len > 0) {
-            const has_title = std.ascii.indexOfIgnoreCase(e.title, filter_search) != null;
-            const has_msg = std.ascii.indexOfIgnoreCase(e.message, filter_search) != null;
-            const has_route = std.ascii.indexOfIgnoreCase(e.route, filter_search) != null;
-            const has_env = std.ascii.indexOfIgnoreCase(e.environment, filter_search) != null;
+            const has_title = std.ascii.findIgnoreCase(e.title, filter_search) != null;
+            const has_msg = std.ascii.findIgnoreCase(e.message, filter_search) != null;
+            const has_route = std.ascii.findIgnoreCase(e.route, filter_search) != null;
+            const has_env = std.ascii.findIgnoreCase(e.environment, filter_search) != null;
             if (!has_title and !has_msg and !has_route and !has_env) continue;
         }
         result.append(e) catch unreachable;

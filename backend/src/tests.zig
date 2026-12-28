@@ -30,7 +30,7 @@ const TestDb = struct {
         // Probed first: pg logs a refused connection as an error, which
         // fails the test it was meant to skip.
         var host_buf: [std.Io.net.HostName.max_len]u8 = undefined;
-        const host = try uri.getHost(&host_buf);
+        const host = try std.Io.net.HostName.fromUri(uri, &host_buf);
         const address = try std.Io.net.IpAddress.parse(host.bytes, uri.port orelse 5432);
         const probe = address.connect(testing.io, .{ .mode = .stream }) catch |err| {
             std.debug.print("skipped: no test database at {s}:{d} ({any}); see CLAUDE.md\n", .{ host.bytes, uri.port orelse 5432, err });
@@ -734,7 +734,7 @@ test "the /errors routes read reverb-errors' tables" {
     try series.expectStatus("200");
     try bodyHas(series, "\"hour_epoch\"");
 
-    for ([_][]const u8{ "/errors/groups/nope/frames", "/errors/groups/" ++ ("x" ** 36) ++ "/events" }) |path| {
+    for ([_][]const u8{ "/errors/groups/nope/frames", "/errors/groups/" ++ @as([36]u8, @splat('x')) ++ "/events" }) |path| {
         const bad = try h.get(path, from_frontend);
         defer bad.deinit();
         try bad.expectStatus("400");

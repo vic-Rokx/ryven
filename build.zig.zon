@@ -2,22 +2,22 @@
     .name = .vapor,
     .version = "0.0.0",
     .fingerprint = 0x3bb57d3cbbb608a8, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{
         // Pinned so a clone builds on its own. To develop against a
         // sibling checkout, swap one for `.{ .path = "../x" }` for a while;
         // don't commit that form.
         .vapor = .{
-            .url = "git+https://github.com/senet-toolbox/vapor?ref=native-macos#972f96a39dc0f2a7a5a1036a857c04c348972f48",
-            .hash = "vapor-3.12.7-VGoNdevwGgDzIlsK5JsCYXCxdsbUcUVrz5bEgPK8m0U0",
+            .url = "git+https://github.com/senet-toolbox/vapor?ref=zig-0.17#55c99744c9ecf21ba5c4efcb3cb06244e7b2ef2d",
+            .hash = "vapor-3.12.7-VGoNdWQxGwCoStPoXuMtSR8mODL843akDNKqkZVmozgQ",
         },
         .vaporize = .{
-            .url = "https://github.com/senet-toolbox/vaporize/archive/refs/tags/v1.1.3.tar.gz",
-            .hash = "vaporize-0.0.0-EPBNp4oTDQDpayzvJVIDwUBG_3t0orQ8lj77t09Ywzax",
+            .url = "git+https://github.com/senet-toolbox/vaporize?ref=zig-0.17#2ea073f9539d3325f911017b4c30c636ff24a854",
+            .hash = "vaporize-0.0.0-EPBNpwETDQDePJqnhwUIiL_w-poLwFhxlOrInQEb_T0-",
         },
         .opaque_ui = .{
-            .url = "https://github.com/senet-toolbox/opaque/archive/refs/tags/v0.1.28.tar.gz",
-            .hash = "opaque_ui-0.0.0-UtoLhLA1GQAGt5Am5cgK0YMyOEC4RXTU0-leQOPhZK6H",
+            .url = "git+https://github.com/senet-toolbox/opaque?ref=zig-0.17#3e7cf37e3f6e70b8408990f936b946e99e3fac74",
+            .hash = "opaque_ui-0.0.0-UtoLhI0zGQDArsiI4vyfUP5agSKbMA4N6v1D2KK8omeh",
         },
         // The backend, for `zig build ryven`; fetched only for that step.
         .ryven_backend = .{

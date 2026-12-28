@@ -84,7 +84,7 @@ tar -xzf ryven-*.tar.gz
 xattr -d com.apple.quarantine ryven
 ```
 
-**Or build it** with [Zig 0.16](https://ziglang.org/download/):
+**Or build it** with [Zig 0.17](https://ziglang.org/download/):
 
 ```sh
 git clone https://github.com/vic-Rokx/ryven && cd ryven

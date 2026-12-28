@@ -1487,7 +1487,7 @@ fn shortName(sql: []const u8) []const u8 {
     const verb = s[0..verb_end];
     const after: ?[]const u8 = if (std.ascii.eqlIgnoreCase(verb, "UPDATE"))
         s[verb_end..]
-    else if (std.ascii.indexOfIgnoreCase(s, if (std.ascii.eqlIgnoreCase(verb, "INSERT")) " INTO " else " FROM ")) |at|
+    else if (std.ascii.findIgnoreCase(s, if (std.ascii.eqlIgnoreCase(verb, "INSERT")) " INTO " else " FROM ")) |at|
         s[at + 6 ..]
     else
         null;

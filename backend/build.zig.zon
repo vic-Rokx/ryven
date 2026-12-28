@@ -2,26 +2,26 @@
     .name = .ryven_backend,
     .version = "0.0.0",
     .fingerprint = 0x4748ceff474ce6b2, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .reverb = .{
-            .url = "git+https://github.com/senet-toolbox/reverb#5211e508bf0c91c6c2663ef25017936efb85bd24",
-            .hash = "reverb-0.0.0-Gtb4yaeSDADfm6PRi6OxTbyRE-J_VlqD__RZqSABe3m9",
+            .url = "git+https://github.com/senet-toolbox/reverb#4cad318176decda012e132d0916fbd281dbcf16d",
+            .hash = "reverb-0.0.0-Gtb4yd2TDABH9PxCLlN2gzzx5JjCbN_q-TaKWydyQNnT",
         },
         // Google sign-in and sessions. Pins the same reverb as above.
         .reverb_auth = .{
-            .url = "git+https://github.com/senet-toolbox/reverb-auth#be1b3da51320aca25cf82a182275d7a510477495",
-            .hash = "reverb_auth-0.0.0-OWxcT5VcAQCeR1A6j6f7AXrcY7Mx6JrtS_Z6vt7B3saw",
+            .url = "git+https://github.com/senet-toolbox/reverb-auth#8dec48e29c8082d1cce816e14d7bad9920dd084a",
+            .hash = "reverb_auth-0.0.0-OWxcT5NcAQBZrZ_TJAtF7dVyaX9kYLZ3TpY6cXRtYLfk",
         },
         // Its `pg` is the Postgres client.
         .pg_orm = .{
-            .url = "git+https://github.com/senet-toolbox/pg-orm#d1d78e7e125c607e605f4dd433881eaf1902fb69",
-            .hash = "pg_orm-0.0.0-DZidswrhCwAyjOwRqxfTfHx8rkNLhiFq6ZlRx5-1CnuU",
+            .url = "git+https://github.com/senet-toolbox/pg-orm#3cb34455d9a014cf8c9dc1fb856be993180c29a1",
+            .hash = "pg_orm-0.0.0-DZidswjkCwDaOhb5m2MwHug72IPW02h-qOSouO6VHJV7",
         },
         // The error tables an app's backend writes, and their reads.
         .reverb_errors = .{
-            .url = "git+https://github.com/senet-toolbox/reverb-errors#97a1892a3f40ae4612df7912c6174c7178135ed4",
-            .hash = "reverb_errors-0.0.0-Noj7uGAfAQDoqwaj3IqVpms-dRywDgKOgk5e3Yxv76By",
+            .url = "git+https://github.com/senet-toolbox/reverb-errors#d81c2d25ffd98cdb8a295a9d989ff80e0bfe0430",
+            .hash = "reverb_errors-0.0.0-Noj7uHUfAQCgEFIlxxgcmAj80iufppfgFYLV_DzgB_a5",
         },
     },
     .paths = .{

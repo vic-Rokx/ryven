@@ -165,8 +165,8 @@ fn matches(a: Answer, row: []const std.json.Value) bool {
     }
     const needle = std.mem.trim(u8, search, " \t\r\n");
     if (needle.len == 0) return true;
-    return std.ascii.indexOfIgnoreCase(text(a.get(row, "name")), needle) != null or
-        std.ascii.indexOfIgnoreCase(text(a.get(row, "comment")), needle) != null;
+    return std.ascii.findIgnoreCase(text(a.get(row, "name")), needle) != null or
+        std.ascii.findIgnoreCase(text(a.get(row, "comment")), needle) != null;
 }
 
 fn List(a: Answer) void {

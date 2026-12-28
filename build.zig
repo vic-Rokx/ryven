@@ -9,7 +9,7 @@ fn generateHtml(
 ) *std.Build.Step {
     const target = b.graph.host;
 
-    const optimize = std.builtin.OptimizeMode.Debug;
+    const optimize = std.lang.Optimize.debug;
 
     // ---------------------
     //  Local modules
@@ -65,7 +65,7 @@ fn generateHtml(
     const generator_mod = b.createModule(.{
         .root_source_file = b.path("src/generator.zig"),
         .target = target,
-        .optimize = .Debug,
+        .optimize = .debug,
         // The generator runs natively and vapor's SSR path uses the C
         // allocator. macOS links libc implicitly; Linux does not.
         .link_libc = true,
@@ -99,7 +99,7 @@ const App = struct {
 
 const AppOptions = struct {
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     static: bool,
     atomic: bool,
     backend_base_url: []const u8,
@@ -266,6 +266,8 @@ pub fn build(b: *std.Build) void {
         .backend_base_url = backend_base_url,
         .google_client_id = google_client_id,
     });
+    // `-Ddev`, for quick builds while developing; `metal vapor run` uses it.
+    vapor_build.addDevOption(b, app.exe);
     b.installArtifact(app.exe);
 
     // vapor's JS runtime, served beside the wasm.
@@ -295,11 +297,11 @@ pub fn build(b: *std.Build) void {
     // The backend builds for this machine, or for `-Dryven-target`.
     const ryven_step = b.step("ryven", "Build zig-out/bin/ryven: the dashboard and its API in one binary");
     const ryven_target = b.option([]const u8, "ryven-target", "The target to build the ryven binary for, such as x86_64-linux-gnu (default: this machine)");
-    const ryven_optimize = b.option(std.builtin.OptimizeMode, "ryven-optimize", "How to build the ryven binary's server (default: ReleaseSafe)") orelse .ReleaseSafe;
+    const ryven_optimize = b.option(std.lang.Optimize, "ryven-optimize", "How to build the ryven binary's server (default: ReleaseSafe)") orelse .safe;
     const ryven_version = b.option([]const u8, "version", "The ryven binary's version, such as 0.7.0 (default: dev); the release sets it from its tag") orelse "dev";
     const shipped = addApp(b, .{
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .static = false,
         .atomic = false,
         .backend_base_url = "",
@@ -330,9 +332,7 @@ pub fn build(b: *std.Build) void {
     const run_cmd = b.addRunArtifact(app.exe);
     run_cmd.step.dependOn(b.getInstallStep());
 
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     const run_step = b.step("run", "Run the app");
     run_step.dependOn(&run_cmd.step);

@@ -92,7 +92,7 @@ fn onSearch(evt: *Vapor.Event) void {
 fn filterTabs() void {
     filtered_tabs.clearRetainingCapacity();
     for (QueryStore.items()) |item| {
-        if (std.ascii.indexOfIgnoreCase(item.title, search_query) != null) {
+        if (std.ascii.findIgnoreCase(item.title, search_query) != null) {
             filtered_tabs.append(item.title) catch unreachable;
         }
     }

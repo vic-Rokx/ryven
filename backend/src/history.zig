@@ -105,9 +105,9 @@ pub const Sample = struct {
 
     /// Null when a total went down: the statistics were reset in between.
     pub fn between(before: Totals, after: Totals, seconds: f64) ?Sample {
-        inline for (std.meta.fields(Totals)) |field| {
-            if (comptime isGauge(field.name)) continue;
-            if (@field(after, field.name) < @field(before, field.name)) return null;
+        inline for (@typeInfo(Totals).@"struct".field_names) |field_name| {
+            if (comptime isGauge(field_name)) continue;
+            if (@field(after, field_name) < @field(before, field_name)) return null;
         }
         const rate = struct {
             fn of(a: i64, b: i64, s: f64) f64 {
@@ -142,9 +142,9 @@ pub const Sample = struct {
     /// fields in order, `-` for no cache hit ratio.
     pub fn writeLine(sample: Sample, writer: *Io.Writer, taken: i64) !void {
         try writer.print("{d}", .{taken});
-        inline for (std.meta.fields(Sample)[1..]) |field| {
-            const value = @field(sample, field.name);
-            switch (field.type) {
+        inline for (@typeInfo(Sample).@"struct".field_names[1..]) |field_name| {
+            const value = @field(sample, field_name);
+            switch (@FieldType(Sample, field_name)) {
                 f64 => try writer.print(" {d:.3}", .{value}),
                 ?f64 => if (value) |v| try writer.print(" {d:.5}", .{v}) else try writer.writeAll(" -"),
                 i64 => try writer.print(" {d}", .{value}),
@@ -160,9 +160,9 @@ pub const Sample = struct {
         const taken = try std.fmt.parseInt(i64, words.next() orelse return error.InvalidLine, 10);
         var sample: Sample = undefined;
         sample.seconds_ago = 0;
-        inline for (std.meta.fields(Sample)[1..]) |field| {
+        inline for (@typeInfo(Sample).@"struct".field_names[1..]) |field_name| {
             const word = words.next() orelse return error.InvalidLine;
-            @field(sample, field.name) = switch (field.type) {
+            @field(sample, field_name) = switch (@FieldType(Sample, field_name)) {
                 f64 => try std.fmt.parseFloat(f64, word),
                 ?f64 => if (std.mem.eql(u8, word, "-")) null else try std.fmt.parseFloat(f64, word),
                 i64 => try std.fmt.parseInt(i64, word, 10),
@@ -184,8 +184,8 @@ const Merged = struct {
     hit_count: usize = 0,
 
     fn add(m: *Merged, s: Sample) void {
-        inline for (std.meta.fields(Sample)[1..]) |field| {
-            const name = field.name;
+        inline for (@typeInfo(Sample).@"struct".field_names[1..]) |field_name| {
+            const name = field_name;
             if (comptime std.mem.eql(u8, name, "cache_hit_ratio")) {
                 if (s.cache_hit_ratio) |r| {
                     m.hit_sum += r;
@@ -203,8 +203,8 @@ const Merged = struct {
     fn sample(m: Merged) Sample {
         var out = m.sum;
         const n: f64 = @floatFromInt(m.count);
-        inline for (std.meta.fields(Sample)[1..]) |field| {
-            if (field.type == f64) @field(out, field.name) /= n;
+        inline for (@typeInfo(Sample).@"struct".field_names[1..]) |field_name| {
+            if (@FieldType(Sample, field_name) == f64) @field(out, field_name) /= n;
         }
         out.cache_hit_ratio = if (m.hit_count == 0) null else m.hit_sum / @as(f64, @floatFromInt(m.hit_count));
         return out;
@@ -449,8 +449,8 @@ pub const History = struct {
         var row = (try conn.row(totals_sql, .{})) orelse return error.NoStatistics;
         defer row.deinit() catch {};
         var totals: Totals = undefined;
-        inline for (std.meta.fields(Totals), 0..) |field, i| {
-            @field(totals, field.name) = try row.get(i64, i);
+        inline for (@typeInfo(Totals).@"struct".field_names, 0..) |field_name, i| {
+            @field(totals, field_name) = try row.get(i64, i);
         }
         return totals;
     }

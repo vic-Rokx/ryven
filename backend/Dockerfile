@@ -9,7 +9,7 @@
 # published on the machine's loopback alone, as above.
 FROM debian:bookworm-slim AS build
 
-ARG ZIG_VERSION=0.16.0
+ARG ZIG_VERSION=0.17.0
 ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
