@@ -80,9 +80,6 @@ var select_columns: Vapor.Array([]const u8) = undefined;
 
 var select_table: Opaque.StringSelect = undefined;
 
-
-
-
 const SchemaColumn = struct {
     name: []const u8,
     type: []const u8 = "",
@@ -101,7 +98,6 @@ pub var schemas: ?std.StringHashMap(Schema) = null;
 
 pub fn init() void {
     Vapor.Page(.{ .route = "/database" }, render, null);
-
 
     current_table_name = Vapor.lib.getStore([]const u8, "ryven.current_selected_table") orelse "";
     std.log.info("current_table_name: {s}", .{current_table_name});
@@ -152,9 +148,6 @@ pub fn init() void {
     select_table.shadow = null;
     select_table.height = .px(32);
     select_table.on_select = onSelectTable;
-
-
-
 
     Structure.init();
     Structure.on_changed = fetchSchemas;
@@ -297,10 +290,6 @@ fn onSelectInsert(item: *Select(Insert).Item) void {
     }
 }
 
-
-
-
-
 fn onSelectTable(_: *Opaque.StringSelect, item: *Opaque.StringSelect.Item) void {
     current_table_name = item.value; // ← NEW: remember which table
     Vapor.lib.store("ryven.current_selected_table", current_table_name);
@@ -428,7 +417,11 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
                 .name = allocator.dupe(u8, col.name) catch unreachable,
                 .type = col.oid.columnType(),
             }) catch unreachable;
+            select_columns.append(new_columns.items[new_columns.items.len - 1].name) catch unreachable;
         }
+        // It holds the last table's names, freed above.
+        search_select_columns.reset(select_columns.items);
+        if (select_columns.items.len > 0) search_select_columns.default(select_columns.items[0]);
         // Hidden behind `EmptyTable`, but drawn: it holds no rows now.
         table.regenerate(new_columns.items, &.{});
         err_response = null;
@@ -1257,10 +1250,10 @@ fn RowEditor(_: *Sheet) void {
             .spacing(6)
             .children({
             Text(Vapor.fmtln("{s} {s}", .{ if (row_mode == .insert) "New row in" else "Row in", row_table })).font(18, 400, .palette(.text_color)).end();
-            Text(if (row_mode == .insert) "A column left empty takes its default." else keyText()).fontFamily(mono).font(13, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            Text(if (row_mode == .insert) "A column left empty takes its default." else keyText()).fontFamily(mono).font(13, 300, Theme.text_muted).overflowWrap(.anywhere).end();
         });
-        if (row_mode == .insert) return RowFields();
-        switch (row_read.state) {
+        // No `return` in here: it would leave before `.children` closes the Stack.
+        if (row_mode == .insert) RowFields() else switch (row_read.state) {
             .loading => Text("Loading…").font(14, 300, Theme.text_secondary).end(),
             .failed => |f| Overview.Problem(f.message),
             .ready => |a| if (a.rows.len == 0)
@@ -1301,7 +1294,9 @@ fn RowFields() void {
                 .font(12, 400, .palette(.background))
                 .background(.palette(.text_color))
                 .padding(.xy(12, 10))
-                .inlineStyle("white-space: pre-wrap; overflow-wrap: anywhere; width: 100%;", .{})
+                .width(.percent(100))
+                .whiteSpace(.pre_wrap)
+                .overflowWrap(.anywhere)
                 .end()
         else |_| {}
     }
@@ -1430,7 +1425,7 @@ fn RowButton(comptime action: anytype, args: anytype, label: []const u8, icon: V
         .border(.thin(if (look == .plain) .palette(.border_color_light) else color))
         .children({
         Icon(icon).font(13, 400, null).end();
-        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+        Text(label).font(13, 300, null).whiteSpace(.nowrap).end();
     });
 }
 
@@ -1550,7 +1545,7 @@ fn TableKept() void {
     // A column, as the page is: the table fills its width.
     Stack()
         .width(.percent(100))
-        .inlineStyle("{s}", .{if (shown) "" else "display: none;"})
+        .hidden(!shown)
         .children({
         table.render();
         if (shown and (row_offset > 0 or more_rows)) Batches();

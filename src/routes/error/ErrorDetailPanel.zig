@@ -356,13 +356,13 @@ fn Branch(path: ErrorStore.CrashPath, shared: usize, this: bool) void {
         Text(Vapor.fmtln("{d}×", .{path.count}))
             .fontFamily(mono)
             .font(13, 300, .palette(.text_color))
-            .inlineStyle("min-width: 3em;", .{})
+            .minWidth(.px(39))
             .end();
         Box()
             .layout(.left_center)
             .wrap(.wrap)
             .spacing(6)
-            .inlineStyle("flex: 1; min-width: 0;", .{})
+            .width(.grow)
             .children({
             if (own > shown) BranchPart("⋯", false);
             // Its own frames, outermost first, then where the ways meet.
@@ -430,7 +430,9 @@ fn Step(label: []const u8, caption: []const u8, kind: StepKind) void {
     Stack()
         .spacing(4)
         .attribute("role", "listitem")
-        .inlineStyle("min-width: 0; max-width: 100%;", .{})
+        .minWidth(.px(0))
+        .maxWidth(.percent(100))
+        .shrink(true)
         .children({
         Box()
             .height(.px(32))
@@ -450,13 +452,14 @@ fn Step(label: []const u8, caption: []const u8, kind: StepKind) void {
                     .frame => .palette(.text_color),
                     .crash => .white,
                 })
-                .inlineStyle("white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", .{})
+                .ellipsis(.dot)
                 .end();
         });
         Text(caption)
             .fontFamily(mono)
             .font(11, 300, if (kind == .crash) .palette(.danger) else Theme.text_muted)
-            .inlineStyle("white-space: nowrap; min-height: 1.3em;", .{})
+            .whiteSpace(.nowrap)
+            .minHeight(.px(14.3))
             .end();
     });
 }
@@ -513,28 +516,30 @@ fn FrameRow(frame: *const ErrorStore.StackFrame, index: usize) void {
         Text(Vapor.fmtln("{d}", .{index}))
             .fontFamily(mono)
             .font(12, 300, Theme.text_muted)
-            .inlineStyle("width: 1.5em; flex-shrink: 0;", .{})
+            .width(.px(18))
+            .shrink(false)
             .end();
         Text(if (frame.function.len > 0) frame.function else "(anonymous)")
             .fontFamily(mono)
             .font(13, if (crashed) 500 else 300, if (frame.is_app_code) .palette(.text_color) else Theme.text_muted)
-            .inlineStyle("overflow-wrap: anywhere;", .{})
+            .overflowWrap(.anywhere)
             .end();
         if (crashed) Text("crashed here").font(12, 300, .palette(.danger)).end();
         if (!frame.is_app_code) Text("library").font(12, 300, Theme.text_muted).end();
         Box()
             .layout(.right_center)
-            .inlineStyle("flex: 1 1 auto; min-width: 0; text-align: right;", .{})
+            .width(.growFromContent)
+            .inlineStyle("text-align: right;", .{})
             .children({
             Text(folder)
                 .fontFamily(mono)
                 .font(12, 300, Theme.text_muted)
-                .inlineStyle("overflow-wrap: anywhere;", .{})
+                .overflowWrap(.anywhere)
                 .end();
             Text(at[folder.len..])
                 .fontFamily(mono)
                 .font(12, 400, if (frame.is_app_code) .palette(.text_color) else Theme.text_muted)
-                .inlineStyle("white-space: nowrap;", .{})
+                .whiteSpace(.nowrap)
                 .end();
         });
     });
@@ -1073,7 +1078,7 @@ pub fn BracketComponent(_: *Tabs, name: []const u8, is_active: bool) void {
         .pointer()
         .fontFamily("IBM Plex Sans,monospace")
         .font(16, 300, if (is_active) Theme.text else Theme.text_secondary)
-        .inlineStyle("white-space: nowrap;", .{})
+        .whiteSpace(.nowrap)
         .end();
 }
 

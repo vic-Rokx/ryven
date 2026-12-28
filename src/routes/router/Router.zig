@@ -690,7 +690,8 @@ fn render() void {
 
 fn RequestTabButton(_: *Tabs, name: []const u8, is_active: bool) void {
     Box()
-        .inlineStyle("min-width: 60px;", .{})
+        .minWidth(.px(60))
+        .shrink(true)
         .layout(.center)
         .children({
         Vapor.TextFmt("{{{s}}}", .{Vapor.utils.toLowerCase(name, .frame)})

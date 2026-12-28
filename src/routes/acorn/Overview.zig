@@ -10,7 +10,7 @@ const Box = Vapor.Box;
 const Row = Vapor.Row;
 const Stack = Vapor.Stack;
 const Icon = Vapor.Icon;
-const ButtonCtx = Vapor.Button;
+const Button = Vapor.Button;
 const Opaque = @import("opaque-ui");
 const Chart = Opaque.Chart;
 const Tooltip = Opaque.Tooltip;
@@ -756,7 +756,7 @@ fn Hero() void {
         Stack()
             // min-width 0: a long name or connection wraps on a phone,
             // rather than widening the column past the screen.
-            .inlineStyle("flex: 1 1 420px; min-width: 0;", .{})
+            .width(.growFrom(420))
             .spacing(32)
             .layout(.left_center)
             .children({
@@ -784,7 +784,8 @@ fn Hero() void {
         });
 
         Stack()
-            .inlineStyle("flex: 1 1 320px; min-height: 240px;", .{})
+            .width(.growFrom(320))
+            .minHeight(.px(240))
             .layout(.center)
             .padding(.all(24))
             .layer(.dot(2, 12, .palette(.text_color)))
@@ -811,7 +812,7 @@ fn Title() void {
                 .focus()
                 .onEvent(.keydown, nameKey, .{})
                 .end();
-            ButtonCtx(saveName, .{})
+            Button(saveName, .{})
                 .attribute("aria-label", "Save the name")
                 .padding(.all(6))
                 .background(.transparent)
@@ -829,9 +830,10 @@ fn Title() void {
             .fontFamily("Bruno Ace")
             .font(52, 100, .palette(.text_color))
             // Smaller on a phone, and a long name breaks.
-            .inlineStyle("font-size: clamp(32px, 10vw, 52px); overflow-wrap: anywhere;", .{})
+            .overflowWrap(.anywhere)
+            .inlineStyle("font-size: clamp(32px, 10vw, 52px);", .{})
             .end();
-        ButtonCtx(startRenaming, .{})
+        Button(startRenaming, .{})
             .attribute("aria-label", "Rename this project")
             .attribute("title", "Rename (kept in this browser)")
             .padding(.all(6))
@@ -850,7 +852,8 @@ fn ConnectionTrigger() void {
         Icon(.plugin).font(18, 300, .palette(.text_color)),
         Text(if (connection.len > 0) connection else "Connecting…")
             .font(18, 300, .palette(.text_color))
-            .inlineStyle("overflow-wrap: anywhere; min-width: 0;", .{}),
+            .overflowWrap(.anywhere)
+            .minWidth(.px(0)),
     });
 }
 
@@ -860,7 +863,7 @@ fn copy(value: []const u8) void {
 }
 
 fn token(value: []const u8) void {
-    ButtonCtx(copy, .{value})
+    Button(copy, .{value})
         .layout(.left_center)
         .padding(.all(4))
         .border(.thin(.palette(.border_color_light)))
@@ -878,7 +881,7 @@ fn token(value: []const u8) void {
 }
 
 fn CopyConnection() void {
-    ButtonCtx(copy, .{connection})
+    Button(copy, .{connection})
         .ariaLabel("Copy the database URL")
         .layout(.center)
         .spacing(6)
@@ -1079,13 +1082,13 @@ fn ArchiveBox(a: Answer, row: []const std.json.Value) void {
 fn StatusBox(icon: Vapor.IconTokens, title: []const u8, value: []const u8, note: []const u8, href: ?[]const u8, alarm: bool) void {
     if (href) |url| {
         Vapor.Link(.{ .url = url })
-            .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+            .width(.growFrom(240))
             .children({
             StatusContent(icon, title, value, note, true, alarm);
         });
     } else {
         Box()
-            .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+            .width(.growFrom(240))
             .children({
             StatusContent(icon, title, value, note, false, alarm);
         });
@@ -1112,13 +1115,13 @@ fn StatusContent(icon: Vapor.IconTokens, title: []const u8, value: []const u8, n
             .border(.thin(.palette(.text_color)))
             // A link's own blue otherwise.
             .textColor(.palette(.text_color))
-            .inlineStyle("flex-shrink: 0;", .{})
+            .shrink(false)
             .children({
             Icon(icon).font(22, 300, null).end();
         });
         Stack()
             .spacing(2)
-            .inlineStyle("min-width: 0;", .{})
+            .minWidth(.px(0))
             .children({
             Row()
                 .layout(.left_center)
@@ -1216,7 +1219,7 @@ pub fn Meter(label: []const u8, value: []const u8, share: f64) void {
             Box()
                 .height(.percent(100))
                 .background(.palette(.tint))
-                .inlineStyle("width: {d:.1}%;", .{@min(@max(share, 0), 1) * 100})
+                .width(.percent(@floatCast(@min(@max(share, 0), 1) * 100)))
                 .end();
         });
     });
@@ -1258,7 +1261,7 @@ fn Totals() void {
 
 pub fn Total(label: []const u8, value: []const u8) void {
     Stack()
-        .inlineStyle("flex: 1 1 120px;", .{})
+        .width(.growFrom(120))
         .spacing(4)
         .children({
         Text(label).font(13, 300, Theme.text_muted).end();
@@ -1294,7 +1297,7 @@ fn Activity() void {
             .ariaLabel("How far back the charts look")
             .children({
             for (std.enums.values(Range)) |r| {
-                ButtonCtx(showRange, .{r})
+                Button(showRange, .{r})
                     .attribute("aria-pressed", if (r == shown_range) "true" else "false")
                     .pointer()
                     .background(.transparent)
@@ -1340,7 +1343,7 @@ fn Collecting() void {
 
 fn Panel(title: []const u8, value: []const u8, plot: *Plot, icon: Vapor.IconTokens) void {
     Stack()
-        .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+        .width(.growFrom(240))
         .padding(.all(16))
         .radius(.all(12))
         .spacing(12)
@@ -1433,14 +1436,14 @@ fn Metrics() void {
 /// totals show theirs, what it counts, then the hour.
 fn SmallChart(title: []const u8, sub_title: []const u8, value: []const u8, plot: *Plot) void {
     Stack()
-        .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+        .width(.growFrom(240))
         .border(.sharp(.{ .top = 1 }, .palette(.border_color_light)))
         .padding(.{ .top = 14 })
         .spacing(4)
         .children({
         Text(title).font(13, 300, Theme.text_muted).end();
         Text(value).fontFamily(mono).font(22, 300, .palette(.text_color)).end();
-        Text(sub_title).font(12, 300, Theme.text_muted).inlineStyle("min-height: 2.4em;", .{}).end();
+        Text(sub_title).font(12, 300, Theme.text_muted).minHeight(.px(28.8)).end();
         plot.chart.render();
     });
 }
@@ -1506,7 +1509,7 @@ fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
     const calls = int(a.get(row, "calls")) orelse 0;
     const v = Queries.verdict(mean, calls, int(a.get(row, "bytes_per_call")) orelse 0);
     Stack()
-        .inlineStyle("flex: 1 1 240px; min-width: 0;", .{})
+        .width(.growFrom(240))
         .padding(.all(16))
         .spacing(12)
         .border(.sharp(.all(1), .palette(.text_color)))
@@ -1522,13 +1525,14 @@ fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
                 .width(.px(32))
                 .layout(.center)
                 .background(.hex("#1C1917"))
-                .inlineStyle("flex-shrink: 0;", .{})
+                .shrink(false)
                 .children({
                 Text(Vapor.fmtln("{d}", .{rank})).fontFamily(mono).font(14, 300, .white).end();
             });
             Text(shortName(sql))
                 .font(14, 300, Theme.text)
-                .inlineStyle("min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;", .{})
+                .minWidth(.px(0))
+                .ellipsis(.dot)
                 .end();
         });
         Stack()
@@ -1544,7 +1548,10 @@ fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
         Text(sql)
             .fontFamily(mono)
             .font(12, 300, Theme.text_muted)
-            .inlineStyle("height: 4.5em; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;", .{})
+            .height(.px(54))
+            .lineHeight(18)
+            .overflowWrap(.anywhere)
+            .maxLines(3)
             .end();
         Stack()
             .width(.percent(100))
@@ -1558,7 +1565,7 @@ fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
                 Box()
                     .height(.percent(100))
                     .background(.palette(.chart_1))
-                    .inlineStyle("width: {d:.1}%;", .{@min(share, 100)})
+                    .width(.percent(@floatCast(@min(share, 100))))
                     .end();
             });
             Box()
@@ -1577,9 +1584,9 @@ fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
             .children({
             Text(if (v) |verdict| verdict.short() else "Nothing stands out")
                 .font(12, 300, if (v != null) Theme.text else Theme.text_muted)
-                .inlineStyle("min-width: 0;", .{})
+                .minWidth(.px(0))
                 .end();
-            ButtonCtx(Queries.openExplain, .{ sql, int(a.get(row, "server_version_num")) orelse 0 })
+            Button(Queries.openExplain, .{ sql, int(a.get(row, "server_version_num")) orelse 0 })
                 .ariaLabel(Vapor.fmtln("Explain statement {d}", .{rank}))
                 .layout(.center)
                 .spacing(6)
@@ -1589,7 +1596,7 @@ fn TimeTaker(a: Answer, row: []const std.json.Value, rank: usize) void {
                 .border(.thin(.palette(.border_color_light)))
                 .textColor(.palette(.text_color))
                 .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
-                .inlineStyle("flex-shrink: 0;", .{})
+                .shrink(false)
                 .children({
                 Icon(.diagram_3).font(13, 400, null).end();
                 Text("Explain").font(13, 300, null).end();
@@ -1664,8 +1671,6 @@ pub fn Problem(message: []const u8) void {
 /// The narrowest a column of width 0 (the rest of the row) gets.
 const flexible_min = 160;
 const cell_gap = 12;
-const fixed_cell = "white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0;";
-const flexible_cell = std.fmt.comptimePrint("white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: {d}px;", .{flexible_min});
 const row_padding = 8;
 
 /// A table, open as the charts are: its names small above a rule, a
@@ -1683,8 +1688,7 @@ pub fn Grid(
         .children({
         Stack()
             .width(.percent(100))
-            // `.minWidth` would replace the width: they share one slot.
-            .inlineStyle(comptime std.fmt.comptimePrint("min-width: {d}px;", .{minWidth(widths)}), .{})
+            .minWidth(.px(comptime minWidth(widths)))
             .children({
             GridRow(headers, widths, true);
             for (answer.rows) |row| {
@@ -1714,8 +1718,9 @@ fn GridRow(values: []const []const u8, widths: []const f32, header: bool) void {
             const cell = Text(value)
                 .width(if (w == 0) .grow else .px(w))
                 .fontFamily(if (header) "Barlow" else mono)
-                .font(13, 300, if (header) Theme.text_muted else .palette(.text_color));
-            const styled = if (w == 0) cell.inlineStyle(flexible_cell, .{}) else cell.inlineStyle(fixed_cell, .{});
+                .font(13, 300, if (header) Theme.text_muted else .palette(.text_color))
+                .ellipsis(.dot);
+            const styled = if (w == 0) cell.minWidth(.px(flexible_min)) else cell.shrink(false);
             styled.end();
         }
     });

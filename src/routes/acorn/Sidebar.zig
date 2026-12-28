@@ -299,7 +299,7 @@ pub fn BracketComponent(_: *Tabs, name: []const u8, is_active: bool) void {
 
 pub fn TriggerComponent(_: *Tabs, name: []const u8, is_active: bool) void {
     Box()
-        .inlineStyle("min-width: 80px;", .{})
+        .minWidth(.px(80))
         .width(.expand)
         .layout(.x_between_center)
         .children({

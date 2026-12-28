@@ -161,7 +161,8 @@ fn ErrorRow(err: *ErrorStore.ErrorEvent) void {
                 if (err.status == .regressed) Text("regressed")
                     .fontFamily("IBM Plex Mono,monospace")
                     .font(10, 500, .palette(.danger))
-                    .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em;", .{})
+                    .textTransform(.uppercase)
+                    .letterSpacing(0.60)
                     .end();
                 if (has_request) {
                     Box()

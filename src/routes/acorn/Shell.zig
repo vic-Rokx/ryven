@@ -539,7 +539,8 @@ fn Picker() void {
             Text(if (switching) "Switching…" else shortName(shown))
                 .hideOn(.mobile)
                 .font(14, 400, .palette(.text_color))
-                .inlineStyle("max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", .{})
+                .maxWidth(.px(180))
+                .ellipsis(.dot)
                 .end();
             Icon(if (picking) .chevron_up else .chevron_down).font(12, 400, .palette(.text_color)).end();
         });
@@ -567,13 +568,14 @@ fn Picker() void {
                     .children({
                     Stack()
                         .spacing(2)
-                        .inlineStyle("flex: 1; min-width: 0; text-align: left;", .{})
+                        .width(.grow)
+                        .inlineStyle("text-align: left;", .{})
                         .children({
                         Text(shortName(c)).font(14, 500, null).end();
                         Text(c.url)
                             .fontFamily("IBM Plex Mono,monospace")
                             .font(11, 300, Theme.text_muted)
-                            .inlineStyle("white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", .{})
+                            .ellipsis(.dot)
                             .end();
                     });
                     if (c.current) Icon(.check).font(16, 400, null).end();

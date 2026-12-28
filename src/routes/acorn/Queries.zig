@@ -244,7 +244,9 @@ fn Statement(a: Answer, row: []const std.json.Value) void {
         Text(sql)
             .fontFamily(mono)
             .font(13, 400, .palette(.text_color))
-            .inlineStyle("display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere;", .{})
+            .whiteSpace(.pre_wrap)
+            .overflowWrap(.anywhere)
+            .maxLines(3)
             .end();
         // Its share of all the statements' time.
         Stack()
@@ -259,7 +261,7 @@ fn Statement(a: Answer, row: []const std.json.Value) void {
                 Box()
                     .height(.percent(100))
                     .background(.palette(.chart_1))
-                    .inlineStyle("width: {d:.1}%;", .{@min(share, 100)})
+                    .width(.percent(@floatCast(@min(share, 100))))
                     .end();
             });
             Text(Vapor.fmtln("{d:.1}% of the time", .{share}))
@@ -327,7 +329,7 @@ fn Action(comptime action: anytype, args: anytype, icon: Vapor.IconTokens, label
         .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
         .children({
         Icon(icon).font(13, 400, null).end();
-        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+        Text(label).font(13, 300, null).whiteSpace(.nowrap).end();
     });
 }
 

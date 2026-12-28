@@ -131,7 +131,8 @@ fn Trend() void {
     for (counts) |p| top = @max(top, p.y);
     Stack()
         .spacing(4)
-        .inlineStyle("flex: 1 1 240px; min-width: 200px;", .{})
+        .width(.growFrom(240))
+        .minWidth(.px(200))
         .children({
         Text("Hour by hour, the last 24").font(12, 300, Theme.text_muted).end();
         Row()
@@ -148,18 +149,19 @@ fn Trend() void {
                 Stack()
                     .height(.percent(100))
                     .layout(.bottom_center)
-                    .inlineStyle("flex: 1 1 0; min-width: 0;", .{})
+                    .width(.growFrom(0))
                     .children({
                     Stack()
                         .width(.percent(100))
                         .layout(.bottom_center)
                         .background(.transparentize(.palette(.text_color), 0.6))
-                        .inlineStyle("height: {d:.0}%; min-height: 2px;", .{all})
+                        .height(.percent(@floatCast(all)))
+                        .minHeight(.px(2))
                         .children({
                         if (worst > 0) Box()
                             .width(.percent(100))
                             .background(.palette(.danger))
-                            .inlineStyle("height: {d:.0}%;", .{worst / @max(p.y, 1) * 100})
+                            .height(.percent(@floatCast(worst / @max(p.y, 1) * 100)))
                             .end();
                     });
                 });

@@ -8,16 +8,16 @@
         // sibling checkout, swap one for `.{ .path = "../x" }` for a while;
         // don't commit that form.
         .vapor = .{
-            .url = "https://github.com/senet-toolbox/vapor/archive/refs/tags/v3.12.3.tar.gz",
-            .hash = "vapor-3.12.3-VGoNdVxjFQD0QFN5R6sXp0MIm_mzT3PZARjGPmfcc3r-",
+            .url = "git+https://github.com/senet-toolbox/vapor?ref=native-macos#972f96a39dc0f2a7a5a1036a857c04c348972f48",
+            .hash = "vapor-3.12.7-VGoNdevwGgDzIlsK5JsCYXCxdsbUcUVrz5bEgPK8m0U0",
         },
         .vaporize = .{
             .url = "https://github.com/senet-toolbox/vaporize/archive/refs/tags/v1.1.3.tar.gz",
             .hash = "vaporize-0.0.0-EPBNp4oTDQDpayzvJVIDwUBG_3t0orQ8lj77t09Ywzax",
         },
         .opaque_ui = .{
-            .url = "https://github.com/senet-toolbox/opaque/archive/refs/tags/v0.1.27.tar.gz",
-            .hash = "opaque_ui-0.0.0-UtoLhFczGQAozUbQwm2pJTusKEUNdujo2oihEkqU4-pK",
+            .url = "https://github.com/senet-toolbox/opaque/archive/refs/tags/v0.1.28.tar.gz",
+            .hash = "opaque_ui-0.0.0-UtoLhLA1GQAGt5Am5cgK0YMyOEC4RXTU0-leQOPhZK6H",
         },
         // The backend, for `zig build ryven`; fetched only for that step.
         .ryven_backend = .{

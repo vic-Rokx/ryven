@@ -192,7 +192,7 @@ fn render() void {
                         .children({
                         Text("Submit ⌘ + Enter")
                             .font(14, 300, .palette(.background))
-                            .inlineStyle("white-space: nowrap;", .{})
+                            .whiteSpace(.nowrap)
                             .end();
                     });
                     Button(ResultStore.downloadJson, .{})

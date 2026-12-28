@@ -451,7 +451,7 @@ fn Tag(label: []const u8) void {
         .font(11, 400, .palette(.text_color))
         .padding(.xy(6, 2))
         .border(.thin(.palette(.border_color_light)))
-        .inlineStyle("white-space: nowrap;", .{})
+        .whiteSpace(.nowrap)
         .end();
 }
 
@@ -471,14 +471,14 @@ fn Column(a: Answer, row: []const std.json.Value) void {
             .layout(.left_center)
             .wrap(.wrap)
             .spacing(10)
-            .inlineStyle("min-width: 0; flex: 1 1 320px;", .{})
+            .width(.growFrom(320))
             .children({
-            Text(name).fontFamily(mono).font(14, 400, .palette(.text_color)).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            Text(name).fontFamily(mono).font(14, 400, .palette(.text_color)).overflowWrap(.anywhere).end();
             Text(text(a.get(row, "data_type"))).fontFamily(mono).font(13, 300, Theme.text_muted).end();
             if (flag(a, row, "is_primary")) Tag("primary key");
             if (flag(a, row, "is_unique")) Tag("unique");
             if (!flag(a, row, "nullable")) Tag("not null");
-            if (default.len > 0) Text(Vapor.fmtln("default {s}", .{default})).fontFamily(mono).font(12, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            if (default.len > 0) Text(Vapor.fmtln("default {s}", .{default})).fontFamily(mono).font(12, 300, Theme.text_muted).overflowWrap(.anywhere).end();
             if (refers_to.len > 0) Text(Vapor.fmtln("→ {s}", .{refers_to})).fontFamily(mono).font(12, 300, Theme.text_muted).end();
         });
         if (!Overview.read_only) Named(editColumn, .{name}, .pencil_square, "Edit", Vapor.fmtln("Edit {s}", .{name}), .plain);
@@ -498,7 +498,7 @@ fn Index(a: Answer, row: []const std.json.Value) void {
         .children({
         Stack()
             .spacing(4)
-            .inlineStyle("min-width: 0; flex: 1 1 320px;", .{})
+            .width(.growFrom(320))
             .children({
             Row().layout(.left_center).wrap(.wrap).spacing(10).children({
                 Text(name).fontFamily(mono).font(14, 400, .palette(.text_color)).end();
@@ -506,7 +506,7 @@ fn Index(a: Answer, row: []const std.json.Value) void {
                     .font(12, 300, Theme.text_muted)
                     .end();
             });
-            Text(text(a.get(row, "definition"))).fontFamily(mono).font(12, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            Text(text(a.get(row, "definition"))).fontFamily(mono).font(12, 300, Theme.text_muted).overflowWrap(.anywhere).end();
         });
         if (kept)
             Text("kept by its constraint").font(12, 300, Theme.text_secondary).end()
@@ -527,13 +527,13 @@ fn Constraint(a: Answer, row: []const std.json.Value) void {
         .children({
         Stack()
             .spacing(4)
-            .inlineStyle("min-width: 0; flex: 1 1 320px;", .{})
+            .width(.growFrom(320))
             .children({
             Row().layout(.left_center).spacing(10).children({
                 Tag(kindLabel(text(a.get(row, "kind"))));
-                Text(name).fontFamily(mono).font(14, 400, .palette(.text_color)).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+                Text(name).fontFamily(mono).font(14, 400, .palette(.text_color)).overflowWrap(.anywhere).end();
             });
-            Text(text(a.get(row, "definition"))).fontFamily(mono).font(12, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            Text(text(a.get(row, "definition"))).fontFamily(mono).font(12, 300, Theme.text_muted).overflowWrap(.anywhere).end();
         });
         if (!Overview.read_only) DropButton(.constraint, name);
     });
@@ -550,7 +550,7 @@ fn Line(l: struct { name: []const u8, detail: []const u8, note: []const u8 }) vo
             Text(l.name).fontFamily(mono).font(14, 400, .palette(.text_color)).end();
             Text(l.note).font(12, 300, Theme.text_muted).end();
         });
-        Text(l.detail).fontFamily(mono).font(12, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+        Text(l.detail).fontFamily(mono).font(12, 300, Theme.text_muted).overflowWrap(.anywhere).end();
     });
 }
 
@@ -658,13 +658,13 @@ fn CreateTableForm() void {
                     .wrap(.wrap)
                     .spacing(8)
                     .children({
-                    Box().inlineStyle("flex: 1 1 140px; min-width: 0;", .{}).children({
+                    Box().width(.growFrom(140)).children({
                         Input(&new_columns[i].name, "name", Vapor.fmtln("Column {d} name", .{i + 1}));
                     });
-                    Box().inlineStyle("flex: 2 1 220px; min-width: 0;", .{}).children({
+                    Box().width(.growShare(2, 220)).children({
                         Input(&new_columns[i].data_type, "text, bigint, jsonb…", Vapor.fmtln("Column {d} type", .{i + 1}));
                     });
-                    Box().inlineStyle("flex: 1 1 140px; min-width: 0;", .{}).children({
+                    Box().width(.growFrom(140)).children({
                         Input(&new_columns[i].default, "no default", Vapor.fmtln("Column {d} default", .{i + 1}));
                     });
                     ChoiceNamed(togglePrimary, .{i}, "key", Vapor.fmtln("Column {d} key", .{i + 1}), new_columns[i].primary);
@@ -704,7 +704,9 @@ fn FormFooter(column: ?[]const u8) void {
             .font(12, 400, .palette(.background))
             .background(.palette(.text_color))
             .padding(.xy(12, 10))
-            .inlineStyle("white-space: pre-wrap; overflow-wrap: anywhere; width: 100%;", .{})
+            .width(.percent(100))
+            .whiteSpace(.pre_wrap)
+            .overflowWrap(.anywhere)
             .end();
     Row()
         .width(.percent(100))
@@ -777,6 +779,6 @@ fn Named(comptime f: anytype, args: anytype, icon: Vapor.IconTokens, label: []co
         .border(.thin(if (look == .plain) .palette(.border_color_light) else color))
         .children({
         Icon(icon).font(13, 400, null).end();
-        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+        Text(label).font(13, 300, null).whiteSpace(.nowrap).end();
     });
 }

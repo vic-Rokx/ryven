@@ -195,7 +195,7 @@ fn List(a: Answer) void {
             .font(13, 400, .palette(.text_color))
             .background(.transparent)
             .border(.thin(.palette(.border_color_light)))
-            .inlineStyle("flex: 1 1 220px; min-width: 0;", .{})
+            .width(.growFrom(220))
             .end();
     });
     if (count == 0) {
@@ -257,7 +257,7 @@ fn Extension(a: Answer, row: []const std.json.Value) void {
                 .wrap(.wrap)
                 .spacing(10)
                 .children({
-                Text(name).fontFamily(mono).font(15, 400, .palette(.text_color)).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+                Text(name).fontFamily(mono).font(15, 400, .palette(.text_color)).overflowWrap(.anywhere).end();
                 Text(if (installed) version else newest).fontFamily(mono).font(12, 300, Theme.text_muted).end();
                 if (installed) Tag(Vapor.fmtln("in {s}", .{text(a.get(row, "schema"))}));
                 if (outdated) Tag(Vapor.fmtln("{s} available", .{newest}));
@@ -310,7 +310,7 @@ fn Action(what: sql_edit.ExtensionChange, name: []const u8, icon: Vapor.IconToke
         .border(.thin(if (look == .plain) .palette(.border_color_light) else color))
         .children({
         Icon(icon).font(13, 400, null).end();
-        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+        Text(label).font(13, 300, null).whiteSpace(.nowrap).end();
     });
 }
 
@@ -320,6 +320,8 @@ fn Tag(label: []const u8) void {
         .font(11, 400, .palette(.text_color))
         .padding(.xy(8, 3))
         .border(.thin(.palette(.border_color_light)))
-        .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap;", .{})
+        .textTransform(.uppercase)
+        .letterSpacing(0.66)
+        .whiteSpace(.nowrap)
         .end();
 }

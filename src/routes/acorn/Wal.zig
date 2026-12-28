@@ -390,8 +390,8 @@ fn Line(label: []const u8, value: []const u8) void {
         .wrap(.wrap)
         .spacing(12)
         .children({
-        Text(label).font(13, 300, Theme.text_muted).inlineStyle("min-width: 6em;", .{}).end();
-        Text(value).fontFamily(mono).font(13, 300, .palette(.text_color)).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+        Text(label).font(13, 300, Theme.text_muted).minWidth(.px(78)).end();
+        Text(value).fontFamily(mono).font(13, 300, .palette(.text_color)).overflowWrap(.anywhere).end();
     });
 }
 

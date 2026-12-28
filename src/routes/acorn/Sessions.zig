@@ -339,7 +339,7 @@ fn Locks(a: Answer) void {
                         who(a, other),
                         seconds(a, other, "seconds_in_state"),
                         text(a.get(other, "waiting_for")),
-                    })).fontFamily(mono).font(13, 300, Theme.text_muted).inlineStyle("padding-left: 16px; overflow-wrap: anywhere;", .{}).end();
+                    })).fontFamily(mono).font(13, 300, Theme.text_muted).pl(16).overflowWrap(.anywhere).end();
                 }
             });
         }
@@ -384,7 +384,7 @@ fn Running(a: Answer, row: []const std.json.Value) void {
             Text(Vapor.fmtln("{s}{s}{s}", .{ text(a.get(row, "command")), if (relation.len > 0) " " else "", relation }))
                 .fontFamily(mono)
                 .font(15, 400, .palette(.text_color))
-                .inlineStyle("overflow-wrap: anywhere;", .{})
+                .overflowWrap(.anywhere)
                 .end();
             if (automatic) Text("autovacuum").font(13, 300, Theme.text_muted).end();
             Text(Vapor.fmtln("pid {d} · {s}", .{ int(a.get(row, "pid")) orelse 0, seconds(a, row, "seconds") }))
@@ -446,7 +446,7 @@ fn Session(a: Answer, row: []const std.json.Value) void {
             .children({
             Text(Vapor.fmtln("pid {d}", .{pid})).fontFamily(mono).font(15, 400, .palette(.text_color)).end();
             StateTag(a, row);
-            Text(who(a, row)).font(13, 300, Theme.text_muted).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            Text(who(a, row)).font(13, 300, Theme.text_muted).overflowWrap(.anywhere).end();
         });
         Row()
             .width(.percent(100))
@@ -464,7 +464,9 @@ fn Session(a: Answer, row: []const std.json.Value) void {
         if (sql.len > 0) Text(sql)
             .fontFamily(mono)
             .font(13, 400, if (isIdle(a, row)) Theme.text_muted else .palette(.text_color))
-            .inlineStyle("display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere;", .{})
+            .whiteSpace(.pre_wrap)
+            .overflowWrap(.anywhere)
+            .maxLines(3)
             .end();
         Row()
             .wrap(.wrap)
@@ -496,7 +498,8 @@ fn StateTag(a: Answer, row: []const std.json.Value) void {
         .padding(.xy(8, 3))
         .background(if (waiting) .palette(.danger) else if (active) .palette(.text_color) else .transparent)
         .border(.thin(if (waiting or in_transaction) .palette(.danger) else .palette(.text_color)))
-        .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em;", .{})
+        .textTransform(.uppercase)
+        .letterSpacing(0.66)
         .end();
 }
 
@@ -523,6 +526,6 @@ fn Action(comptime action: anytype, args: anytype, icon: Vapor.IconTokens, label
         .hover(.{ .background = color, .text_color = if (danger) .white else .palette(.background) })
         .children({
         Icon(icon).font(13, 400, null).end();
-        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+        Text(label).font(13, 300, null).whiteSpace(.nowrap).end();
     });
 }

@@ -176,12 +176,12 @@ fn Finding(a: Answer, row: []const std.json.Value) void {
             Text(text(a.get(row, "object")))
                 .fontFamily(mono)
                 .font(13, 300, Theme.text_muted)
-                .inlineStyle("overflow-wrap: anywhere;", .{})
+                .overflowWrap(.anywhere)
                 .end();
         });
         Text(text(a.get(row, "detail")))
             .font(14, 300, .palette(.text_color))
-            .inlineStyle("line-height: 1.5;", .{})
+            .lineHeight(21)
             .end();
         if (fix.len > 0) Fix(fix);
     });
@@ -205,7 +205,8 @@ fn LevelTag(level: Level) void {
         .padding(.xy(8, 3))
         .background(fill)
         .border(.thin(if (level == .info) .palette(.border_color_light) else fill))
-        .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em;", .{})
+        .textTransform(.uppercase)
+        .letterSpacing(0.66)
         .end();
 }
 
@@ -221,7 +222,7 @@ fn Fix(sql: []const u8) void {
         .children({
         Box()
             .scroll(.scrollX())
-            .inlineStyle("flex: 1 1 auto; min-width: 0;", .{})
+            .width(.growFromContent)
             .children({
             Text(sql)
                 .fontFamily(mono)
@@ -247,6 +248,6 @@ fn FixButton(comptime action: fn ([]const u8) void, sql: []const u8, icon: Vapor
         .hover(.{ .background = .palette(.background), .text_color = .palette(.text_color) })
         .children({
         Icon(icon).font(13, 400, null).end();
-        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+        Text(label).font(13, 300, null).whiteSpace(.nowrap).end();
     });
 }

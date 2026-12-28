@@ -1,4 +1,5 @@
 const std = @import("std");
+const vapor_build = @import("vapor");
 
 fn generateHtml(
     b: *std.Build,
@@ -65,6 +66,9 @@ fn generateHtml(
         .root_source_file = b.path("src/generator.zig"),
         .target = target,
         .optimize = .Debug,
+        // The generator runs natively and vapor's SSR path uses the C
+        // allocator. macOS links libc implicitly; Linux does not.
+        .link_libc = true,
         .imports = &.{
             .{ .name = "vapor", .module = vapor_module },
             .{ .name = "theme", .module = theme_module }, // ADD THIS
@@ -202,6 +206,53 @@ pub fn build(b: *std.Build) void {
     const backend_base_url = b.option([]const u8, "backend_base_url", "Backend base URL for client fetches (e.g. http://localhost:8080, https://api.example.com, or empty for same-origin)") orelse "http://localhost:8080";
     const google_client_id = b.option([]const u8, "google_client_id", "Google OAuth client id for sign-in; the backend's GOOGLE_CLIENT_ID must be the same client") orelse "403015953227-ed9i03idht6bvapcp8esnf0bgen24nl6.apps.googleusercontent.com";
     const optimize = b.standardOptimizeOption(.{});
+
+    // ---------------------
+    //  Mac app
+    // ---------------------
+    // `zig build macos` builds this same app as a Mac program, and
+    // `metal vapor run --mac` runs it in a window.
+    if (@hasDecl(vapor_build, "addMacApp")) {
+        const mac_options = b.addOptions();
+        mac_options.addOption([]const u8, "backend_base_url", backend_base_url);
+        mac_options.addOption([]const u8, "google_client_id", google_client_id);
+        _ = vapor_build.addMacApp(b, .{
+            .name = "ryven",
+            .root_source_file = b.path("src/main.zig"),
+            .config = b.path("src/config.zig"),
+            .theme = b.path("src/Theme.zig"),
+            .optimize = optimize,
+            // The site takes these from Google Fonts. They are not in assets/, which
+            // `zig build ryven` puts into the site.
+            .fonts = &.{
+                b.path("assets/fonts/bootstrap-icons.woff2"),
+                b.path("macos/fonts/Barlow-Thin.ttf"),
+                b.path("macos/fonts/Barlow-ExtraLight.ttf"),
+                b.path("macos/fonts/Barlow-Light.ttf"),
+                b.path("macos/fonts/Barlow-Regular.ttf"),
+                b.path("macos/fonts/Barlow-Medium.ttf"),
+                b.path("macos/fonts/Barlow-SemiBold.ttf"),
+                b.path("macos/fonts/Barlow-Bold.ttf"),
+                b.path("macos/fonts/BrunoAce-Regular.ttf"),
+                b.path("macos/fonts/IBMPlexSans.ttf"),
+                b.path("macos/fonts/Montserrat.ttf"),
+            },
+            // The body's in template.html.
+            .font_family = "Barlow, sans-serif",
+            .icon_css = b.path("assets/css/bootstrap-icons.css"),
+            .files = &.{"assets/ryven_logo.svg"},
+            .base_url = "http://localhost:5174",
+            .imports = &.{
+                .{ .name = "vaporize", .from = .{ .package = "vaporize" } },
+                .{ .name = "opaque-ui", .from = .{ .package = "opaque_ui" } },
+                .{ .name = "keystone", .from = .{ .package = "vapor" } },
+                .{ .name = "build_options", .from = .{ .module = mac_options.createModule() } },
+            },
+        });
+    } else {
+        const too_old = b.addFail("this version of vapor cannot build Mac apps; a newer one is needed");
+        b.step("macos", "Build the app as a Mac program").dependOn(&too_old.step);
+    }
 
     const wasm_target = b.standardTargetOptions(.{
         .default_target = .{ .cpu_arch = .wasm32, .os_tag = .wasi },

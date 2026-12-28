@@ -153,7 +153,8 @@ fn Reader(database: []const u8) void {
             .background(.palette(.text_color))
             .padding(.xy(14, 12))
             .whiteSpace(.pre)
-            .inlineStyle("overflow-x: auto; width: 100%;", .{})
+            .width(.percent(100))
+            .inlineStyle("overflow-x: auto;", .{})
             .end();
         Row()
             .wrap(.wrap)
@@ -172,7 +173,9 @@ fn Tag(label: []const u8, loud: bool) void {
         .padding(.xy(8, 3))
         .background(if (loud) .palette(.danger) else .transparent)
         .border(.thin(if (loud) .palette(.danger) else .palette(.border_color_light)))
-        .inlineStyle("text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap;", .{})
+        .textTransform(.uppercase)
+        .letterSpacing(0.66)
+        .whiteSpace(.nowrap)
         .end();
 }
 
@@ -196,7 +199,7 @@ fn Role(a: Answer, row: []const std.json.Value) void {
             .wrap(.wrap)
             .spacing(10)
             .children({
-            Text(name).fontFamily(mono).font(16, 400, .palette(.text_color)).inlineStyle("overflow-wrap: anywhere;", .{}).end();
+            Text(name).fontFamily(mono).font(16, 400, .palette(.text_color)).overflowWrap(.anywhere).end();
             if (flag(a, row, "is_current")) Tag("the dashboard", false);
             Tag(if (flag(a, row, "can_login")) "logs in" else "a group", false);
             if (flag(a, row, "superuser")) Tag("superuser", true);
@@ -221,7 +224,7 @@ fn Role(a: Answer, row: []const std.json.Value) void {
         });
         if (member_of.len > 0) Text(Vapor.fmtln("In {s}", .{member_of}))
             .font(13, 300, Theme.text_muted)
-            .inlineStyle("overflow-wrap: anywhere;", .{})
+            .overflowWrap(.anywhere)
             .end();
     });
 }
@@ -248,6 +251,6 @@ fn Action(comptime action: anytype, args: anytype, icon: Vapor.IconTokens, label
         .hover(.{ .background = .palette(.text_color), .text_color = .palette(.background) })
         .children({
         Icon(icon).font(13, 400, null).end();
-        Text(label).font(13, 300, null).inlineStyle("white-space: nowrap;", .{}).end();
+        Text(label).font(13, 300, null).whiteSpace(.nowrap).end();
     });
 }
