@@ -218,14 +218,12 @@ pub fn build(b: *std.Build) void {
         const mac_id = "run.kyber.ryven";
         const mac_origin = "http://localhost:5173";
         // The server inside Ryven.app (src/mac/Server.zig): the API alone.
-        // Once ryven's vapor has helpers (after 4.1.0), this needs no asking.
-        const has_helpers = @hasField(vapor_build.MacBundle, "helpers");
         var mac_bundle: vapor_build.MacBundle = .{
             .id = mac_id,
             .version = if (std.mem.eql(u8, ryven_version, "dev")) "0.0.0" else ryven_version,
             .icon = b.path("macos/icon.png"),
         };
-        if (has_helpers and optimize != .debug) {
+        if (optimize != .debug) {
             if (b.lazyDependency("ryven_backend", .{
                 .target = b.graph.host,
                 .optimize = .safe,

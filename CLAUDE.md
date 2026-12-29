@@ -50,11 +50,9 @@ database.
   (`src/mac/`). It asks for a database, keeps the URL in the keychain, and
   runs that server on a free port for as long as it is open
   (`STOP_WITH_STDIN`; log in `~/Library/Logs/Ryven/server.log`). When a
-  ryven answers on `backend_base_url` already, it uses that one. This needs
-  `.helpers` in vapor's `MacBundle`, which `v4.1.0` lacks: built with that,
-  the app has no server and needs one running, as `metal vapor run --mac`
-  always does.
-- Dependencies are pinned by URL and hash: vapor `v4.1.0`, vaporize
+  ryven answers on `backend_base_url` already, it uses that one. Under
+  `metal vapor run --mac` the app has no server and needs one running.
+- Dependencies are pinned by URL and hash: vapor `v4.2.0`, vaporize
   `2ea073f`, opaque-ui `3e7cf37` (from their `zig-0.17` branches). To develop
   against a sibling checkout, swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch https://github.com/senet-toolbox/opaque/archive/refs/tags/<tag>.tar.gz`
