@@ -105,6 +105,11 @@ pub export fn init() void {
 
     Vapor.lib.registerLayout("/", layout, .{}) catch unreachable;
     Vapor.lib.registerLayout("/auth", loginLayout, .{ .reset = true }) catch unreachable;
+    if (backend.MacServer != void) {
+        backend.MacServer.init();
+        @import("mac/ConnectPage.zig").init();
+        Vapor.lib.registerLayout("/connect", loginLayout, .{ .reset = true }) catch unreachable;
+    }
     // Global style variables
     Vapor.setGlobalStyleVariables(.{ // Adds 11kb
         .themes = &.{

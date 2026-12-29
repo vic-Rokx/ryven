@@ -43,9 +43,17 @@ database.
   `-Ddev` builds the wasm without LLVM; `metal vapor run` uses it, and
   rebuilds in about 0.2 s after an edit.
 - `metal vapor release --mac` makes `zig-out/macos/Ryven.app` (vapor's
-  `addMacApp` with `.bundle`; icon in `macos/icon.png`). It needs a ryven
-  server on http://localhost:8080. Never change its id, `run.kyber.ryven`:
-  macOS keeps the app's settings under it.
+  `addMacApp` with `.bundle`; icon in `macos/icon.png`). Never change its
+  id, `run.kyber.ryven`: macOS keeps the app's settings and its keychain
+  item under it.
+- Ryven.app has the backend in it, as `Contents/Helpers/ryven-server`
+  (`src/mac/`). It asks for a database, keeps the URL in the keychain, and
+  runs that server on a free port for as long as it is open
+  (`STOP_WITH_STDIN`; log in `~/Library/Logs/Ryven/server.log`). When a
+  ryven answers on `backend_base_url` already, it uses that one. This needs
+  `.helpers` in vapor's `MacBundle`, which `v4.1.0` lacks: built with that,
+  the app has no server and needs one running, as `metal vapor run --mac`
+  always does.
 - Dependencies are pinned by URL and hash: vapor `v4.1.0`, vaporize
   `2ea073f`, opaque-ui `3e7cf37` (from their `zig-0.17` branches). To develop
   against a sibling checkout, swap one for `.{ .path = "../x" }` for a while, and never commit that.

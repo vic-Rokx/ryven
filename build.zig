@@ -215,9 +215,34 @@ pub fn build(b: *std.Build) void {
     // `zig build macos` builds this same app as a Mac program, and
     // `metal vapor run --mac` runs it in a window.
     if (@hasDecl(vapor_build, "addMacApp")) {
+        const mac_id = "run.kyber.ryven";
+        const mac_origin = "http://localhost:5173";
+        // The server inside Ryven.app (src/mac/Server.zig): the API alone.
+        // Once ryven's vapor has helpers (after 4.1.0), this needs no asking.
+        const has_helpers = @hasField(vapor_build.MacBundle, "helpers");
+        var mac_bundle: vapor_build.MacBundle = .{
+            .id = mac_id,
+            .version = if (std.mem.eql(u8, ryven_version, "dev")) "0.0.0" else ryven_version,
+            .icon = b.path("macos/icon.png"),
+        };
+        if (has_helpers and optimize != .debug) {
+            if (b.lazyDependency("ryven_backend", .{
+                .target = b.graph.host,
+                .optimize = .safe,
+                .version = ryven_version,
+            })) |backend| mac_bundle.helpers = b.allocator.dupe(vapor_build.MacHelper, &.{
+                .{ .name = "ryven-server", .program = backend.artifact("ryven-backend").getEmittedBin() },
+            }) catch @panic("OOM");
+        }
         const mac_options = b.addOptions();
+        mac_options.addOption([]const u8, "mac_id", mac_id);
+        mac_options.addOption([]const u8, "mac_origin", mac_origin);
         mac_options.addOption([]const u8, "backend_base_url", backend_base_url);
         mac_options.addOption([]const u8, "google_client_id", google_client_id);
+        const mac_options_module = mac_options.createModule();
+        // src/mac/Keychain.zig
+        mac_options_module.linkFramework("Security", .{});
+        mac_options_module.linkFramework("CoreFoundation", .{});
         _ = vapor_build.addMacApp(b, .{
             .name = "ryven",
             .title = "Ryven",
@@ -228,11 +253,7 @@ pub fn build(b: *std.Build) void {
             .theme = b.path("src/Theme.zig"),
             .optimize = optimize,
             // `metal vapor release --mac` makes zig-out/macos/Ryven.app of these.
-            .bundle = .{
-                .id = "run.kyber.ryven",
-                .version = if (std.mem.eql(u8, ryven_version, "dev")) "0.0.0" else ryven_version,
-                .icon = b.path("macos/icon.png"),
-            },
+            .bundle = mac_bundle,
             // The site takes these from Google Fonts. They are not in assets/, which
             // `zig build ryven` puts into the site.
             .fonts = &.{
@@ -252,12 +273,12 @@ pub fn build(b: *std.Build) void {
             .font_family = "Barlow, sans-serif",
             .icon_css = b.path("assets/css/bootstrap-icons.css"),
             .files = &.{"assets/ryven_logo.svg"},
-            .base_url = "http://localhost:5174",
+            .base_url = mac_origin,
             .imports = &.{
                 .{ .name = "vaporize", .from = .{ .package = "vaporize" } },
                 .{ .name = "opaque-ui", .from = .{ .package = "opaque_ui" } },
                 .{ .name = "keystone", .from = .{ .package = "vapor" } },
-                .{ .name = "build_options", .from = .{ .module = mac_options.createModule() } },
+                .{ .name = "build_options", .from = .{ .module = mac_options_module } },
             },
         });
     } else {

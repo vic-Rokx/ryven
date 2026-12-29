@@ -481,10 +481,16 @@ fn closePickerOnEscape(evt: *Vapor.Event) void {
     if (std.mem.eql(u8, evt.key(), "Escape")) picking = false;
 }
 
+/// Whether this is Ryven.app, with a server of its own.
+fn ownServer() bool {
+    return backend.MacServer != void and backend.MacServer.phase != null;
+}
+
 fn useConnection(index: usize) void {
     const c = listed[index];
     picking = false;
     if (c.current or switching) return;
+    if (backend.MacServer != void and ownServer()) return backend.MacServer.use(c.name);
     switching = true;
     Vapor.fetch(backend.url("/connections/use"), .{
         .method = .POST,
@@ -548,6 +554,7 @@ fn Picker() void {
             .pos(.tr(.px(44), .px(0), .absolute))
             .zIndex(1000)
             // On a phone, within the screen.
+            .width(.px(340))
             .inlineStyle("width: min(340px, calc(100vw - 32px));", .{})
             .background(.palette(.background))
             .border(.thin(.palette(.text_color)))
@@ -569,19 +576,34 @@ fn Picker() void {
                     Stack()
                         .spacing(2)
                         .width(.grow)
+                        .layout(.top_left)
                         .inlineStyle("text-align: left;", .{})
                         .children({
                         Text(shortName(c)).font(14, 500, null).end();
                         Text(c.url)
                             .fontFamily("IBM Plex Mono,monospace")
                             .font(11, 300, Theme.text_muted)
+                            .maxWidth(.percent(100))
                             .ellipsis(.dot)
                             .end();
                     });
                     if (c.current) Icon(.check).font(16, 400, null).end();
                 });
             }
-            Text("Keep another with: ryven add NAME postgres://…")
+            if (backend.MacServer != void and ownServer()) {
+                Button(backend.MacServer.change, .{})
+                    .ariaLabel("Another database")
+                    .width(.percent(100))
+                    .padding(.xy(12, 10))
+                    .background(.transparent)
+                    .layout(.left_center)
+                    .pointer()
+                    .textColor(.palette(.text_color))
+                    .hover(.{ .background = .palette(.highlight_color) })
+                    .children({
+                    Text("Another database…").font(14, 500, null).end();
+                });
+            } else Text("Keep another with: ryven add NAME postgres://…")
                 .font(12, 300, Theme.text_muted)
                 .padding(.xy(12, 8))
                 .end();
@@ -642,7 +664,7 @@ pub fn renderHeader() void {
             .layout(.right_center)
             .spacing(12)
             .children({
-            if (listed.len > 1) Picker();
+            if (listed.len > 1 or (listed.len > 0 and ownServer())) Picker();
             Button(toggleTheme, .{})
                 .ariaLabel("Switch theme")
                 .background(.palette(.background))

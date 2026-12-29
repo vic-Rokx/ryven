@@ -134,6 +134,10 @@ pub fn main(init: std.process.Init) !void {
     });
     // On a thread with room for reverb's receive buffers; see `app.Config`.
     const loop = try std.Thread.spawn(.{ .stack_size = app.loop_stack_size }, listen, .{&server});
+    if (env.get("STOP_WITH_STDIN") != null) {
+        const watcher = try std.Thread.spawn(.{}, stopWithStdin, .{ io, &server });
+        watcher.detach();
+    }
     if (command.start.open) {
         if (app.serves_site) {
             cli.openBrowser(io, try std.fmt.allocPrint(arena, "http://localhost:{d}", .{settings.port}));
@@ -262,6 +266,20 @@ fn listen(server: *app.Server) void {
     server.listen() catch |err| {
         listen_error = err;
     };
+}
+
+/// Ryven.app starts its server with a pipe for stdin and holds the other end,
+/// which closes however the app ends.
+fn stopWithStdin(io: std.Io, server: *app.Server) void {
+    var buffer: [64]u8 = undefined;
+    while (true) {
+        const got = std.posix.read(std.posix.STDIN_FILENO, &buffer) catch break;
+        if (got == 0) break;
+    }
+    server.stop();
+    // A query can go on for as long as its timeout; nobody waits for it now.
+    io.sleep(.fromSeconds(3), .awake) catch {};
+    std.process.exit(0);
 }
 
 test {
