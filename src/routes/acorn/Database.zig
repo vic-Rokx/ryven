@@ -646,7 +646,6 @@ fn InsertComponent(select: *Select(Insert)) void {
                 .layout(.left_center)
                 .children({
                 Row()
-                    .inlineStyle("text-align: left;", .{})
                     .width(.px(320))
                     .hover(.{
                         .background = .palette(.tint),
@@ -664,9 +663,11 @@ fn InsertComponent(select: *Select(Insert)) void {
                         .width(.percent(100))
                         .children({
                         Text(item.value.title)
+                            .layout(.left_center)
                             .font(12, 300, null)
                             .end();
                         Text(item.value.description)
+                            .layout(.left_center)
                             .font(10, 400, null)
                             .end();
                     });

@@ -577,10 +577,10 @@ fn Picker() void {
                         .spacing(2)
                         .width(.grow)
                         .layout(.top_left)
-                        .inlineStyle("text-align: left;", .{})
                         .children({
-                        Text(shortName(c)).font(14, 500, null).end();
+                        Text(shortName(c)).layout(.left_center).font(14, 500, null).end();
                         Text(c.url)
+                            .layout(.left_center)
                             .fontFamily("IBM Plex Mono,monospace")
                             .font(11, 300, Theme.text_muted)
                             .maxWidth(.percent(100))
