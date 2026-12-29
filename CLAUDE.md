@@ -42,7 +42,11 @@ database.
 - Zig 0.17 (since 2026-12-28), vapor 3.x (migrated 2026-10-19, `03b71e1`).
   `-Ddev` builds the wasm without LLVM; `metal vapor run` uses it, and
   rebuilds in about 0.2 s after an edit.
-- Dependencies are pinned by URL and hash: vapor `v4.0.0`, vaporize
+- `metal vapor release --mac` makes `zig-out/macos/Ryven.app` (vapor's
+  `addMacApp` with `.bundle`; icon in `macos/icon.png`). It needs a ryven
+  server on http://localhost:8080. Never change its id, `run.kyber.ryven`:
+  macOS keeps the app's settings under it.
+- Dependencies are pinned by URL and hash: vapor `v4.1.0`, vaporize
   `2ea073f`, opaque-ui `3e7cf37` (from their `zig-0.17` branches). To develop
   against a sibling checkout, swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch https://github.com/senet-toolbox/opaque/archive/refs/tags/<tag>.tar.gz`

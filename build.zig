@@ -207,6 +207,8 @@ pub fn build(b: *std.Build) void {
     const google_client_id = b.option([]const u8, "google_client_id", "Google OAuth client id for sign-in; the backend's GOOGLE_CLIENT_ID must be the same client") orelse "403015953227-ed9i03idht6bvapcp8esnf0bgen24nl6.apps.googleusercontent.com";
     const optimize = b.standardOptimizeOption(.{});
 
+    const ryven_version = b.option([]const u8, "version", "The ryven binary's version, such as 0.7.0 (default: dev); the release sets it from its tag") orelse "dev";
+
     // ---------------------
     //  Mac app
     // ---------------------
@@ -218,10 +220,19 @@ pub fn build(b: *std.Build) void {
         mac_options.addOption([]const u8, "google_client_id", google_client_id);
         _ = vapor_build.addMacApp(b, .{
             .name = "ryven",
+            .title = "Ryven",
+            .width = 1280,
+            .height = 820,
             .root_source_file = b.path("src/main.zig"),
             .config = b.path("src/config.zig"),
             .theme = b.path("src/Theme.zig"),
             .optimize = optimize,
+            // `metal vapor release --mac` makes zig-out/macos/Ryven.app of these.
+            .bundle = .{
+                .id = "run.kyber.ryven",
+                .version = if (std.mem.eql(u8, ryven_version, "dev")) "0.0.0" else ryven_version,
+                .icon = b.path("macos/icon.png"),
+            },
             // The site takes these from Google Fonts. They are not in assets/, which
             // `zig build ryven` puts into the site.
             .fonts = &.{
@@ -298,7 +309,6 @@ pub fn build(b: *std.Build) void {
     const ryven_step = b.step("ryven", "Build zig-out/bin/ryven: the dashboard and its API in one binary");
     const ryven_target = b.option([]const u8, "ryven-target", "The target to build the ryven binary for, such as x86_64-linux-gnu (default: this machine)");
     const ryven_optimize = b.option(std.lang.Optimize, "ryven-optimize", "How to build the ryven binary's server (default: ReleaseSafe)") orelse .safe;
-    const ryven_version = b.option([]const u8, "version", "The ryven binary's version, such as 0.7.0 (default: dev); the release sets it from its tag") orelse "dev";
     const shipped = addApp(b, .{
         .target = wasm_target,
         .optimize = .small,
