@@ -52,8 +52,8 @@ database.
   (`STOP_WITH_STDIN`; log in `~/Library/Logs/Ryven/server.log`). When a
   ryven answers on `backend_base_url` already, it uses that one. Under
   `metal vapor run --mac` the app has no server and needs one running.
-- Dependencies are pinned by URL and hash: vapor `v4.2.0`, vaporize
-  `2ea073f`, opaque-ui `3e7cf37` (from their `zig-0.17` branches). To develop
+- Dependencies are pinned by URL and hash: vapor `v4.3.0`, vaporize
+  `2ea073f` (from its `zig-0.17` branch), opaque-ui `v0.1.29`. To develop
   against a sibling checkout, swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch https://github.com/senet-toolbox/opaque/archive/refs/tags/<tag>.tar.gz`
     and write the url and hash in by hand. `zig fetch --save` over an
