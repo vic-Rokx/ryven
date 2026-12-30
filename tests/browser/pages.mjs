@@ -354,6 +354,35 @@ try {
   await typeSql("SELECT generate_series(1, 90) a");
   await click("Submit ⌘ + Enter");
   await waitFor(reachable("Page 1 of"), "the end of the results cannot be scrolled to");
+  // The chart: a bar a row, under its label from the X column, which may be
+  // markup; numeric comes as text; and a row without a number has no bar.
+  await typeSql("SELECT '<i id=oops>' || n AS tagged, 'row ' || n AS named, CASE WHEN n <> 4 THEN (n * 1.5)::numeric END AS height FROM generate_series(1, 12) n ORDER BY n");
+  await click("Submit ⌘ + Enter");
+  await expectText(["row 9"]);
+  await click("Chart");
+  await expectText(["Choose a Y axis"]);
+  const pickColumn = async (axis, column) => {
+    await evaluate(`(() => {
+      const label = [...document.querySelectorAll("p")].find((p) => p.textContent === ${JSON.stringify(axis)});
+      label.parentElement.querySelector("button").click();
+    })()`);
+    await sleep(300);
+    const picked = await evaluate(`(() => { const o = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent.trim() === ${JSON.stringify(column)}); o?.click(); return !!o; })()`);
+    if (!picked) fail(`${axis} does not offer ${column}`);
+    await sleep(300);
+  };
+  const ticks = `[...document.querySelectorAll(".tick-label")].map((t) => t.textContent)`;
+  await pickColumn("Y Axis", "height");
+  await waitFor(`document.querySelectorAll(".series-bar").length === 11`, "the chart does not have a bar for each row with a number");
+  await pickColumn("X Axis", "named");
+  await waitFor(`${ticks}.includes("row 1") && ${ticks}.includes("row 11")`, "the chart's labels are not the X column's");
+  await pickColumn("X Axis", "tagged");
+  await waitFor(`${ticks}.includes("‹i id=oops›1") && !document.getElementById("oops")`, "a label with markup is not shown as text");
+  await waitFor(`(() => {
+    const plot = document.querySelector(".tick-label").ownerSVGElement.getBoundingClientRect();
+    return Math.max(...[...document.querySelectorAll(".tick-label")].map((t) => t.getBoundingClientRect().bottom)) <= innerHeight && plot.width > 200;
+  })()`, "the chart does not fit its panel");
+  await click("Results");
   for (const p of [...new Set(problems)]) fail(p);
 
   // The overview's charts draw the backend's samples, the first of which
@@ -775,6 +804,21 @@ try {
     groupStatus = (await sql("SELECT status FROM error_groups WHERE error_type = 'TypeError'")).rows[0][0];
   }
   if (groupStatus !== "resolved") fail(`resolving left the group ${groupStatus}`);
+  // Deleting it takes a second press, on the same report.
+  const typeErrors = async () => (await sql("SELECT count(*) FROM error_groups WHERE error_type = 'TypeError'")).rows[0][0];
+  const trash = `document.querySelector('[aria-label="Delete this error"]')`;
+  await waitFor(`!!${trash}`, "a report has no delete button");
+  await evaluate(`${trash}?.click()`);
+  await expectText(["Delete? Press again"]);
+  await click("RuntimeError in drafts.save");
+  await click("TypeError in exporter.download");
+  await waitFor(`!!${trash}`, "the first press outlives showing another report");
+  await evaluate(`${trash}?.click()`);
+  await sleep(500);
+  if ((await typeErrors()) !== 1) fail("one press deleted a report");
+  await click("Delete? Press again");
+  for (let i = 0; i < 20 && (await typeErrors()) !== 0; i++) await sleep(100);
+  if ((await typeErrors()) !== 0) fail("the second press did not delete the report");
   for (const p of [...new Set(problems)]) fail(p);
 
   // The rail's items are buttons the keyboard reaches, each named, with the
@@ -868,6 +912,15 @@ try {
     }
     await evaluate(`${backToEditor}.click()`);
     await waitFor(`${editorShown} && !${sidebar}`, "Back does not return to the editor");
+    // A long query scrolls in the editor, to where it is typed, and its text
+    // area with it.
+    await typeSql("SELECT " + "name, ".repeat(30) + "email FROM ryven_browser WHERE last_word");
+    await waitFor(`(() => {
+      const last = [...document.querySelectorAll("p")].filter((p) => p.textContent.includes("last_word")).pop()?.getBoundingClientRect();
+      const area = document.querySelector("textarea");
+      return last && last.right <= innerWidth && last.left >= 0 && area.scrollLeft === 0 && area.scrollWidth <= area.clientWidth + 1 && area.getBoundingClientRect().right >= last.right;
+    })()`, "on a phone, a long query is not scrolled to where it is typed");
+    await tooWide("the SQL editor with a long query");
     await evaluate(`${sidebarButton}.click()`);
     await waitFor(sidebar, "the sidebar did not open again");
     await click("Query #1");

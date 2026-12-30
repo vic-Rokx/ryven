@@ -4,6 +4,7 @@ const Vapor = @import("vapor");
 const Opaque = @import("opaque-ui");
 const DynamicRow = Opaque.DynamicRow;
 const Chart = Opaque.Chart;
+const Value = Opaque.Value;
 const Select = Opaque.Select;
 const Text = Vapor.Text;
 const Stack = Vapor.Stack;
@@ -11,7 +12,8 @@ const Row = Vapor.Row;
 
 // ── Constants ────────────────────────────────────────────────────────
 
-const AXIS_POINT_COUNT: usize = 100;
+/// More bars than this are thinner than a pixel, and slow to draw.
+const max_bars: usize = 500;
 
 // As the overview's bars: black in the light theme, orange in the dark, and
 // the other under the pointer.
@@ -26,29 +28,44 @@ const series_options = Chart.SeriesOptions{
     .hovered_color = hovered_color,
 };
 
-const empty_points: [AXIS_POINT_COUNT]Chart.Point = blk: {
-    var pts: [AXIS_POINT_COUNT]Chart.Point = undefined;
-    for (&pts, 0..) |*p, i| {
-        p.* = .{ .x = @floatFromInt(i + 1), .y = 0 };
-    }
-    break :blk pts;
-};
-
 // ── State ────────────────────────────────────────────────────────────
 
 var chart: Chart = undefined;
-var points_array: Vapor.Array(Chart.Point) = undefined;
 var select_x_axis: Select([]const u8) = undefined;
 var select_y_axis: Select([]const u8) = undefined;
 
+/// The names of the picked columns, kept here as the results' own go with the
+/// next query.
+var x_column: ColumnName = .{};
+var y_column: ColumnName = .{};
+
+/// The drawn points and their labels, until the next draw.
+var drawn: std.heap.ArenaAllocator = undefined;
+var labels: []const []const u8 = &.{};
+
 /// Shared reference to result rows (owned by ResultStore).
 var rows_ref: *Vapor.Array(DynamicRow) = undefined;
+
+const ColumnName = struct {
+    // Postgres cuts names at 63 bytes.
+    buf: [64]u8 = undefined,
+    len: usize = 0,
+
+    fn set(self: *ColumnName, name: []const u8) void {
+        self.len = if (name.len <= self.buf.len) name.len else 0;
+        @memcpy(self.buf[0..self.len], name[0..self.len]);
+    }
+
+    fn get(self: *const ColumnName) ?[]const u8 {
+        return if (self.len == 0) null else self.buf[0..self.len];
+    }
+};
 
 // ── Lifecycle ────────────────────────────────────────────────────────
 
 pub fn init(allocator: std.mem.Allocator, rows_ptr: *Vapor.Array(DynamicRow)) void {
     rows_ref = rows_ptr;
-    points_array = Vapor.Array(Chart.Point).init(allocator);
+    drawn = .init(allocator);
 
     select_x_axis = .fromItems(&.{});
     select_y_axis = .fromItems(&.{});
@@ -60,76 +77,134 @@ pub fn init(allocator: std.mem.Allocator, rows_ptr: *Vapor.Array(DynamicRow)) vo
         .height = 300,
         .width = @intFromFloat(browser_width * 0.8 * 0.8),
     });
-    chart.addSeries(.bar, "Results", empty_points[0..], series_options) catch unreachable;
-    chart.build() catch unreachable;
+    chart.xAxis(.{ .formatter = rowLabel, .show_axis_line = false, .color = .palette(.border_color_light) });
+    chart.yAxis(.{ .show_axis_line = false, .scale = .{ .domain = .auto_zero, .padding = 0 } });
+    chart.addSeries(.bar, "Results", &.{}, series_options) catch unreachable;
+    draw();
 }
 
 // ── Public API ───────────────────────────────────────────────────────
 
+/// New results are in: their columns can be picked, and those picked before
+/// stay so when the results have them too.
 pub fn resetColumns(column_items: []Select([]const u8).Item) void {
-    select_x_axis.resetColumns(column_items);
-    select_y_axis.resetColumns(column_items);
+    resetSelect(&select_x_axis, &x_column, column_items);
+    resetSelect(&select_y_axis, &y_column, column_items);
+    draw();
 }
 
-// ── Chart Point Distribution ─────────────────────────────────────────
-
-fn distributedX(row_index: usize, row_count: usize) f64 {
-    if (row_count == 1) return @as(f64, @floatFromInt(AXIS_POINT_COUNT)) / 2.0;
-    const span: f64 = @floatFromInt(AXIS_POINT_COUNT - 1);
-    const t: f64 = @as(f64, @floatFromInt(row_index)) / @as(f64, @floatFromInt(row_count - 1));
-    return 1.0 + t * span;
+fn resetSelect(select: *Select([]const u8), column: *ColumnName, column_items: []Select([]const u8).Item) void {
+    select.resetColumns(column_items);
+    // Its label went with the results before.
+    select._selected_item = null;
+    if (column.get()) |name| {
+        for (column_items) |item| {
+            if (std.mem.eql(u8, item.value, name)) return select.default(item);
+        }
+    }
+    column.set("");
 }
 
-fn extractNumericY(value: anytype) f64 {
-    return switch (value) {
-        .int => |v| @floatFromInt(v.?),
-        .float => |v| v.?,
-        else => 0,
+// ── The bars ─────────────────────────────────────────────────────────
+
+/// A bar per row, as high as its value in the Y column. A row without a number
+/// there leaves its place empty.
+fn draw() void {
+    _ = drawn.reset(.retain_capacity);
+    const arena = drawn.allocator();
+    labels = &.{};
+    var points = Vapor.Array(Chart.Point).init(arena);
+
+    const rows = rows_ref.items[0..@min(rows_ref.items.len, max_bars)];
+    if (y_column.get()) |y_name| {
+        const names = arena.alloc([]const u8, rows.len) catch return;
+        for (rows, names, 0..) |row, *name, i| {
+            name.* = labelOf(arena, row, i);
+            const y = numberOf(row.get(y_name) orelse continue) orelse continue;
+            points.append(.{ .x = @floatFromInt(i), .y = y }) catch return;
+        }
+        labels = names;
+    }
+
+    chart.config.empty_text = if (rows_ref.items.len == 0)
+        "Run a query to chart its rows"
+    else if (y_column.get() == null)
+        "Choose a Y axis"
+    else
+        "No numbers in this column";
+    chart.updateSeries(&.{.{ .data = points.items, .name = "Results" }});
+}
+
+/// The number in a cell. Postgres' numeric comes as text.
+fn numberOf(value: Value) ?f64 {
+    const number: f64 = switch (value) {
+        .int => |v| @floatFromInt(v orelse return null),
+        .float => |v| v orelse return null,
+        .string => |v| std.fmt.parseFloat(f64, v orelse return null) catch return null,
+        else => return null,
     };
+    return if (std.math.isFinite(number)) number else null;
 }
 
-fn buildDistributedPoints(column_name: []const u8) void {
-    points_array.clearRetainingCapacity();
+/// What the row has in the X column; without one, its number.
+fn labelOf(arena: std.mem.Allocator, row: DynamicRow, index: usize) []const u8 {
+    const value = row.get(x_column.get() orelse "") orelse
+        return std.fmt.allocPrint(arena, "{d}", .{index + 1}) catch "";
+    return shortLabel(arena, value.toString()) catch "";
+}
 
-    const rows = rows_ref.items;
-    if (rows.len == 0) {
-        points_array.appendSlice(empty_points[0..]) catch unreachable;
-        return;
+/// The label's first line, at most 16 letters of it. The chart puts it in its
+/// SVG as it is, so what would be markup there becomes a sign that looks alike.
+fn shortLabel(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var short = Vapor.Array(u8).init(arena);
+    const view = std.unicode.Utf8View.init(text) catch return "";
+    var letters = view.iterator();
+    var count: usize = 0;
+    while (letters.nextCodepointSlice()) |letter| : (count += 1) {
+        if (letter[0] == '\n') break;
+        if (count == 16) {
+            try short.appendSlice("…");
+            break;
+        }
+        try short.appendSlice(switch (letter[0]) {
+            '<' => "‹",
+            '>' => "›",
+            '&' => "＆",
+            else => letter,
+        });
     }
+    return short.items;
+}
 
-    var data_points: [AXIS_POINT_COUNT]Chart.Point = empty_points;
-
-    for (rows, 0..) |row, i| {
-        const value = row.get(column_name) orelse return;
-        const x = distributedX(i, rows.len);
-        const y = extractNumericY(value);
-        const slot = @min(
-            AXIS_POINT_COUNT - 1,
-            @as(usize, @intFromFloat(@round(x - 1.0))),
-        );
-        data_points[slot] = .{ .x = @floatFromInt(slot + 1), .y = y };
-    }
-
-    points_array.appendSlice(data_points[0..]) catch unreachable;
+/// The label under a bar and at the top of its tooltip. Nothing between bars.
+fn rowLabel(x: f64, _: []u8) []const u8 {
+    if (x < 0 or x != @trunc(x) or x >= @as(f64, @floatFromInt(labels.len))) return "";
+    return labels[@intFromFloat(x)];
 }
 
 // ── Select Callbacks ─────────────────────────────────────────────────
 
+// Picking the picked one again takes the choice back.
 fn onSelectY(_: *Select([]const u8), item: *Select([]const u8).Item) void {
-    buildDistributedPoints(item.value);
-    chart.updateSeries(&.{.{ .data = points_array.items, .name = "Results" }});
+    y_column.set(if (item.is_selected) item.value else "");
+    draw();
 }
 
 fn onSelectX(_: *Select([]const u8), item: *Select([]const u8).Item) void {
-    points_array.clearRetainingCapacity();
-    for (rows_ref.items) |row| {
-        const value = row.get(item.value) orelse return;
-        switch (value) {
-            .int => |v| points_array.append(.{ .x = 1, .y = @floatFromInt(v.?) }) catch unreachable,
-            .float => |v| points_array.append(.{ .x = 1, .y = v.? }) catch unreachable,
-            else => continue,
-        }
-    }
+    x_column.set(if (item.is_selected) item.value else "");
+    draw();
+}
+
+/// The chart is as high as its panel, though never too low to read.
+fn fitHeight(panel: Vapor.Kit.ResizeEntry) void {
+    if (panel.content_height < 1) return;
+    const height: u32 = @intFromFloat(@max(160, panel.content_height));
+    if (height == chart.config.height) return;
+    chart.config.height = height;
+    const margin = chart.config.margin;
+    chart.bounds.height = @floatFromInt(height - margin.top - margin.bottom);
+    draw();
+    Vapor.cycle();
 }
 
 // ── Render ───────────────────────────────────────────────────────────
@@ -142,12 +217,14 @@ pub fn render() void {
         Row()
             .width(.percent(80))
             .height(.grow)
-            // The chart keeps its size; the rest of it is scrolled to.
-            .scroll(.{ .x = .scroll, .y = .scroll })
+            // The chart fills this; what a low window leaves no room for is
+            // scrolled to.
+            .scroll(.scrollY())
+            .onResize(fitHeight, .{})
             .border(.thin(.palette(.border_color_light)))
             .children({
             Row()
-                .width(.px(@floatFromInt(chart.config.width)))
+                .width(.percent(100))
                 .height(.grow)
                 .children({
                 chart.render();
@@ -182,6 +259,11 @@ pub fn render() void {
                     .end();
                 select_y_axis.render();
             });
+            if (rows_ref.items.len > max_bars) {
+                Vapor.TextFmt("The first {d} of {d} rows", .{ max_bars, rows_ref.items.len })
+                    .font(12, 300, .palette(.text_color))
+                    .end();
+            }
         });
     });
 }

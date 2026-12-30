@@ -45,6 +45,7 @@ editor_container: Vapor.Element = .{},
 text_area: Vapor.Element = .{},
 new_cursor_pos: usize = 0,
 binded_highlighter: Vapor.Element = .{},
+code: Vapor.Element = .{},
 copied: bool = false,
 last_time: i64 = 0,
 size: f32 = 128 + 256,
@@ -228,9 +229,19 @@ fn getCursorScreenPosition(self: *SQLEditor, cursor_pos: usize) struct { x: f32,
 }
 
 fn updateAutocomplete(self: *SQLEditor) void {
+    self.showCaret();
     const cursor_pos = self.text_area.cursorPosition();
     const pos = self.getCursorScreenPosition(cursor_pos);
-    self.autocomplete.show(self.text, cursor_pos, pos.x, pos.y);
+    var x = pos.x;
+    if (self.editor_container.getBoundingClientRect()) |view| if (self.code.getBoundingClientRect()) |code| {
+        // In view, also at the end of a long line.
+        const left = view.left - code.left;
+        x = @max(left, @min(x, left + view.width - SQLAutoComplete.dropdown_width - 8));
+    };
+    self.autocomplete.show(self.text, cursor_pos, x, pos.y);
+    // The page was drawn before this; without another render the list would
+    // show with the next key.
+    Vapor.cycle();
 }
 
 fn acceptSuggestion(self: *SQLEditor) void {
@@ -743,6 +754,49 @@ fn updateCursorPosition(self: *SQLEditor) void {
         const new_scroll = @max(0, cursor_top - padding);
         self.text_area.scrollToTop(new_scroll);
     }
+    self.showCaret();
+}
+
+/// Scrolls sideways to the caret. The browser does so for a typed letter, but
+/// not for what is pasted or put in by the editor.
+fn showCaret(self: *SQLEditor) void {
+    const view = self.editor_container.getBoundingClientRect() orelse return;
+    const code = self.code.getBoundingClientRect() orelse return;
+    if (code.width <= view.width + 1) return;
+
+    // The code is as wide as its longest line, and what is beside that: the
+    // padding, and before it the line numbers.
+    const before: f32 = 60;
+    const after: f32 = 24;
+    const letter = (code.width - before - after) / @as(f32, @floatFromInt(@max(1, longestLine(self.text))));
+    const cursor_pos = @min(self.text_area.cursorPosition(), self.text.len);
+    const line_start = if (std.mem.lastIndexOfScalar(u8, self.text[0..cursor_pos], '\n')) |at| at + 1 else 0;
+    const caret = before + letter * @as(f32, @floatFromInt(longestLine(self.text[line_start..cursor_pos])));
+
+    const left = view.left - code.left;
+    const margin = letter * 3;
+    if (caret + margin > left + view.width) {
+        self.editor_container.scrollLeft(@intFromFloat(caret + margin - view.width));
+    } else if (caret - before < left) {
+        self.editor_container.scrollLeft(@intFromFloat(@max(0, caret - before - margin)));
+    }
+}
+
+/// The columns of the longest line.
+fn longestLine(text: []const u8) usize {
+    var longest: usize = 0;
+    var column: usize = 0;
+    for (text) |c| {
+        switch (c) {
+            '\n' => column = 0,
+            '\t' => column += 8 - column % 8,
+            // The rest of a letter of more bytes.
+            0x80...0xBF => {},
+            else => column += 1,
+        }
+        longest = @max(longest, column);
+    }
+    return longest;
 }
 
 fn replaceText(self: *SQLEditor, start: usize, end: usize, replacement: []const u8) void {
@@ -792,6 +846,11 @@ fn renderErrorGutter(self: *SQLEditor) void {
 fn onMount(self: *SQLEditor) void {
     const sh = self.text_area.scrollHeight();
     self.text_area.mutateAttribute(.{ .height = .{ .value = sh, .unit = .px } });
+}
+
+/// As the highlighter's, so the caret stands in the letters it is drawn over.
+fn fontSize() u8 {
+    return if (Vapor.isMobile()) 16 else 15;
 }
 
 pub fn render(self: *SQLEditor) void {
@@ -849,58 +908,67 @@ pub fn render(self: *SQLEditor) void {
                 .layout(.center)
                 .spacing(16)
                 .background(.hex("#282828"))
-                .scroll(.scrollY())
+                .scroll(.scroll())
                 .children({
-                // Layer 1: Syntax highlighted background (includes line numbers)
+                // The code, as wide as its longest line, which the editor
+                // scrolls to. The text area over it is as wide: a narrower one
+                // would scroll by itself, away from the coloured text.
                 Row()
-                    .ref(&self.binded_highlighter)
-                    .width(.percent(100))
-                    .padding(.horizontal(12))
-                    .pos(.tl(.percent(0), .percent(0), .absolute)).children({
-                    self.highlighter.render() catch unreachable;
-                });
-                // Layer 2: Error gutter markers
-                Row()
-                    .width(.px(self.line_number_width))
-                    .pos(.tl(.percent(0), .px(12), .absolute))
+                    .ref(&self.code)
+                    .minWidth(.percent(100))
+                    .pos(.tl(.percent(0), .percent(0), .absolute))
                     .children({
-                    self.renderErrorGutter();
-                });
-                // Layer 3: Transparent textarea overlay
-                Row()
-                    .background(.transparent)
-                    .width(.percent(100))
-                    .padding(.horizontal(12))
-                    .pos(.tl(.percent(0), .percent(0), .absolute)).children({
-                    TextArea()
-                        .onMount(onMount, .{self})
-                        .ref(&self.text_area)
-                        .ariaLabel("SQL")
-                        // Code, not prose: no spelling marks, capitals or
-                        // corrections from the browser or the keyboard.
-                        .attribute("spellcheck", "false")
-                        .attribute("autocapitalize", "off")
-                        .attribute("autocomplete", "off")
-                        .attribute("autocorrect", "off")
-                        .background(.transparent)
-                        .val(&self.text)
+                    // Layer 1: Syntax highlighted background (includes line numbers)
+                    Row()
+                        .ref(&self.binded_highlighter)
                         .width(.percent(100))
-                        .scroll(.none())
-                        .outline(.none, null)
-                        .border(.thin(.transparent))
-                        .resize(.none)
-                        .textDecoration(.none)
-                        .whiteSpace(.pre)
-                        .padding(.{ .top = 11, .left = 47 })
-                        .fontFamily("DM Mono, monospace")
-                        .caret(.{ .type = .line, .color = .hex("#00AAFF") })
-                        .fontSize(15)
-                        .fontWeight(400)
-                        .textColor(.transparent)
-                        .onEvent(.input, onChange, .{self})
-                        .onEvent(.keydown, onKeyDown, .{self})
-                        .onEvent(.keyup, onKeyUp, .{self})
-                        .end();
+                        .padding(.horizontal(12))
+                        .children({
+                        self.highlighter.render() catch unreachable;
+                    });
+                    // Layer 2: Error gutter markers
+                    Row()
+                        .width(.px(self.line_number_width))
+                        .pos(.tl(.percent(0), .px(12), .absolute))
+                        .children({
+                        self.renderErrorGutter();
+                    });
+                    // Layer 3: Transparent textarea overlay
+                    Row()
+                        .background(.transparent)
+                        .width(.percent(100))
+                        .padding(.horizontal(12))
+                        .pos(.tl(.percent(0), .percent(0), .absolute)).children({
+                        TextArea()
+                            .onMount(onMount, .{self})
+                            .ref(&self.text_area)
+                            .ariaLabel("SQL")
+                            // Code, not prose: no spelling marks, capitals or
+                            // corrections from the browser or the keyboard.
+                            .attribute("spellcheck", "false")
+                            .attribute("autocapitalize", "off")
+                            .attribute("autocomplete", "off")
+                            .attribute("autocorrect", "off")
+                            .background(.transparent)
+                            .val(&self.text)
+                            .width(.percent(100))
+                            .scroll(.none())
+                            .outline(.none, null)
+                            .border(.thin(.transparent))
+                            .resize(.none)
+                            .textDecoration(.none)
+                            .whiteSpace(.pre)
+                            .padding(.{ .top = 11, .left = 47 })
+                            .fontFamily("DM Mono, monospace")
+                            .caret(.{ .type = .line, .color = .hex("#00AAFF") })
+                            .fontSize(fontSize())
+                            .fontWeight(400)
+                            .textColor(.transparent)
+                            .onEvent(.input, onChange, .{self})
+                            .onEvent(.keydown, onKeyDown, .{self})
+                            .onEvent(.keyup, onKeyUp, .{self})
+                            .end();
+                    });
                 });
                 // Layer 4: Autocomplete dropdown
                 self.autocomplete.render();

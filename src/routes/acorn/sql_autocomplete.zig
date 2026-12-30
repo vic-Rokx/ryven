@@ -713,10 +713,11 @@ pub const SQLAutoComplete = struct {
     // ========================================================================
     // Rendering
     // ========================================================================
+    pub const dropdown_width: f32 = 280;
+
     pub fn render(self: *Self) void {
         if (!self.visible or self.filtered.items.len == 0) return;
 
-        const dropdown_width: f32 = 280;
         const item_height: f32 = 32;
         const max_height: f32 = item_height * @as(f32, @floatFromInt(@min(self.filtered.items.len, 8)));
         const padding: f32 = 4;

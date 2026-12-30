@@ -11,6 +11,7 @@ const Field = Opaque.Field;
 const Tabs = Opaque.Tabs;
 
 const ErrorStore = @import("ErrorStore.zig");
+const ErrorDetailPanel = @import("ErrorDetailPanel.zig");
 const Theme = @import("../acorn/Overview.zig").Theme;
 
 // ── State ────────────────────────────────────────────────────────────
@@ -118,6 +119,7 @@ pub fn SeverityBadge(severity: ErrorStore.Severity) Vapor.Builder(.pure) {
 // ── Error Row ───────────────────────────────────────────────────────
 
 fn selectError(err: *ErrorStore.ErrorEvent) void {
+    ErrorDetailPanel.stopConfirming();
     ErrorStore.selectError(err);
     ErrorStore.phone_detail = true;
 }

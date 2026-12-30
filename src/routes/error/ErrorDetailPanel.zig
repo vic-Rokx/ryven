@@ -45,7 +45,24 @@ fn onIgnore(err: *ErrorStore.ErrorEvent) void {
     ErrorStore.ignoreError(err);
 }
 
+/// The report whose delete button was pressed once.
+var confirming: []const u8 = "";
+
+fn isConfirming(err: *const ErrorStore.ErrorEvent) bool {
+    return confirming.len > 0 and std.mem.eql(u8, confirming, err.id);
+}
+
+/// Picking a report, this one too, takes the first press back.
+pub fn stopConfirming() void {
+    confirming = "";
+}
+
 fn onDelete(err: *ErrorStore.ErrorEvent) void {
+    if (!isConfirming(err)) {
+        confirming = Vapor.persist.dupe(err.id);
+        return;
+    }
+    confirming = "";
     ErrorStore.deleteError(err);
 }
 
@@ -1401,7 +1418,12 @@ pub fn render() void {
                             .end();
                     });
                     Vapor.Button(onDelete, .{err})
-                        .size(.squarePx(36))
+                        .ariaLabel(if (isConfirming(err)) "Delete? Press again" else "Delete this error")
+                        .height(.px(36))
+                        .width(if (isConfirming(err)) .auto else .px(36))
+                        .padding(if (isConfirming(err)) .xy(8, 4) else .all(0))
+                        .layout(.center)
+                        .spacing(6)
                         .pointer()
                         .border(.thin(.palette(.danger)))
                         .textColor(.palette(.danger))
@@ -1410,6 +1432,12 @@ pub fn render() void {
                         Icon(.trash)
                             .fontSize(14)
                             .end();
+                        if (isConfirming(err)) {
+                            Text("Delete? Press again")
+                                .font(12, 300, null)
+                                .whiteSpace(.nowrap)
+                                .end();
+                        }
                     });
                 });
             });
