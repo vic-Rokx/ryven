@@ -151,6 +151,7 @@ pub fn render() void {
             Stack()
                 .width(.percent(100))
                 .height(.grow)
+                .scroll(.scrollY())
                 .padding(.vertical(16))
                 .children({
                 if (err_response) |err| {

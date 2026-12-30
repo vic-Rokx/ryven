@@ -336,6 +336,24 @@ try {
   await expectText(["Delete on ryven_browser", "Execution Time"]);
   const kept = await sql("SELECT count(*) FROM ryven_browser");
   if (kept.rows[0][0] !== 2) fail(`explaining the DELETE deleted rows: ${JSON.stringify(kept)}`);
+  // What does not fit in the panels is scrolled to, not drawn below them.
+  const reachable = (text) => `(() => {
+    const last = [...document.querySelectorAll("p")].filter((p) => p.textContent.includes(${JSON.stringify(text)})).pop();
+    let box = last?.parentElement;
+    while (box && !(/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) box = box.parentElement;
+    if (!box) return false;
+    box.scrollTop = box.scrollHeight;
+    const at = last.getBoundingClientRect(), panel = box.getBoundingClientRect();
+    return at.bottom <= panel.bottom + 1 && at.top >= panel.top && panel.bottom <= innerHeight;
+  })()`;
+  await typeSql("SELECT generate_series(1, 90) a ORDER BY a");
+  await click("Explain + Analyze");
+  await expectText(["Sort Key"]);
+  await waitFor(reachable("Execution Time"), "the end of a plan cannot be scrolled to");
+  await click("Results");
+  await typeSql("SELECT generate_series(1, 90) a");
+  await click("Submit ⌘ + Enter");
+  await waitFor(reachable("Page 1 of"), "the end of the results cannot be scrolled to");
   for (const p of [...new Set(problems)]) fail(p);
 
   // The overview's charts draw the backend's samples, the first of which

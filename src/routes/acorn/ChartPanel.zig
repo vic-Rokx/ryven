@@ -142,6 +142,8 @@ pub fn render() void {
         Row()
             .width(.percent(80))
             .height(.grow)
+            // The chart keeps its size; the rest of it is scrolled to.
+            .scroll(.{ .x = .scroll, .y = .scroll })
             .border(.thin(.palette(.border_color_light)))
             .children({
             Row()

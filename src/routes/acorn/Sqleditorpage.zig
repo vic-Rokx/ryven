@@ -229,11 +229,14 @@ fn render() void {
 }
 
 fn renderResultsTab() void {
+    const has_rows = if (ResultStore.current_req) |req| req.state() == .ok else false;
     Box()
         .width(.percent(100))
         .height(.expand)
         .border(.thin(.palette(.border_color_light)))
-        .layout(.center)
+        // Rows from the top, and more of them than fit are scrolled to.
+        .layout(if (has_rows) .top_left else .center)
+        .scroll(.scrollY())
         .children({
         if (ResultStore.current_req) |req| {
             switch (req.state()) {
