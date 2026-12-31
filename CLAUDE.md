@@ -45,7 +45,10 @@ database.
 - `metal vapor release --mac` makes `zig-out/macos/Ryven.app` (vapor's
   `addMacApp` with `.bundle`; icon in `macos/icon.png`). Never change its
   id, `run.kyber.ryven`: macOS keeps the app's settings and its keychain
-  item under it.
+  item under it. With a vapor that has `-Dmac-sign` (after 4.3.3) metal also
+  signs it, has Apple approve it with the login that `metal.zon` names, and
+  makes `Ryven-<version>.zip` to share. The version is the one in
+  `build.zig.zon`: set it to the next release's tag.
 - Ryven.app has the backend in it, as `Contents/Helpers/ryven-server`
   (`src/mac/`). It asks for a database, keeps the URL in the keychain, and
   runs that server on a free port for as long as it is open

@@ -1,0 +1,5 @@
+.{
+    // `metal vapor release --mac` signs Ryven.app and has Apple approve it. The
+    // login is in the keychain; see "Releasing one" in metal's readme.
+    .mac = .{ .notary_profile = "ryven" },
+}

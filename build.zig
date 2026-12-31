@@ -217,17 +217,19 @@ pub fn build(b: *std.Build) void {
     if (@hasDecl(vapor_build, "addMacApp")) {
         const mac_id = "run.kyber.ryven";
         const mac_origin = "http://localhost:5173";
+        // Ryven.app has the version in build.zig.zon, unless -Dversion says another.
+        const mac_version = if (std.mem.eql(u8, ryven_version, "dev")) @import("build.zig.zon").version else ryven_version;
         // The server inside Ryven.app (src/mac/Server.zig): the API alone.
         var mac_bundle: vapor_build.MacBundle = .{
             .id = mac_id,
-            .version = if (std.mem.eql(u8, ryven_version, "dev")) "0.0.0" else ryven_version,
+            .version = mac_version,
             .icon = b.path("macos/icon.png"),
         };
         if (optimize != .debug) {
             if (b.lazyDependency("ryven_backend", .{
                 .target = b.graph.host,
                 .optimize = .safe,
-                .version = ryven_version,
+                .version = mac_version,
             })) |backend| mac_bundle.helpers = b.allocator.dupe(vapor_build.MacHelper, &.{
                 .{ .name = "ryven-server", .program = backend.artifact("ryven-backend").getEmittedBin() },
             }) catch @panic("OOM");

@@ -1,6 +1,7 @@
 .{
     .name = .vapor,
-    .version = "0.0.0",
+    // Ryven.app's: the next release's, the same as its tag.
+    .version = "0.9.0",
     .fingerprint = 0x3bb57d3cbbb608a8, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.0",
     .dependencies = .{

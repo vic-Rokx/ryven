@@ -5,3 +5,5 @@ zig-pkg/
 .DS_Store
 # zig build ryven
 /zig-out/bin/ryven
+# zig build macos
+/zig-out/macos/
