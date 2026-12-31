@@ -45,8 +45,7 @@ database.
 - `metal vapor release --mac` makes `zig-out/macos/Ryven.app` (vapor's
   `addMacApp` with `.bundle`; icon in `macos/icon.png`). Never change its
   id, `run.kyber.ryven`: macOS keeps the app's settings and its keychain
-  item under it. With a vapor that has `-Dmac-sign` (after 4.3.3) metal also
-  signs it, has Apple approve it with the login that `metal.zon` names, and
+  item under it. metal also signs it, has Apple approve it with the login that `metal.zon` names, and
   makes `Ryven-<version>.zip` to share. The version is the one in
   `build.zig.zon`: set it to the next release's tag.
 - Ryven.app has the backend in it, as `Contents/Helpers/ryven-server`
@@ -55,7 +54,7 @@ database.
   (`STOP_WITH_STDIN`; log in `~/Library/Logs/Ryven/server.log`). When a
   ryven answers on `backend_base_url` already, it uses that one. Under
   `metal vapor run --mac` the app has no server and needs one running.
-- Dependencies are pinned by URL and hash: vapor `v4.3.3`, vaporize
+- Dependencies are pinned by URL and hash: vapor `v4.4.0`, vaporize
   `2ea073f` (from its `zig-0.17` branch), opaque-ui `v0.1.30`. To develop
   against a sibling checkout, swap one for `.{ .path = "../x" }` for a while, and never commit that.
   - To re-pin, run `zig fetch "git+https://github.com/senet-toolbox/opaque?ref=<tag>#<full commit>"`

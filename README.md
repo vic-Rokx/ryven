@@ -75,6 +75,12 @@ overview's charts show the last hour, day or week, and are kept on disk
 shows only its own sessions), and whether `pg_stat_statements` is loaded
 and installed (else Queries stays empty), and says what to run for each.
 
+**Or as a Mac app**, in a window of its own with its server inside: get
+`Ryven-<version>.zip` from the
+[releases](https://github.com/vic-Rokx/ryven/releases), unzip it and drag it to
+Applications. It asks for your database's URL and keeps it in the keychain. For
+Macs with an Apple chip, on macOS 14.2.1 or later.
+
 **Or download** a binary for Linux or macOS from the
 [releases](https://github.com/vic-Rokx/ryven/releases), and unpack it:
 
