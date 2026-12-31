@@ -807,12 +807,20 @@ try {
   // Deleting it takes a second press, on the same report.
   const typeErrors = async () => (await sql("SELECT count(*) FROM error_groups WHERE error_type = 'TypeError'")).rows[0][0];
   const trash = `document.querySelector('[aria-label="Delete this error"]')`;
-  await waitFor(`!!${trash}`, "a report has no delete button");
+  // The button's own report is the one drawn beside it: a press right after
+  // picking another can still land on the last one's.
+  const trashOf = (title) => `(() => {
+    let box = ${trash};
+    while (box && !/(TypeError|RuntimeError) in /.test(box.textContent)) box = box.parentElement;
+    return !!box?.textContent.includes(${JSON.stringify(title)});
+  })()`;
+  await waitFor(trashOf("TypeError in exporter.download"), "a report has no delete button");
   await evaluate(`${trash}?.click()`);
   await expectText(["Delete? Press again"]);
   await click("RuntimeError in drafts.save");
+  await waitFor(trashOf("RuntimeError in drafts.save"), "the first press on one report counts for another");
   await click("TypeError in exporter.download");
-  await waitFor(`!!${trash}`, "the first press outlives showing another report");
+  await waitFor(trashOf("TypeError in exporter.download"), "the first press outlives showing another report");
   await evaluate(`${trash}?.click()`);
   await sleep(500);
   if ((await typeErrors()) !== 1) fail("one press deleted a report");
