@@ -377,7 +377,7 @@ try {
   await pickColumn("X Axis", "named");
   await waitFor(`${ticks}.includes("row 1") && ${ticks}.includes("row 11")`, "the chart's labels are not the X column's");
   await pickColumn("X Axis", "tagged");
-  await waitFor(`${ticks}.includes("‹i id=oops›1") && !document.getElementById("oops")`, "a label with markup is not shown as text");
+  await waitFor(`${ticks}.includes("<i id=oops>1") && !document.getElementById("oops")`, "a label with markup is not shown as text");
   await waitFor(`(() => {
     const plot = document.querySelector(".tick-label").ownerSVGElement.getBoundingClientRect();
     return Math.max(...[...document.querySelectorAll(".tick-label")].map((t) => t.getBoundingClientRect().bottom)) <= innerHeight && plot.width > 200;

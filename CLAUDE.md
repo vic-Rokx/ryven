@@ -53,11 +53,13 @@ database.
   ryven answers on `backend_base_url` already, it uses that one. Under
   `metal vapor run --mac` the app has no server and needs one running.
 - Dependencies are pinned by URL and hash: vapor `v4.3.3`, vaporize
-  `2ea073f` (from its `zig-0.17` branch), opaque-ui `v0.1.29`. To develop
+  `2ea073f` (from its `zig-0.17` branch), opaque-ui `v0.1.30`. To develop
   against a sibling checkout, swap one for `.{ .path = "../x" }` for a while, and never commit that.
-  - To re-pin, run `zig fetch https://github.com/senet-toolbox/opaque/archive/refs/tags/<tag>.tar.gz`
+  - To re-pin, run `zig fetch "git+https://github.com/senet-toolbox/opaque?ref=<tag>#<full commit>"`
     and write the url and hash in by hand. `zig fetch --save` over an
-    existing `.path` dep writes the URL into `.path`.
+    existing `.path` dep writes the URL into `.path`. Not the tag's
+    `.tar.gz`: Zig 0.17 caches that with its top folder, and builds then
+    stop with "hash mismatch … N-V-".
   - opaque-ui before `27703c8` panics on every page with a `DynamicTable`
     (`/tables`, `/database`, `/profiles`): `allocBindedCols` left the
     elements undefined.

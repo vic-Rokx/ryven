@@ -153,8 +153,7 @@ fn labelOf(arena: std.mem.Allocator, row: DynamicRow, index: usize) []const u8 {
     return shortLabel(arena, value.toString()) catch "";
 }
 
-/// The label's first line, at most 16 letters of it. The chart puts it in its
-/// SVG as it is, so what would be markup there becomes a sign that looks alike.
+/// The label's first line, at most 16 letters of it.
 fn shortLabel(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
     var short = Vapor.Array(u8).init(arena);
     const view = std.unicode.Utf8View.init(text) catch return "";
@@ -166,12 +165,7 @@ fn shortLabel(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
             try short.appendSlice("…");
             break;
         }
-        try short.appendSlice(switch (letter[0]) {
-            '<' => "‹",
-            '>' => "›",
-            '&' => "＆",
-            else => letter,
-        });
+        try short.appendSlice(letter);
     }
     return short.items;
 }
