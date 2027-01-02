@@ -251,39 +251,31 @@ fn renderResultsTab() void {
                         .end();
                 },
                 .err => {
-                    if (ResultStore.err_response) |err| {
-                        Stack()
-                            .spacing(8)
-                            .width(.percent(30))
-                            .responsive(.mobile, .{ .size = .w(.percent(90)) })
-                            .border(.thin(.palette(.text_color)))
-                            .padding(.all(8))
-                            .children({
-                            Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
-                                .font(16, 300, .palette(.text_color))
-                                .end();
-                            Text(err.message)
-                                .font(14, 300, .palette(.text_color))
-                                .end();
-                        });
-                    } else {
-                        Stack()
-                            .spacing(8)
-                            .width(.percent(30))
-                            .responsive(.mobile, .{ .size = .w(.percent(90)) })
-                            .border(.thin(.palette(.text_color)))
-                            .padding(.all(8))
-                            .children({
-                            Text("Unknown Error")
-                                .font(16, 300, .palette(.text_color))
-                                .end();
-                        });
-                    }
+                    if (ResultStore.err_response) |err| Message(err.code, err.severity, err.message);
                 },
                 .ok => {
                     ResultStore.renderTable();
                 },
             }
-        }
+        } else if (ResultStore.notice.len > 0) Message("", "", ResultStore.notice);
+    });
+}
+
+/// What there is to say in place of rows; `code` is empty when it is not
+/// Postgres's.
+fn Message(code: []const u8, severity: []const u8, message: []const u8) void {
+    Stack()
+        .spacing(8)
+        .width(.percent(30))
+        .responsive(.mobile, .{ .size = .w(.percent(90)) })
+        .border(.thin(.palette(.text_color)))
+        .padding(.all(8))
+        .children({
+        if (code.len > 0) Vapor.TextFmt("{s} {s}", .{ code, severity })
+            .font(16, 300, .palette(.text_color))
+            .end();
+        Text(message)
+            .font(14, 300, .palette(.text_color))
+            .end();
     });
 }

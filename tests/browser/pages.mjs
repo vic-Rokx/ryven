@@ -326,6 +326,9 @@ try {
   // Code, not prose: no spelling marks or corrections.
   const editor = await evaluate(`(() => { const t = document.querySelector("textarea"); return [t.getAttribute("aria-label"), t.spellcheck, t.getAttribute("autocapitalize"), t.getAttribute("autocorrect")].join(" "); })()`);
   if (editor !== "SQL false off off") fail(`the SQL editor's attributes: ${editor}`);
+  // With nothing typed, nothing is sent, and the page says what to do.
+  await click("Submit ⌘ + Enter");
+  await expectText(["Type a query first."]);
   await typeSql("SELECT label, seen_at, id * 10 AS tenfold FROM ryven_browser ORDER BY id");
   await click("Submit ⌘ + Enter");
   // `infinity` is not Unix seconds, so it shows as text.

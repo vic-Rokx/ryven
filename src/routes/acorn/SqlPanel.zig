@@ -11,7 +11,7 @@ const Stack = Vapor.Stack;
 const Box = Vapor.Box;
 const SQLEditor = @import("Sqleditorpage.zig");
 const Button = Opaque.Button;
-const HistoryPanel = @import("HistoryPanel.zig");
+const ResultStore = @import("ResultStore.zig");
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -51,18 +51,7 @@ var rows_ref: *Vapor.Array(DynamicRow) = undefined;
 // ── Lifecycle ────────────────────────────────────────────────────────
 pub var requesting: bool = false;
 
-pub const ErrResponse = struct {
-    code: []const u8,
-    severity: []const u8,
-    message: []const u8,
-    position: ?[]const u8 = null,
-    table: ?[]const u8 = null,
-    schema: ?[]const u8 = null,
-    constraint: ?[]const u8 = null,
-    detail: ?[]const u8 = null,
-};
-
-pub var err_response: ?ErrResponse = null;
+pub var err_response: ?ResultStore.ErrResponse = null;
 
 // ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -80,6 +69,10 @@ const ExplainResponse = struct {
 
 const Json = Vapor.Kit.Json;
 pub fn submitSql() void {
+    if (ResultStore.nothingTyped()) {
+        err_response = .{ .code = "", .severity = "", .message = ResultStore.nothing_typed };
+        return;
+    }
     err_response = null;
     requesting = true;
     // The backend adds EXPLAIN (ANALYZE) and rolls the statement back.
@@ -106,10 +99,7 @@ fn handleSuccess(resp: Vapor.Fetch.Response) void {
 }
 
 fn handleError(resp: Vapor.Fetch.ErrorResponse) void {
-    err_response = Json.parse(ErrResponse, resp.body, .view) catch |err| {
-        std.log.err("Failed to parse error response: {any}", .{err});
-        return;
-    };
+    err_response = ResultStore.errorOf(resp);
 }
 
 // ── Render ───────────────────────────────────────────────────────────
@@ -159,7 +149,7 @@ pub fn render() void {
                         .spacing(8)
                         .padding(.all(8))
                         .children({
-                        Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
+                        if (err.code.len > 0) Vapor.TextFmt("{s} {s}", .{ err.code, err.severity })
                             .font(16, 300, .palette(.text_color))
                             .end();
                         Text(err.message)

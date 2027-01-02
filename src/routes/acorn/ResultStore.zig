@@ -50,8 +50,23 @@ pub fn init(allocator: std.mem.Allocator) void {
 
 const fetch = Vapor.Fetch.Request.fetch;
 
+/// What to say in place of results, when no query was sent.
+pub var notice: []const u8 = "";
+pub const nothing_typed = "Type a query first.";
+
+/// Whether the editor holds no SQL, which the backend would refuse.
+pub fn nothingTyped() bool {
+    return std.mem.trim(u8, SQLEditor.editor.text, " \t\r\n").len == 0;
+}
+
 pub var current_req: ?*Vapor.Fetch.Request = null;
 pub fn submitSql() void {
+    if (nothingTyped()) {
+        current_req = null;
+        notice = nothing_typed;
+        return;
+    }
+    notice = "";
     err_response = null;
     current_req = fetch(backend.url("/sql_raw"), .{
         .method = .POST,
@@ -94,13 +109,15 @@ fn handleResponse(response: Vapor.Fetch.Result) void {
 }
 
 fn handleError(resp: Vapor.Fetch.ErrorResponse) void {
-    err_response = Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch |err| {
-        std.log.err("Failed to parse error response: {any}", .{err});
-        return;
-    };
-    if (err_response) |e| {
-        HistoryPanel.recordError(SQLEditor.editor.text, e.message);
-    }
+    err_response = errorOf(resp);
+    HistoryPanel.recordError(SQLEditor.editor.text, err_response.?.message);
+}
+
+/// Postgres's error, which the backend answers as JSON; else what the backend
+/// said itself; else that it did not answer.
+pub fn errorOf(resp: Vapor.Fetch.ErrorResponse) ErrResponse {
+    if (resp.kind != .http) return .{ .code = "", .severity = "", .message = "The backend could not be reached." };
+    return Vapor.Kit.Json.parse(ErrResponse, resp.body, .view) catch .{ .code = "", .severity = "", .message = Vapor.persist.dupe(resp.body) };
 }
 
 fn handleSuccess(resp: Vapor.Fetch.Response) void {
